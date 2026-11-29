@@ -22,6 +22,8 @@ const CSP = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // E2E 테스트는 별도 빌드 폴더(.next-e2e)를 써서 개발 서버(.next)와 섞이지 않게 한다
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   reactStrictMode: true,
   poweredByHeader: false,
   serverExternalPackages: ["@electric-sql/pglite", "postgres"],

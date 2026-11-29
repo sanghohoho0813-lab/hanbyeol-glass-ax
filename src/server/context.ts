@@ -39,3 +39,17 @@ export async function asSystem<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
   const db = await getDb();
   return db.transaction(fn);
 }
+
+/**
+ * 같은 트랜잭션 안에서 잠시 소유자 권한으로 실행 (행 보안 미적용)
+ * 서버가 정한 파생 계산 전용 — 예: 거래처가 인수 확인을 누른 뒤 주문 진행 수량 재계산·원가 정산.
+ * 거래처 역할은 검사·실적·원가 표를 읽을 수 없어 재계산 결과가 틀려지기 때문이다.
+ * 사용자 입력으로 대상 범위를 넓히는 데 쓰지 말 것 (대상 id는 이미 행 보안 아래에서 확인된 것만).
+ * 오류가 나면 트랜잭션 전체가 되돌려지므로 권한 복구는 성공 경로에서만 한다.
+ */
+export async function elevated<R>(tx: Tx, fn: () => Promise<R>): Promise<R> {
+  await tx.query(`reset role`);
+  const r = await fn();
+  await tx.query(`set local role hb_app`);
+  return r;
+}

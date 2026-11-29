@@ -97,7 +97,8 @@ export const v = {
       if (keys.length > (opts.maxKeys ?? 50)) return fail(e, p, "항목이 너무 많습니다.");
       const out: Record<string, T> = {};
       for (const k of keys) {
-        if (!/^[A-Za-z0-9_\-]{1,40}$/.test(k)) return fail(e, `${p}.${k}`, "키 형식이 올바르지 않습니다.");
+        // "묶음.항목" 한 단계까지 허용 · 객체 원형 오염 키 차단
+        if (!/^[A-Za-z0-9_\-]{1,40}(\.[A-Za-z0-9_\-]{1,40})?$/.test(k) || /(^|\.)(__proto__|constructor|prototype)($|\.)/.test(k)) return fail(e, `${p}.${k}`, "키 형식이 올바르지 않습니다.");
         out[k] = inner(o[k], `${p}.${k}`, e);
       }
       return out;

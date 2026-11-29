@@ -244,6 +244,11 @@ html[data-motion="reduce"] *::after {
   color: var(--color-g-sys);
 }
 
+/* 그리드 칸이 안쪽 표·긴 글자 때문에 화면보다 넓어지지 않게 (표는 자기 상자 안에서 가로 스크롤) */
+.grid > * {
+  min-width: 0;
+}
+
 /* 표 */
 .tbl {
   width: 100%;

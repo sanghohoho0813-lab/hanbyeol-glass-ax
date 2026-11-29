@@ -5,6 +5,7 @@
  *   청구(invoices) ISSUED → PARTIALLY_PAID → PAID / VOID
  *   입금(payments) ACTIVE / VOID(정정)
  */
+import { elevated } from "../context";
 import { addDays } from "@/lib/engine/calendar";
 import { GLASS_KG_PER_M2_MM, type CostParams } from "@/lib/engine/config";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
@@ -77,14 +78,15 @@ export const deliverShipment = command({
   const s = await one<{ order_id: string; status: string; shipment_no: string; customer_id: string }>(cx.tx, `select order_id, status, shipment_no, customer_id from shipments where id = $1 for update`, [a.shipmentId], "출하");
   if (s.status !== "DISPATCHED") throw stateError("출발한 출하만 인수 완료로 바꿀 수 있습니다.");
   await updateVersioned(cx.tx, "shipments", a.shipmentId, a.expectedVersion, { status: "DELIVERED", delivered_at: cx.now, received_by: a.receivedBy || cx.actor.name }, { touch: false });
-  const r = await recomputeOrder(cx.tx, s.order_id);
+  // 진행 수량은 검사·실적 기록에서 다시 계산 — 거래처가 누른 경우에도 내부 기록 전체로 계산해야 하므로 시스템 권한
+  const r = await elevated(cx.tx, () => recomputeOrder(cx.tx, s.order_id));
   const o = await one<{ case_no: string; status: string }>(cx.tx, `select case_no, status from orders where id = $1`, [s.order_id]);
   await cx.emit({ type: "SHIPMENT_DELIVERED", entityType: "shipment", entityId: a.shipmentId, caseNo: o.case_no, customerId: s.customer_id, payload: { shipmentNo: s.shipment_no } });
   await cx.audit("shipment", a.shipmentId, { status: "DISPATCHED" }, { status: "DELIVERED" }, o.case_no);
-  // 전량 인수 → 원가 정산(예상 vs 실제) 후 종료. 거래처 역할은 원가 표를 쓸 수 없으므로 내부 직원이 정산 실행
+  // 전량 인수 → 원가 정산(예상 vs 실제) 후 종료. 거래처가 인수해도 정산은 서버가 내부 권한으로 (결과는 거래처 응답에 포함하지 않음)
   let closed = false;
-  if (r.stage === "DELIVERED" && cx.actor.role !== "customer") {
-    await computeCloseout(cx, s.order_id);
+  if (r.stage === "DELIVERED") {
+    await elevated(cx.tx, () => computeCloseout(cx, s.order_id));
     closed = true;
   }
   return { orderStage: r.stage, closed };

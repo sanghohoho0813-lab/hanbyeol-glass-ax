@@ -1,0 +1,97 @@
+/**
+ * 권한·격리 E2E — 화면 숨김이 아니라 서버 응답 단계 차단을 확인한다
+ */
+import { expect, test } from "@playwright/test";
+import { BASE, api, cmd, loginAs, prefs } from "./helpers";
+
+test.beforeEach(async ({ context }) => prefs(context));
+
+test("로그인 없이 조회·명령 불가", async ({ page }) => {
+  const r = await page.request.post("/api/query", { data: { name: "rfq.list", args: {} }, headers: { origin: BASE } });
+  expect(r.status()).toBe(401);
+  await page.goto("/ax");
+  await page.waitForURL(/\/login/);
+});
+
+test("다른 사이트에서 보낸 쓰기 요청 차단", async ({ page }) => {
+  await loginAs(page, "ceo");
+  const r = await page.request.post("/api/commands", { data: { name: "settings.update", args: { followUpDays: 5 } }, headers: { origin: "https://evil.example" } });
+  expect(r.status()).toBe(403);
+});
+
+test("거래처: 내부 화면·내부 조회 차단 · 응답에 원가·마진·내부 필드 없음", async ({ page }) => {
+  await loginAs(page, "customer:0");
+  await page.goto("/ax");
+  await page.waitForURL(/\/portal/);
+  for (const n of ["rfq.list", "prod.board", "profit.overview", "customer.list", "evidence.overview", "ax.dashboard"]) {
+    const r = await api(page, n);
+    expect(r.status, n).toBe(403);
+  }
+  const home = await api<{ orders: { id: string }[]; quotes: { id: string; rfq_id: string }[] }>(page, "portal.home");
+  expect(home.status).toBe(200);
+  const raw = JSON.stringify(home.body);
+  for (const k of ["est_cost", "est_margin_rate", "floor_price", "unit_cost", "priority", "recommended_price", "verdict", "actual_cost"]) expect(raw, k).not.toContain(`"${k}"`);
+  if (home.body.data.orders[0]) {
+    const o = await api(page, "portal.order", { orderId: home.body.data.orders[0].id });
+    const s = JSON.stringify(o.body);
+    for (const k of ["est_cost", "margin", "unit_cost", "priority", "planned_start", "work_sec"]) expect(s, k).not.toContain(k);
+  }
+  if (home.body.data.quotes[0]) {
+    const q = await api(page, "portal.rfq", { rfqId: home.body.data.quotes[0].rfq_id });
+    const s = JSON.stringify(q.body);
+    for (const k of ["est_cost", "margin", "floor", "costing", "verdict", "calcSteps"]) expect(s, k).not.toContain(k);
+  }
+});
+
+test("거래처 A는 거래처 B의 주문을 열 수 없다 (DB 행 보안)", async ({ page }) => {
+  await loginAs(page, "ceo");
+  const accs = await (await page.request.get("/api/demo/accounts")).json();
+  const custB = accs.accounts.filter((x: { role: string }) => x.role === "customer")[1];
+  const list = await api<{ id: string; customer_id: string; order_id: string | null }[]>(page, "rfq.list");
+  const bCustomerId = (await api<{ customers: { id: string; name: string }[] }>(page, "form.options")).body.data.customers.find((c) => c.name === custB.customerName)!.id;
+  const bOrder = list.body.data.find((r) => r.customer_id === bCustomerId && r.order_id);
+  expect(bOrder).toBeTruthy();
+  await loginAs(page, "customer:0");
+  const r = await api(page, "portal.order", { orderId: bOrder!.order_id });
+  expect(r.status).toBe(404);
+  // 미리보기 우회 시도 (거래처 권한으로 previewCustomerId) → 거부
+  const p = await page.request.post("/api/query", { data: { name: "portal.home", args: {}, previewCustomerId: bCustomerId }, headers: { origin: BASE } });
+  expect(p.status()).toBe(403);
+});
+
+test("생산 담당: 판매가·마진 없음 · 원가 화면 차단", async ({ page }) => {
+  await loginAs(page, "production");
+  const list = await api<{ supply_amount: unknown; est_margin_rate: unknown }[]>(page, "rfq.list");
+  expect(list.status).toBe(200);
+  expect(list.body.data.every((r) => r.supply_amount === null && r.est_margin_rate === null)).toBe(true);
+  expect((await api(page, "profit.overview")).status).toBe(403);
+  await page.goto("/ax/profit");
+  await expect(page.getByTestId("role-denied")).toBeVisible();
+});
+
+test("제조 불가(BLOCK) 견적은 화면에서도 서버에서도 승인되지 않는다", async ({ page }) => {
+  await loginAs(page, "ceo");
+  const list = await api<{ id: string; verdict: string; quote_id: string; status: string }[]>(page, "rfq.list");
+  const blocked = list.body.data.find((r) => r.verdict === "BLOCKED" && r.status === "IN_REVIEW")!;
+  expect(blocked).toBeTruthy();
+  await page.goto(`/ax/quotes/${blocked.id}`);
+  await expect(page.getByTestId("quote-approve-blocked")).toBeDisabled();
+  await expect(page.getByTestId("quote-approve")).toHaveCount(0);
+  const d = await api<{ quotes: { id: string; version: number }[] }>(page, "rfq.detail", { rfqId: blocked.id });
+  const r = await cmd(page, "quote.approve", { quoteId: d.body.data.quotes[0].id, expectedVersion: d.body.data.quotes[0].version, send: true });
+  expect(r.status).toBeGreaterThanOrEqual(400);
+  expect(r.body.code).toBe("BLOCKED_RULE");
+});
+
+test("같은 버전으로 두 번 저장하면 두 번째는 충돌(409)", async ({ page }) => {
+  await loginAs(page, "office");
+  const list = await api<{ id: string; verdict: string; status: string }[]>(page, "rfq.list");
+  const rq = list.body.data.find((r) => r.status === "IN_REVIEW" && r.verdict !== "BLOCKED")!;
+  const d = await api<{ quotes: { id: string; version: number; ship_date: string }[] }>(page, "rfq.detail", { rfqId: rq.id });
+  const qt = d.body.data.quotes[0];
+  const a = await cmd(page, "quote.adjust", { quoteId: qt.id, expectedVersion: qt.version, reason: "첫 번째 수정" });
+  expect(a.status).toBe(200);
+  const b = await cmd(page, "quote.adjust", { quoteId: qt.id, expectedVersion: qt.version, reason: "오래된 화면에서 저장" });
+  expect(b.status).toBe(409);
+  expect(b.body.code).toBe("VERSION_CONFLICT");
+});

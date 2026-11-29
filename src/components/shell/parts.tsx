@@ -26,17 +26,17 @@ export function Brand({ compact, sub = true, light }: { compact?: boolean; sub?:
       <BrandMark />
       {!compact && (
         <span className="min-w-0 leading-tight">
-          <span className={cx("block truncate text-[0.92rem] font-extrabold tracking-tight", light ? "text-white" : "text-[var(--t-shell-strong)]")}>
+          <span className={cx("block whitespace-nowrap text-[0.8rem] font-extrabold tracking-tight", light ? "text-white" : "text-[var(--t-shell-strong)]")}>
             HANBYEOL <span className="text-[var(--t-wordmark)]">GLASS</span> AX
           </span>
-          {sub && <span className={cx("block truncate text-[0.68rem] font-medium", light ? "text-white/65" : "text-[var(--t-shell-muted)]")}>㈜한별강화 · 판유리 가공 운영 시스템</span>}
+          {sub && <span className={cx("block truncate text-[0.66rem] font-medium", light ? "text-white/65" : "text-[var(--t-shell-muted)]")}>㈜한별강화 · 판유리 가공 AX</span>}
         </span>
       )}
     </span>
   );
 }
 
-/** 한국 시간 실시간 시계 (초 단위) */
+/** 한국 시간 실시간 시계 (초 단위) — 표시 여부(hidden/lg:…)는 바깥 className으로만 정한다 */
 export function LiveClock({ className }: { className?: string }) {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
@@ -44,13 +44,14 @@ export function LiveClock({ className }: { className?: string }) {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  if (!now) return <span className={cx("num inline-block w-[11.5rem]", className)} aria-hidden />;
-  const d = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short" }).format(now);
-  const t = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
+  const d = now ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short" }).format(now) : "";
+  const t = now ? new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now) : "";
   return (
-    <span className={cx("num inline-flex items-center gap-1.5 whitespace-nowrap", className)} data-testid="live-clock" title="한국 표준시 (KST)">
-      <span>{d}</span>
-      <span className="font-bold text-ink">{t}</span>
+    <span className={className} data-testid="live-clock" title="한국 표준시 (KST)">
+      <span className="num inline-flex items-center gap-1.5 whitespace-nowrap">
+        <span>{d}</span>
+        <span className="font-bold text-ink">{t}</span>
+      </span>
     </span>
   );
 }
@@ -154,9 +155,9 @@ export function ForcePasswordChange() {
 }
 
 export function DataClassBadge({ cls, practice }: { cls?: string; practice?: boolean }) {
-  if (practice) return <span className="inline-flex items-center rounded-full bg-warn-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-warn" title="연습 모드: 기록은 실증 성과 표본에서 제외됩니다">연습 모드</span>;
-  if (cls === "DEMO") return <span className="inline-flex items-center rounded-full bg-[#fbeee6] px-2.5 py-0.5 text-[0.72rem] font-bold text-[#9a4a1f]" title="데모 데이터 — 실증 성과로 쓸 수 없음">DEMO 데이터</span>;
-  if (cls === "LIVE") return <span className="inline-flex items-center rounded-full bg-ok-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-ok">운영 데이터</span>;
+  if (practice) return <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-warn-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-warn" title="연습 모드: 기록은 실증 성과 표본에서 제외됩니다">연습 모드</span>;
+  if (cls === "DEMO") return <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#fbeee6] px-2.5 py-0.5 text-[0.72rem] font-bold text-[#9a4a1f]" title="데모 데이터 — 실증 성과로 쓸 수 없음">DEMO</span>;
+  if (cls === "LIVE") return <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-ok-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-ok">운영 데이터</span>;
   return null;
 }
 

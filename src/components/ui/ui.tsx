@@ -53,7 +53,7 @@ export function CardHead({ title, sub, right, icon }: { title: ReactNode; sub?: 
           {sub && <p className="mt-0.5 text-[0.8rem] text-ink-3">{sub}</p>}
         </div>
       </div>
-      {right && <div className="flex shrink-0 flex-wrap items-center gap-2">{right}</div>}
+      {right && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{right}</div>}
     </div>
   );
 }
@@ -191,19 +191,21 @@ export function Field({ label, hint, error, children, required, htmlFor }: { lab
   );
 }
 
-const inputCls = "h-11 w-full rounded-xl border border-line-strong bg-surface px-3 text-[0.92rem] text-ink placeholder:text-[#9aa3ad] hov focus:border-active focus:outline-none focus:ring-3 focus:ring-active-soft disabled:bg-surface-2";
+const inputCls = "h-11 rounded-xl border border-line-strong bg-surface px-3 text-[0.92rem] text-ink placeholder:text-[#9aa3ad] hov focus:border-active focus:outline-none focus:ring-3 focus:ring-active-soft disabled:bg-surface-2";
+/** 너비 클래스(w-…)를 주면 기본 w-full 대신 그 값을 쓴다 */
+const widthOf = (c?: string) => (c && /(^|\s)(w-|max-w-full)/.test(c) ? "" : "w-full");
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...p }, ref) {
-  return <input ref={ref} className={cx(inputCls, className)} {...p} />;
+  return <input ref={ref} className={cx(inputCls, widthOf(className), className)} {...p} />;
 });
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select({ className, children, ...p }, ref) {
   return (
-    <select ref={ref} className={cx(inputCls, "pr-8", className)} {...p}>
+    <select ref={ref} className={cx(inputCls, widthOf(className), "pr-8", className)} {...p}>
       {children}
     </select>
   );
 });
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...p }, ref) {
-  return <textarea ref={ref} className={cx(inputCls, "h-auto min-h-[88px] py-2.5 leading-relaxed", className)} {...p} />;
+  return <textarea ref={ref} className={cx(inputCls, widthOf(className), "h-auto min-h-[88px] py-2.5 leading-relaxed", className)} {...p} />;
 });
 
 export function Toggle({ checked, onChange, label, id }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; id?: string }) {

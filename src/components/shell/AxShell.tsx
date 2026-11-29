@@ -15,9 +15,9 @@ import { useSession } from "@/lib/client/session";
 import { ROLE_LABEL } from "@/lib/shared/roles";
 import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
 import { Drawer, Modal } from "@/components/ui/overlay";
-import { Badge, Button, Input, LoadingBlock, cx } from "@/components/ui/ui";
+import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, PrefsButton, Watermark } from "./parts";
-import { WHY_ITEM, bottomTabs, isActive, navFor, titleOf, type NavItem } from "./nav";
+import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, titleOf, type NavItem } from "./nav";
 
 interface ShellData {
   company: { name: string; dataClass: string; practiceMode: boolean };
@@ -50,6 +50,9 @@ export function AxShell({ children }: { children: ReactNode }) {
     );
 
   const groups = navFor(me.role);
+  // 메뉴 권한 밖 화면을 주소로 열면 안내만 (데이터는 서버가 이미 403으로 막음)
+  const current = NAV.flatMap((g) => g.items).find((i) => isActive(i, path));
+  const denied = !!current && !current.roles.includes(me.role);
   const badges = shell.data?.badges ?? {};
   const cls = shell.data?.company.dataClass;
 
@@ -117,11 +120,11 @@ export function AxShell({ children }: { children: ReactNode }) {
             </button>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]">{titleOf(path)}</p>
-              <LiveClock className="text-[0.72rem] text-ink-3 lg:hidden" />
+              <LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "lg:hidden")} />
             </div>
-            <LiveClock className="hidden text-[0.8rem] text-ink-3 lg:inline-flex" />
+            {!compact && <LiveClock className="hidden text-[0.8rem] text-ink-3 lg:block" />}
             <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
-            {(me.role === "ceo" || me.role === "office") && <PreviewButton />}
+            {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
             <DeviceSwitch className="hidden lg:inline-flex" />
             <PrefsButton />
           </div>
@@ -132,7 +135,18 @@ export function AxShell({ children }: { children: ReactNode }) {
           )}
         </header>
         <main id="main" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
-          {children}
+          {denied ? (
+            <div className="mx-auto max-w-lg py-10" data-testid="role-denied">
+              <Notice tone="warn" title={`${current?.label} 화면은 ${ROLE_LABEL[me.role]} 권한으로 볼 수 없습니다`}>
+                판매가·원가·마진·거래처 정보는 대표·사무실 직원만 볼 수 있습니다. 필요한 경우 대표에게 권한을 요청하세요.
+              </Notice>
+              <div className="mt-4">
+                <LinkButton href="/ax">오늘의 업무로</LinkButton>
+              </div>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
 
@@ -236,7 +250,7 @@ function MobileLink({ item, group, active, badge = 0, onGo }: { item: NavItem; g
 }
 
 /** 대표·사무실: 특정 거래처가 보는 포털 화면을 그대로(같은 서버 권한·RLS) 읽기 전용으로 열어본다 */
-function PreviewButton() {
+function PreviewButton({ compact }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
@@ -244,8 +258,8 @@ function PreviewButton() {
   const list = (opts.data?.customers ?? []).filter((c) => !q || c.name.includes(q));
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="hov press hidden h-9 items-center gap-1.5 rounded-xl border border-line px-2.5 text-[0.78rem] font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2 sm:inline-flex" data-testid="preview-open">
-        <Eye size={16} aria-hidden /> 고객 화면 미리보기
+      <button type="button" onClick={() => setOpen(true)} title="고객 화면 미리보기" aria-label="고객 화면 미리보기" className="hov press hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-2.5 text-[0.78rem] font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2 sm:inline-flex" data-testid="preview-open">
+        <Eye size={16} aria-hidden /> {!compact && "고객 화면 미리보기"}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="어느 거래처의 화면을 볼까요?">
         <p className="mb-3 text-[0.82rem] text-ink-3">선택한 거래처 계정과 같은 서버 권한으로 포털을 엽니다. 원가·마진·다른 거래처 정보는 서버에서 제외되어 화면에 도착하지 않으며, 저장은 할 수 없습니다(읽기 전용).</p>

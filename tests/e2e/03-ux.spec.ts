@@ -1,0 +1,143 @@
+/**
+ * 화면 품질 E2E — PC·Mobile 동기화 · 테마 · 반응형(390px 가로 넘침 0) · 접근성(axe 치명 위반 0) · 투어 · 데모 초기화
+ */
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { api, cmd, loginAs, noHorizontalOverflow, prefs } from "./helpers";
+
+test("PC+Mobile: 실제 390px 화면이 같은 주소로 양방향 동기화", async ({ page, context }) => {
+  await prefs(context, { deviceView: "dual" });
+  await loginAs(page, "ceo");
+  await page.goto("/ax");
+  await expect(page.getByTestId("dual-view")).toBeVisible();
+  const iframe = page.getByTestId("device-frame");
+  await expect(iframe).toBeVisible();
+  expect(await iframe.evaluate((f: HTMLIFrameElement) => f.getBoundingClientRect().width)).toBeCloseTo(390, -1);
+  const frame = page.frameLocator('[data-testid="device-frame"]');
+  await expect(frame.getByTestId("bottom-tabs")).toBeVisible();
+  // PC에서 이동 → 모바일도 같은 주소
+  await page.getByTestId("nav-ax-quotes").click();
+  await page.waitForURL(/\/ax\/quotes$/);
+  await expect.poll(async () => page.frames().find((f) => f.url().includes("frame=mobile"))?.url() ?? "").toContain("/ax/quotes");
+  // 모바일에서 이동 → PC도 같은 주소
+  await frame.getByTestId("bottom-tabs").getByRole("link", { name: "생산" }).click();
+  await page.waitForURL(/\/ax\/production/);
+  // 미리보기 안에서는 기기 전환·데모 바를 다시 만들지 않는다 (재귀 금지)
+  await expect(frame.getByTestId("device-frame")).toHaveCount(0);
+  await expect(frame.getByTestId("demo-bar")).toHaveCount(0);
+});
+
+test("PC+Mobile: 한쪽에서 저장하면 다른 쪽 화면도 갱신 (같은 서버 데이터)", async ({ page, context }) => {
+  await prefs(context, { deviceView: "dual" });
+  await loginAs(page, "ceo");
+  await page.goto("/ax/customers");
+  const frame = page.frameLocator('[data-testid="device-frame"]');
+  await expect(frame.getByRole("heading", { name: "거래처" })).toBeVisible();
+  const name = `동기화 확인 ${Date.now() % 100000}`;
+  await page.getByTestId("customer-create").click();
+  await page.getByTestId("customer-create-name").fill(name);
+  await page.getByTestId("customer-create-ok").click();
+  await expect(page.locator("main")).toContainText(name);
+  await expect(frame.locator("main")).toContainText(name, { timeout: 20_000 });
+});
+
+test("테마 7종 전환 · 새로고침 후 유지", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "ceo");
+  await page.goto("/ax");
+  await page.getByTestId("prefs-open").click();
+  for (const t of ["deep-navy", "navy-gold", "emerald-gold", "forest-sage", "deep-teal", "onyx-gold", "pure-white"]) {
+    await page.getByTestId(`theme-${t}`).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", t);
+  }
+  await page.getByTestId("theme-deep-teal").click();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "deep-teal");
+  // 닫힌 뒤 스크롤·포인터 잠금이 남지 않는다
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+});
+
+test.describe("모바일 390px", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const [who, paths] of [
+    ["ceo", ["/ax", "/ax/quotes", "/ax/production", "/ax/quality", "/ax/optimize", "/ax/profit", "/ax/evidence", "/ax/customers", "/ax/finance", "/ax/settings", "/ax/admin"]],
+    ["customer:0", ["/portal", "/portal/request", "/portal/history", "/portal/inquiries", "/portal/account"]],
+  ] as const)
+    test(`${who}: 가로 넘침 없음 · 하단 메뉴`, async ({ page, context }) => {
+      await prefs(context);
+      await loginAs(page, who);
+      for (const p of paths) {
+        await page.goto(p);
+        await page.waitForLoadState("networkidle");
+        await noHorizontalOverflow(page);
+      }
+      if (who === "ceo") {
+        await page.goto("/ax");
+        await page.getByTestId("menu-open").click();
+        await expect(page.getByTestId("menu-drawer")).toBeVisible();
+        await page.getByTestId("menu-drawer").getByRole("link", { name: "원가·수익성" }).click();
+        await page.waitForURL(/\/ax\/profit/);
+        await expect(page.getByTestId("menu-drawer")).toHaveCount(0);
+        expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+      }
+    });
+});
+
+test("공개·로그인 화면: 가로 넘침 없음 (390px)", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await prefs(ctx);
+  const page = await ctx.newPage();
+  for (const p of ["/", "/login", "/products/tempered", "/products/laminated", "/quote"]) {
+    await page.goto(p);
+    await page.waitForLoadState("networkidle");
+    await noHorizontalOverflow(page);
+  }
+  await ctx.close();
+});
+
+test("접근성: 치명(critical) 위반 0", async ({ page, context }) => {
+  await prefs(context);
+  for (const [who, p] of [
+    [null, "/login"],
+    [null, "/"],
+    ["ceo", "/ax"],
+    ["ceo", "/ax/quotes"],
+    ["customer:0", "/portal"],
+  ] as const) {
+    if (who) await loginAs(page, who);
+    await page.goto(p);
+    await page.waitForLoadState("networkidle");
+    const r = await new AxeBuilder({ page }).disableRules(["color-contrast"]).analyze();
+    const critical = r.violations.filter((v) => v.impact === "critical");
+    expect(critical.map((v) => `${p} ${v.id}: ${v.nodes.length}`), p).toEqual([]);
+  }
+});
+
+test("투어: 안내 단계 이동 · 종료 후 화면 잠금 없음", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "ceo");
+  await page.goto("/ax");
+  await page.getByTestId("tour-start").click();
+  await expect(page.getByTestId("tour-overlay")).toBeVisible();
+  for (let i = 0; i < 6; i++) await page.getByTestId("tour-next").click();
+  await page.getByTestId("tour-done").click();
+  await expect(page.getByTestId("tour-overlay")).toHaveCount(0);
+  await page.getByTestId("nav-ax-quotes").click();
+  await page.waitForURL(/\/ax\/quotes/);
+});
+
+test("데모 초기화: 바꾼 데이터가 처음 상태로 · 로그인 해제", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "ceo");
+  const name = `초기화 확인 거래처 ${Date.now() % 10000}`;
+  const c = await cmd(page, "customer.create", { name });
+  expect(c.status).toBe(200);
+  expect(JSON.stringify((await api(page, "customer.list")).body)).toContain(name);
+  await page.goto("/ax");
+  await page.getByTestId("demo-reset").click();
+  await page.getByTestId("demo-reset-confirm").click();
+  await page.waitForURL(/\/login$/);
+  await loginAs(page, "ceo");
+  expect(JSON.stringify((await api(page, "customer.list")).body)).not.toContain(name);
+});
