@@ -1,0 +1,274 @@
+"use client";
+/**
+ * 내부 Business AX Shell
+ * - PC: 그룹별 사이드바(운영·AX·고객·관리) + 상단 바(실시간 시계·데이터 구분·기기 보기·고객 화면 미리보기·화면 설정)
+ * - PC+Mobile 보기에서는 좁아진 PC 화면에 맞춰 사이드바를 아이콘 레일로 줄인다
+ * - Mobile(실제 390px 포함): 상단 바 + 하단 탭 + 전체 메뉴 서랍
+ * - 왼쪽 아래: 로그인 사용자 · 로그아웃 · 개발사 표시(미래에이아이랩)
+ */
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { Eye, LayoutGrid, LogOut, Menu } from "lucide-react";
+import { useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { ROLE_LABEL } from "@/lib/shared/roles";
+import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
+import { Drawer, Modal } from "@/components/ui/overlay";
+import { Badge, Button, Input, LoadingBlock, cx } from "@/components/ui/ui";
+import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, PrefsButton, Watermark } from "./parts";
+import { WHY_ITEM, bottomTabs, isActive, navFor, titleOf, type NavItem } from "./nav";
+
+interface ShellData {
+  company: { name: string; dataClass: string; practiceMode: boolean };
+  mode: "demo" | "live";
+  config: { version: number; status: string };
+  cost: { version: number; source: string };
+  badges: Record<string, number>;
+  today: string;
+}
+
+export function AxShell({ children }: { children: ReactNode }) {
+  const { me, ready, logout } = useSession();
+  const router = useRouter();
+  const path = usePathname();
+  const { compact } = useDevice();
+  const [drawer, setDrawer] = useState(false);
+  const shell = useQuery<ShellData>(me && me.role !== "customer" ? "ax.shell" : null, {}, { poll: 45_000 });
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!me) router.replace(`/login?next=${encodeURIComponent(path)}`);
+    else if (me.role === "customer") router.replace("/portal");
+  }, [ready, me, path, router]);
+
+  if (!ready || !me || me.role === "customer")
+    return (
+      <div className="min-h-dvh bg-canvas p-8">
+        <LoadingBlock rows={6} />
+      </div>
+    );
+
+  const groups = navFor(me.role);
+  const badges = shell.data?.badges ?? {};
+  const cls = shell.data?.company.dataClass;
+
+  return (
+    <div className="flex min-h-[calc(100dvh-var(--demo-h,0px))] w-full min-w-0 bg-canvas">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[90] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-white">
+        본문으로 건너뛰기
+      </a>
+      {/* PC 사이드바 */}
+      <aside
+        className={cx("no-print sticky top-[var(--demo-h,0px)] hidden h-[calc(100dvh-var(--demo-h,0px))] shrink-0 flex-col border-r border-[var(--t-shell-line)] bg-[var(--t-shell)] text-[var(--t-shell-text)] lg:flex", compact ? "w-[76px]" : "w-[262px]")}
+        aria-label="주 메뉴"
+        data-testid="sidebar"
+      >
+        <Link href="/ax" className={cx("hov flex h-16 shrink-0 items-center border-b border-[var(--t-shell-line)]", compact ? "justify-center px-2" : "px-5")} aria-label="오늘의 업무로">
+          <Brand compact={compact} />
+        </Link>
+        <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          {groups.map((g) => (
+            <div key={g.id} className="mb-3">
+              {!compact && <p className="px-2.5 pb-1.5 pt-1 text-[0.68rem] font-bold tracking-wide text-[var(--t-shell-muted)]">{g.label}</p>}
+              {compact && <div className="mx-auto my-1.5 h-px w-8 bg-[var(--t-shell-line)]" aria-hidden />}
+              <ul className="space-y-0.5">
+                {g.items.map((it) => (
+                  <li key={it.href}>
+                    <SideLink item={it} group={g.id} active={isActive(it, path)} badge={it.badge ? badges[it.badge] : 0} compact={compact} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <div className="mt-2 border-t border-[var(--t-shell-line)] pt-3">
+            <SideLink item={WHY_ITEM} group="sys" active={path.startsWith("/ax/why")} compact={compact} />
+          </div>
+        </nav>
+        <div className={cx("shrink-0 border-t border-[var(--t-shell-line)]", compact ? "px-2 py-3" : "px-4 py-3")} data-testid="sidebar-user">
+          <div className={cx("flex items-center gap-2.5", compact && "justify-center")}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--t-shell-active-bg)] text-[0.84rem] font-bold text-[var(--t-shell-strong)]" title={`${me.name} · ${ROLE_LABEL[me.role]}`}>
+              {me.name.slice(0, 1)}
+            </span>
+            {!compact && (
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[0.84rem] font-bold text-[var(--t-shell-strong)]">{me.name}</p>
+                <p className="truncate text-[0.7rem] text-[var(--t-shell-muted)]">
+                  {ROLE_LABEL[me.role]} · {shell.data?.company.name ?? "㈜한별강화"}
+                </p>
+              </div>
+            )}
+            {!compact && (
+              <button type="button" onClick={() => void logout().then(() => router.replace("/login"))} className="hov press rounded-lg p-2 text-[var(--t-shell-muted)] hover:bg-[var(--t-shell-hover)] hover:text-[var(--t-shell-strong)]" aria-label="로그아웃" data-testid="logout">
+                <LogOut size={17} />
+              </button>
+            )}
+          </div>
+          {!compact && <Watermark className="mt-2.5" />}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* 상단 바 */}
+        <header className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
+          <div className="flex h-14 items-center gap-2 px-3 sm:px-5 lg:h-16">
+            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1 rounded-xl p-2 text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴" data-testid="menu-open">
+              <Menu size={22} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]">{titleOf(path)}</p>
+              <LiveClock className="text-[0.72rem] text-ink-3 lg:hidden" />
+            </div>
+            <LiveClock className="hidden text-[0.8rem] text-ink-3 lg:inline-flex" />
+            <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
+            {(me.role === "ceo" || me.role === "office") && <PreviewButton />}
+            <DeviceSwitch className="hidden lg:inline-flex" />
+            <PrefsButton />
+          </div>
+          {shell.data && shell.data.config.status !== "CONFIRMED" && (
+            <div className="border-t border-line bg-warn-soft/60 px-3 py-1 text-[0.72rem] text-warn sm:px-5">
+              제조조건 v{shell.data.config.version}은 <b>가설(수정 가능한 데모 설정값)</b>입니다 · 원가 설정 v{shell.data.cost.version} ({shell.data.cost.source === "DEMO_DEFAULT" ? "데모 기본값" : shell.data.cost.source}) — 공장 확인 전에는 견적 금액을 참고용으로만 쓰세요.
+            </div>
+          )}
+        </header>
+        <main id="main" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
+          {children}
+        </main>
+      </div>
+
+      {/* 모바일 하단 탭 */}
+      <nav className="no-print safe-b fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur-md lg:hidden" aria-label="하단 메뉴" data-testid="bottom-tabs">
+        <ul className="mx-auto grid max-w-lg grid-cols-5">
+          {bottomTabs(me.role).map((it) => {
+            const on = isActive(it, path);
+            const Icon = it.icon;
+            const b = it.badge ? badges[it.badge] : 0;
+            return (
+              <li key={it.href}>
+                <Link href={it.href} className={cx("press relative flex h-14 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold", on ? "text-tink" : "text-ink-3")} aria-current={on ? "page" : undefined}>
+                  <Icon size={21} aria-hidden />
+                  {it.short}
+                  {b > 0 && <span className="num absolute right-[calc(50%-1.4rem)] top-1.5 min-w-[1.05rem] rounded-full bg-bad px-1 text-center text-[0.6rem] font-bold leading-[1.05rem] text-white">{b > 99 ? "99+" : b}</span>}
+                </Link>
+              </li>
+            );
+          })}
+          <li>
+            <button type="button" onClick={() => setDrawer(true)} className="press flex h-14 w-full flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold text-ink-3">
+              <LayoutGrid size={21} aria-hidden />
+              전체
+            </button>
+          </li>
+        </ul>
+      </nav>
+
+      <Drawer open={drawer} onClose={() => setDrawer(false)} title="전체 메뉴" side="left" testid="menu-drawer">
+        <div className="flex min-h-full flex-col">
+          <div className="flex-1 px-3 py-3">
+            {groups.map((g) => (
+              <div key={g.id} className="mb-3">
+                <p className="px-2 pb-1 text-[0.7rem] font-bold text-ink-3">{g.label}</p>
+                {g.items.map((it) => (
+                  <MobileLink key={it.href} item={it} group={g.id} active={isActive(it, path)} badge={it.badge ? badges[it.badge] : 0} onGo={() => setDrawer(false)} />
+                ))}
+              </div>
+            ))}
+            <MobileLink item={WHY_ITEM} group="sys" active={path.startsWith("/ax/why")} onGo={() => setDrawer(false)} />
+          </div>
+          <div className="border-t border-line px-4 py-3">
+            <p className="text-[0.86rem] font-bold">{me.name}</p>
+            <p className="text-[0.74rem] text-ink-3">
+              {ROLE_LABEL[me.role]} · {me.email}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <PrefsButton label className="border border-line" />
+              <Button size="sm" variant="secondary" icon={<LogOut size={15} />} onClick={() => void logout().then(() => router.replace("/login"))}>
+                로그아웃
+              </Button>
+            </div>
+            <p className="mt-3 text-[0.66rem] text-ink-3">
+              Developed by <b>미래에이아이랩</b>
+            </p>
+          </div>
+        </div>
+      </Drawer>
+
+      <ForcePasswordChange />
+    </div>
+  );
+}
+
+function SideLink({ item, group, active, badge = 0, compact }: { item: NavItem; group: string; active: boolean; badge?: number; compact?: boolean }) {
+  const Icon = item.icon;
+  return (
+    <Link
+      href={item.href}
+      title={compact ? item.label : undefined}
+      aria-current={active ? "page" : undefined}
+      className={cx(
+        "hov press group relative flex items-center rounded-xl text-[0.86rem] font-semibold",
+        compact ? "h-11 justify-center" : "h-11 gap-2.5 px-2",
+        active ? "bg-[var(--t-shell-active-bg)] text-[var(--t-shell-strong)]" : "text-[var(--t-shell-text)] hover:bg-[var(--t-shell-hover)]",
+      )}
+      data-testid={`nav-${item.href.replace(/\//g, "-").slice(1)}`}
+    >
+      {active && !compact && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--t-active)]" aria-hidden />}
+      <span className="gicon" data-g={group}>
+        <Icon size={17} aria-hidden />
+      </span>
+      {!compact && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+      {badge > 0 && (compact ? <span className="num absolute right-1.5 top-1 min-w-[1rem] rounded-full bg-bad px-1 text-center text-[0.58rem] font-bold leading-4 text-white">{badge}</span> : <span className="num rounded-full bg-bad px-1.5 text-[0.68rem] font-bold leading-5 text-white">{badge > 99 ? "99+" : badge}</span>)}
+    </Link>
+  );
+}
+
+function MobileLink({ item, group, active, badge = 0, onGo }: { item: NavItem; group: string; active: boolean; badge?: number; onGo: () => void }) {
+  const Icon = item.icon;
+  return (
+    <Link href={item.href} onClick={onGo} aria-current={active ? "page" : undefined} className={cx("hov press flex h-12 items-center gap-3 rounded-xl px-2 text-[0.92rem] font-semibold", active ? "bg-active-soft text-tink" : "text-ink-2 hover:bg-[#f2f4f7]")}>
+      <span className="gicon" data-g={group}>
+        <Icon size={17} aria-hidden />
+      </span>
+      <span className="flex-1">{item.label}</span>
+      {badge > 0 && <span className="num rounded-full bg-bad px-1.5 text-[0.7rem] font-bold leading-5 text-white">{badge}</span>}
+    </Link>
+  );
+}
+
+/** 대표·사무실: 특정 거래처가 보는 포털 화면을 그대로(같은 서버 권한·RLS) 읽기 전용으로 열어본다 */
+function PreviewButton() {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const router = useRouter();
+  const opts = useQuery<{ customers: { id: string; name: string; segment: string; status: string }[] }>(open ? "form.options" : null, {});
+  const list = (opts.data?.customers ?? []).filter((c) => !q || c.name.includes(q));
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="hov press hidden h-9 items-center gap-1.5 rounded-xl border border-line px-2.5 text-[0.78rem] font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2 sm:inline-flex" data-testid="preview-open">
+        <Eye size={16} aria-hidden /> 고객 화면 미리보기
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="어느 거래처의 화면을 볼까요?">
+        <p className="mb-3 text-[0.82rem] text-ink-3">선택한 거래처 계정과 같은 서버 권한으로 포털을 엽니다. 원가·마진·다른 거래처 정보는 서버에서 제외되어 화면에 도착하지 않으며, 저장은 할 수 없습니다(읽기 전용).</p>
+        <Input placeholder="거래처 이름 검색" value={q} onChange={(e) => setQ(e.target.value)} aria-label="거래처 검색" />
+        <div className="mt-3 max-h-[50dvh] space-y-1 overflow-y-auto">
+          {opts.loading && <LoadingBlock rows={3} />}
+          {list.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                router.push(`/portal?as=${c.id}`);
+              }}
+              className="hov hov-row flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left"
+              data-testid="preview-customer"
+            >
+              <span className="font-semibold">{c.name}</span>
+              <Badge>{c.status === "ACTIVE" ? "거래 중" : c.status === "PROSPECT" ? "잠재" : c.status}</Badge>
+            </button>
+          ))}
+        </div>
+      </Modal>
+    </>
+  );
+}

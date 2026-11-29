@@ -1,10 +1,13 @@
 /**
  * 서버 DB 연결 — 같은 SQL을 두 드라이버로 실행한다. (서버 코드에서만 import)
  *   DATABASE_URL=postgres://...    → 운영 (Supabase Postgres, `postgres` 드라이버, Transaction pooler 6543 권장)
- *   DATABASE_URL=pglite:./.data/pg → 로컬 개발·시연 (PGlite: 폴더에 저장되는 Postgres)
+ *   DATABASE_URL=pglite:/경로/pg   → 로컬 개발·시연 (PGlite: 폴더에 저장되는 Postgres)
  *   DATABASE_URL=pglite:memory     → 테스트용 메모리 DB
- * DATABASE_URL이 없으면: 개발 환경은 ./.data/pg, 운영(Vercel) 환경은 시작 거부 (가상 데이터로 자동 전환하지 않음).
+ * DATABASE_URL이 없으면: 개발 환경은 ~/.hanbyeol-glass-ax/pg-<APP_MODE>, 운영(Vercel) 환경은 시작 거부 (가상 데이터로 자동 전환하지 않음).
+ * 기본 폴더를 프로젝트 밖에 두는 이유: 프로젝트 안에 두면 DB 파일 쓰기를 개발 서버가 코드 변경으로 보고 화면을 계속 새로 고친다.
  */
+import os from "node:os";
+import path from "node:path";
 import { runMigrations } from "./migrations";
 
 export interface Tx {
@@ -26,7 +29,7 @@ export function databaseUrl(): string {
   if (process.env.NODE_ENV === "production" && process.env.VERCEL) {
     throw new ConfigError("DATABASE_URL이 설정되지 않았습니다. Vercel 환경변수에 Supabase Postgres 연결 문자열을 넣어주세요.");
   }
-  return "pglite:./.data/pg";
+  return `pglite:${path.join(os.homedir(), ".hanbyeol-glass-ax", `pg-${process.env.APP_MODE === "live" ? "live" : "demo"}`)}`;
 }
 
 /** 프로세스당 1개 연결(풀)을 재사용하고, 처음 열 때 스키마를 최신으로 맞춘다 */

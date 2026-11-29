@@ -87,13 +87,14 @@ export async function setupCompany(input: SetupInput, dataClass: DataClass = "LI
 }
 
 /** 고객 요청 자동 접수: 시스템 사용자(사무실 권한)로 견적 엔진 실행 → 초안 견적. 실패해도 요청은 남는다 */
-export async function autoIntake(companyId: string, rfqId: string, rfqVersion: number, isDemo: boolean, now?: Date) {
+/** intakeKey: 원 요청의 멱등키 — 같은 요청을 다시 보내도(재시도) 자동 계산은 한 번만 */
+export async function autoIntake(companyId: string, rfqId: string, intakeKey: string, isDemo: boolean, now?: Date) {
   const { computeQuote, SYSTEM_MEMBER } = await import("./domain/sales");
   const cls = await asSystem(async (tx) => (await tx.query<{ data_class: DataClass; settings: { practiceMode?: boolean } }>(`select data_class, settings from companies where id = $1`, [companyId]))[0]);
   const { dataClassOf } = await import("./auth");
   const actor: Actor = { memberId: SYSTEM_MEMBER, companyId, role: "office", customerId: null, name: "자동 접수", email: "", title: "시스템", dataClass: dataClassOf(cls.data_class, cls.settings), mustChangePassword: false };
   try {
-    return await executeCommand(computeQuote, actor, { rfqId }, { idemKey: `auto-intake:${rfqId}:${rfqVersion}`, requestId: `auto:${rfqId}`, isDemo, now });
+    return await executeCommand(computeQuote, actor, { rfqId }, { idemKey: `auto-intake:${rfqId}:${intakeKey}`, requestId: `auto:${rfqId}`, isDemo, now });
   } catch (e) {
     await logError(companyId, "auto-intake", e, { rfqId });
     return null;

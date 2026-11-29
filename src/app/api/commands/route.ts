@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     let intake: unknown = null;
     if (!r.replayed && ["rfq.submit", "rfq.update", "order.reorder"].includes(def.name)) {
       const res = r.result as { rfqId?: string; duplicate?: boolean };
-      if (res.rfqId && !res.duplicate) intake = await autoIntake(actor.companyId, res.rfqId, Date.now(), isDemo());
+      if (res.rfqId && !res.duplicate) intake = await autoIntake(actor.companyId, res.rfqId, idemKey || crypto.randomUUID(), isDemo());
     }
     return json({ result: r.result, replayed: r.replayed, events: r.events, intake: intake ? "computed" : null });
   } catch (e) {

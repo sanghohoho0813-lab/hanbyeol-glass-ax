@@ -20,7 +20,14 @@ export async function POST(req: NextRequest) {
     const body = await readJson(req, 200_000);
     const def = queryByName(body.name);
     if (!def) throw new AppError("NOT_FOUND", "알 수 없는 조회입니다.");
-    const data = await executeQuery(def, actor, body.args ?? {});
+    // 내부 직원의 거래처 화면 미리보기: 같은 조회를 그 거래처 권한(RLS 포함)으로 실행 — 읽기 전용
+    let runAs = actor;
+    if (typeof body.previewCustomerId === "string" && def.name.startsWith("portal.")) {
+      if (actor.role !== "ceo" && actor.role !== "office") throw new AppError("FORBIDDEN", "거래처 화면 미리보기 권한이 없습니다.");
+      if (!/^cus_[A-Za-z0-9_\-]{6,40}$/.test(body.previewCustomerId)) throw new AppError("VALIDATION", "거래처가 올바르지 않습니다.");
+      runAs = { ...actor, role: "customer", customerId: body.previewCustomerId };
+    }
+    const data = await executeQuery(def, runAs, body.args ?? {});
     return renewCookie(json({ data, at: new Date().toISOString() }), req, renewed);
   } catch (e) {
     return errorResponse(e, companyId, "query");

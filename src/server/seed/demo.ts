@@ -60,7 +60,10 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   const at = (daysAgo: number, hour = 10) => {
     const d = new Date(base - daysAgo * 86_400_000);
     const day = todaySeoul(d);
-    return new Date(`${day}T${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}:00+09:00`);
+    const t = new Date(`${day}T${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}:00+09:00`);
+    // 오늘 일정이 아직 오지 않은 시각이면(이른 아침 초기화) 지금 직전으로 당긴다 — 미래 시각 기록 금지, 시간 순서는 유지
+    if (daysAgo <= 0 && t.getTime() > base - 60_000) return new Date(base - Math.max(1, (12 - hour) * 20) * 60_000);
+    return t;
   };
   const run = async <R = Record<string, unknown>>(name: string, who: string, args: unknown, when: Date): Promise<R> => {
     const def = COMMANDS[name];
@@ -120,8 +123,7 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   const latestQuote = async (rfqId: string) => (await q1<{ id: string; version: number; status: string }>(`select id, version, status from quotes where rfq_id = $1 order by revision desc limit 1`, [rfqId]))!;
   async function request(k: string, lines: LineIn[], when: Date, extra: Record<string, unknown> = {}) {
     const r = await run<{ rfqId: string; caseNo: string }>("rfq.submit", cust(k), { siteName: extra.siteName ?? "", shipTo: extra.shipTo ?? "", requestedDate: extra.requestedDate, targetPrice: extra.targetPrice, note: extra.note ?? "", clientKey: `seed${randomToken(10)}`, lines }, when);
-    const v = await ver("rfqs", r.rfqId);
-    await autoIntake(companyId, r.rfqId, v, true, new Date(when.getTime() + 6 * 60_000));
+    await autoIntake(companyId, r.rfqId, `seed-v${await ver("rfqs", r.rfqId)}`, true, new Date(when.getTime() + 6 * 60_000));
     return r;
   }
   async function quoteSent(rfqId: string, when: Date) {
@@ -135,48 +137,51 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
     const r = await run<{ orderId: string }>("order.confirm", cust(k), { quoteId: q.id, poNo: po }, new Date(when.getTime() + 5 * 60_000));
     return r.orderId;
   }
+  /** 생산 d일 전: 재단·강화·(접합)·검사 같은 날, 다음 날 출하 (불량 재제작이면 하루 더) */
   async function produce(orderId: string, d: number, opts: { fail?: number; ship?: boolean; deliver?: boolean; invoice?: boolean; pay?: boolean; deliveryCost?: number; extraSheet?: boolean } = {}) {
     const plan = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [orderId] }, at(d, 8));
     for (const p of plan.plans) {
       await run("plan.release", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId) }, at(d, 8.5));
       const extra = opts.extraSheet ? [{ skuId: (await q1<{ k: string }>(`select jsonb_object_keys(metrics->'sheetsBySku') as k from cut_plans where id = $1 limit 1`, [p.planId]))!.k, count: 1, reason: "재단 중 원판 1장 파손 (데모)" }] : [];
-      await run("plan.cutDone", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId), extraSheets: extra, workMinutes: 180 }, at(d, 15));
+      await run("plan.cutDone", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId), extraSheets: extra, workMinutes: 180 }, at(d, 13));
       const loads = await asSystem((tx) => tx.query<{ id: string; version: number }>(`select id, version from furnace_loads where cut_plan_id = $1 and status = 'PLANNED' order by load_no`, [p.planId]));
-      for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(d - 1, 11));
+      for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(d, 15.5));
     }
     const lines = await asSystem((tx) => tx.query<{ id: string; spec: LineSpec; qty: number; passed_qty: number; tempered_qty: number; cut_qty: number; laminated_qty: number }>(`select id, spec, qty, passed_qty, tempered_qty, cut_qty, laminated_qty from order_lines where order_id = $1 order by line_no`, [orderId]));
     const lam = lines.filter((l) => l.spec.kind === "LAMINATED");
-    if (lam.length) await run("result.record", "production", { orderId, stage: "LAMINATE", lines: lam.map((l) => ({ orderLineId: l.id, good: (l.spec.plies.some((p) => p.process !== "ANNEALED") ? l.tempered_qty : l.cut_qty) - l.laminated_qty, defect: 0 })), workMinutes: 120 }, at(d - 1, 16));
+    if (lam.length) await run("result.record", "production", { orderId, stage: "LAMINATE", lines: lam.map((l) => ({ orderLineId: l.id, good: (l.spec.plies.some((p) => p.process !== "ANNEALED") ? l.tempered_qty : l.cut_qty) - l.laminated_qty, defect: 0 })), workMinutes: 120 }, at(d, 17));
     const ready = await asSystem((tx) => tx.query<{ id: string; spec: LineSpec; qty: number; passed_qty: number; tempered_qty: number; cut_qty: number; laminated_qty: number; failed_qty: number }>(`select id, spec, qty, passed_qty, tempered_qty, cut_qty, laminated_qty, failed_qty from order_lines where order_id = $1 order by line_no`, [orderId]));
     const insp = ready.map((l, i) => {
       const r = l.spec.kind === "LAMINATED" ? l.laminated_qty : l.spec.plies.some((p) => p.process !== "ANNEALED") ? l.tempered_qty : l.cut_qty;
       const fail = i === 0 ? Math.min(opts.fail ?? 0, r) : 0;
       return { orderLineId: l.id, passed: r - fail, failed: fail, defects: fail ? [{ type: "DISTORTION", cause: "TEMPERING", qty: fail }] : [] };
     });
-    await run("inspection.record", "production", { orderId, lines: insp }, at(d - 2, 9));
+    await run("inspection.record", "production", { orderId, lines: insp }, at(d, 18));
+    let shipDay = d - 1;
     if (opts.fail) {
-      // 재제작: 불합격분 다시 계획·재단·강화·검사
-      const p2 = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [orderId] }, at(d - 2, 13));
+      // 재제작: 불합격분 다시 계획·재단·강화·검사 (다음 날)
+      const p2 = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [orderId] }, at(d - 1, 8));
       for (const p of p2.plans) {
-        await run("plan.release", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId) }, at(d - 2, 13.5));
-        await run("plan.cutDone", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId), workMinutes: 40 }, at(d - 2, 16));
+        await run("plan.release", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId) }, at(d - 1, 8.5));
+        await run("plan.cutDone", "production", { planId: p.planId, expectedVersion: await ver("cut_plans", p.planId), workMinutes: 40 }, at(d - 1, 10));
         const loads = await asSystem((tx) => tx.query<{ id: string; version: number }>(`select id, version from furnace_loads where cut_plan_id = $1 and status = 'PLANNED'`, [p.planId]));
-        for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(d - 3, 10));
+        for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(d - 1, 12));
       }
       const l0 = (await asSystem((tx) => tx.query<{ id: string; tempered_qty: number; passed_qty: number; failed_qty: number; qty: number }>(`select id, tempered_qty, passed_qty, failed_qty, qty from order_lines where order_id = $1 order by line_no limit 1`, [orderId])))[0];
-      await run("inspection.record", "production", { orderId, lines: [{ orderLineId: l0.id, passed: l0.qty - l0.passed_qty, failed: 0 }] }, at(d - 3, 14));
+      await run("inspection.record", "production", { orderId, lines: [{ orderLineId: l0.id, passed: l0.qty - l0.passed_qty, failed: 0 }] }, at(d - 1, 14));
       const rw = await asSystem((tx) => tx.query<{ id: string; version: number }>(`select id, version from rework_orders where order_id = $1 and status = 'OPEN'`, [orderId]));
-      for (const r of rw) await run("rework.update", "production", { reworkId: r.id, expectedVersion: r.version, status: "DONE", actualCost: 0 }, at(d - 3, 15));
+      for (const r of rw) await run("rework.update", "production", { reworkId: r.id, expectedVersion: r.version, status: "DONE", actualCost: 0 }, at(d - 1, 15));
+      shipDay = d - 2;
     }
     if (opts.ship === false) return;
     const ol = await asSystem((tx) => tx.query<{ id: string; passed_qty: number; shipped_qty: number }>(`select id, passed_qty, shipped_qty from order_lines where order_id = $1`, [orderId]));
-    const sh = await run<{ shipmentId: string }>("shipment.create", "office", { orderId, plannedDate: todaySeoul(at(d - 3)), lines: ol.map((l) => ({ orderLineId: l.id, qty: l.passed_qty - l.shipped_qty })) }, at(d - 3, 9));
-    await run("shipment.dispatch", "office", { shipmentId: sh.shipmentId, expectedVersion: await ver("shipments", sh.shipmentId), vehicle: "5톤 윙바디 (데모)", driver: "배송 기사", deliveryCost: opts.deliveryCost }, at(d - 3, 13));
+    const sh = await run<{ shipmentId: string }>("shipment.create", "office", { orderId, plannedDate: todaySeoul(at(shipDay)), lines: ol.map((l) => ({ orderLineId: l.id, qty: l.passed_qty - l.shipped_qty })) }, at(shipDay, 8));
+    await run("shipment.dispatch", "office", { shipmentId: sh.shipmentId, expectedVersion: await ver("shipments", sh.shipmentId), vehicle: "5톤 윙바디 (데모)", driver: "배송 기사", deliveryCost: opts.deliveryCost }, at(shipDay, 9.5));
     if (opts.deliver === false) return;
-    await run("shipment.deliver", "office", { shipmentId: sh.shipmentId, expectedVersion: await ver("shipments", sh.shipmentId), receivedBy: "현장 인수자" }, at(d - 3, 17));
+    await run("shipment.deliver", "office", { shipmentId: sh.shipmentId, expectedVersion: await ver("shipments", sh.shipmentId), receivedBy: "현장 인수자" }, at(shipDay, 15));
     if (opts.invoice === false) return;
-    const inv = await run<{ invoiceId: string; total: number }>("invoice.issue", "office", { orderId, shipmentId: sh.shipmentId, issuedOn: todaySeoul(at(d - 3)) }, at(d - 3, 18));
-    if (opts.pay) await run("payment.record", "office", { invoiceId: inv.invoiceId, amount: inv.total, paidOn: todaySeoul(at(Math.max(0, d - 20))), method: "TRANSFER" }, at(Math.max(0, d - 20), 11));
+    const inv = await run<{ invoiceId: string; total: number }>("invoice.issue", "office", { orderId, shipmentId: sh.shipmentId, issuedOn: todaySeoul(at(shipDay)) }, at(shipDay, 18));
+    if (opts.pay) await run("payment.record", "office", { invoiceId: inv.invoiceId, amount: inv.total, paidOn: todaySeoul(at(Math.max(1, shipDay - 20))), method: "TRANSFER" }, at(Math.max(1, shipDay - 20), 11));
   }
 
   // ── 과거 사건 (종료·정산까지) ──
@@ -194,8 +199,10 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   for (const h of history) {
     const r = await request(h.k, h.lines, at(h.d, 9), { siteName: h.site });
     await quoteSent(r.rfqId, new Date(at(h.d, 9).getTime() + h.lagH * 3_600_000));
-    const orderId = await confirm(h.k, r.rfqId, at(h.d - 2, 11), `PO-${h.k}-${String(++po).padStart(3, "0")}`);
-    await produce(orderId, h.d - 3, { fail: h.fail, deliveryCost: h.delivery, pay: h.pay, extraSheet: h.extra });
+    // 견적 발송 3시간 뒤 수락·발주 → 다음 날 생산 → 그다음 날 출하 (약속일은 견적 엔진이 계산한 출하일)
+    const confirmAt = new Date(at(h.d, 9).getTime() + (h.lagH + 3) * 3_600_000);
+    const orderId = await confirm(h.k, r.rfqId, confirmAt, `PO-${h.k}-${String(++po).padStart(3, "0")}`);
+    await produce(orderId, h.d - Math.floor((9 + h.lagH + 3) / 24) - 1, { fail: h.fail, deliveryCost: h.delivery, pay: h.pay, extraSheet: h.extra });
   }
   // 미수주 이력 (거절·만료) — 전환율 분모
   {
@@ -215,35 +222,35 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
     const r = await request("D", [T("CL8", 1400, 2000, 12)], at(12, 9), { siteName: "증평 ○○병원 (가상)" });
     await quoteSent(r.rfqId, at(12, 14));
     const o = await confirm("D", r.rfqId, at(11, 10), "PO-D-201");
-    await produce(o, 9, { deliveryCost: 70000, invoice: false });
+    await produce(o, 10, { deliveryCost: 70000, invoice: false });
   }
   // 출하 대기 (검사 합격 완료)
   {
-    const r = await request("A", [T("CL6", 1180, 1980, 18, { edge: "SEAMED" })], at(9, 9), { siteName: "음성 ○○주택 (가상)", requestedDate: todaySeoul(at(-2)) });
-    await quoteSent(r.rfqId, at(9, 13));
-    const o = await confirm("A", r.rfqId, at(8, 10), "PO-A-202");
-    await produce(o, 5, { ship: false });
+    const r = await request("A", [T("CL6", 1180, 1980, 18, { edge: "SEAMED" })], at(3, 9), { siteName: "음성 ○○주택 (가상)", requestedDate: todaySeoul(at(-2)) });
+    await quoteSent(r.rfqId, at(3, 13));
+    const o = await confirm("A", r.rfqId, at(2, 10), "PO-A-202");
+    await produce(o, 1, { ship: false });
   }
   // 재작업 진행 중 (검사 불합격 → 재제작 대기)
   {
-    const r = await request("C", [T("CL10", 900, 2000, 6, { label: "욕실 도어", edge: "PENCIL_POLISH", holes: [{ diameterMm: 14, xMm: 60, yMm: 900 }] })], at(8, 10), { siteName: "성수 ○○오피스텔 (가상)" });
-    await quoteSent(r.rfqId, at(8, 12));
-    const o = await confirm("C", r.rfqId, at(7, 10), "PO-C-203");
-    const p = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [o] }, at(5, 8));
+    const r = await request("C", [T("CL10", 900, 2000, 6, { label: "욕실 도어", edge: "PENCIL_POLISH", holes: [{ diameterMm: 14, xMm: 60, yMm: 900 }] })], at(4, 10), { siteName: "성수 ○○오피스텔 (가상)" });
+    await quoteSent(r.rfqId, at(4, 12));
+    const o = await confirm("C", r.rfqId, at(3, 10), "PO-C-203");
+    const p = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [o] }, at(2, 8));
     for (const x of p.plans) {
-      await run("plan.release", "production", { planId: x.planId, expectedVersion: await ver("cut_plans", x.planId) }, at(5, 8.5));
-      await run("plan.cutDone", "production", { planId: x.planId, expectedVersion: await ver("cut_plans", x.planId), workMinutes: 60 }, at(5, 14));
+      await run("plan.release", "production", { planId: x.planId, expectedVersion: await ver("cut_plans", x.planId) }, at(2, 8.5));
+      await run("plan.cutDone", "production", { planId: x.planId, expectedVersion: await ver("cut_plans", x.planId), workMinutes: 60 }, at(2, 14));
       const loads = await asSystem((tx) => tx.query<{ id: string; version: number }>(`select id, version from furnace_loads where cut_plan_id = $1`, [x.planId]));
-      for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(4, 10));
+      for (const l of loads) await run("load.done", "production", { loadId: l.id, expectedVersion: l.version }, at(2, 16));
     }
     const l = (await asSystem((tx) => tx.query<{ id: string; tempered_qty: number }>(`select id, tempered_qty from order_lines where order_id = $1`, [o])))[0];
-    await run("inspection.record", "production", { orderId: o, lines: [{ orderLineId: l.id, passed: l.tempered_qty - 2, failed: 2, defects: [{ type: "BREAKAGE", cause: "HANDLING", qty: 1 }, { type: "HOLE", cause: "PROCESSING", qty: 1 }] }] }, at(3, 15));
+    await run("inspection.record", "production", { orderId: o, lines: [{ orderLineId: l.id, passed: l.tempered_qty - 2, failed: 2, defects: [{ type: "BREAKAGE", cause: "HANDLING", qty: 1 }, { type: "HOLE", cause: "PROCESSING", qty: 1 }] }] }, at(1, 15));
   }
   // 생산 중 (재단 완료 · 강화 대기)
   {
-    const r = await request("B", [LAM("CL6", 1200, 1100, 20, { label: "계단 난간", holes: [{ diameterMm: 22, xMm: 100, yMm: 120 }, { diameterMm: 22, xMm: 1100, yMm: 120 }] }), T("CL12", 1000, 2400, 6, { label: "출입구" })], at(7, 9), { siteName: "청주 ○○문화센터 (가상)" });
-    await quoteSent(r.rfqId, at(7, 16));
-    const o = await confirm("B", r.rfqId, at(6, 10), "PO-B-204");
+    const r = await request("B", [LAM("CL6", 1200, 1100, 20, { label: "계단 난간", holes: [{ diameterMm: 22, xMm: 100, yMm: 120 }, { diameterMm: 22, xMm: 1100, yMm: 120 }] }), T("CL12", 1000, 2400, 6, { label: "출입구" })], at(3, 9), { siteName: "청주 ○○문화센터 (가상)" });
+    await quoteSent(r.rfqId, at(3, 16));
+    const o = await confirm("B", r.rfqId, at(2, 10), "PO-B-204");
     const p = await run<{ plans: { planId: string }[] }>("plan.build", "production", { orderIds: [o] }, at(1, 8));
     for (const x of p.plans) {
       await run("plan.release", "production", { planId: x.planId, expectedVersion: await ver("cut_plans", x.planId) }, at(1, 8.5));
@@ -252,18 +259,18 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   }
   // 생산계획 수립됨 (작업 지시 대기)
   {
-    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(5, 10), { siteName: "음성 ○○공장 사무동 (가상)" });
-    await quoteSent(r.rfqId, at(5, 13));
-    const o = await confirm("A", r.rfqId, at(4, 10), "PO-A-205");
+    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(2, 10), { siteName: "음성 ○○공장 사무동 (가상)" });
+    await quoteSent(r.rfqId, at(2, 13));
+    const o = await confirm("A", r.rfqId, at(1, 10), "PO-A-205");
     await run("plan.build", "production", { orderIds: [o] }, at(0, 8));
   }
   // 발주 확정 · 계획 전 (통합 생산 후보: CL8 · CL6)
   {
-    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(3, 10), { siteName: "괴산 ○○학교 (가상)" });
-    await quoteSent(r.rfqId, at(3, 15));
-    await confirm("D", r.rfqId, at(2, 10), "PO-D-206");
-    const r2 = await request("E", [T("CL6", 1180, 1980, 12, { edge: "SEAMED" })], at(4, 11), { siteName: "충주 ○○주택 (가상)" });
-    await quoteSent(r2.rfqId, at(4, 16));
+    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(2, 10), { siteName: "괴산 ○○학교 (가상)" });
+    await quoteSent(r.rfqId, at(2, 15));
+    await confirm("D", r.rfqId, at(1, 10), "PO-D-206");
+    const r2 = await request("E", [T("CL6", 1180, 1980, 12, { edge: "SEAMED" })], at(2, 11), { siteName: "충주 ○○주택 (가상)" });
+    await quoteSent(r2.rfqId, at(2, 16));
     await confirm("E", r2.rfqId, at(1, 9), "PO-E-207");
   }
   // 발송 후 회신 대기 (AX Coach: 회신 확인)

@@ -1,0 +1,403 @@
+"use client";
+/** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
+import Link from "next/link";
+import { use, useMemo, useState } from "react";
+import { ArrowRight, Calculator, FileDown, PencilLine, Send, ShieldX } from "lucide-react";
+import type { QuoteResult } from "@/lib/engine/quoteEngine";
+import { useCommand, useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { CHANNEL_LABEL, EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL, QUOTE_STATUS, RFQ_STATUS, ORDER_STATUS_LABEL } from "@/lib/client/labels";
+import { day, dt, pct, won } from "@/lib/client/format";
+import { CaseNo, CaseTimeline, Q, SB, Section, type EventRow } from "@/components/common";
+import { CmdButton, ReasonButton } from "@/components/actions";
+import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCard, PriceCard } from "@/components/quote/QuoteAnalysis";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Textarea, cx } from "@/components/ui/ui";
+
+interface Detail {
+  rfq: Record<string, unknown> & { id: string; case_no: string; status: string; version: number; customer_name: string; customer_id: string; channel: string; site_name: string; ship_to: string; requested_date: string | null; target_price: number | null; include_delivery: boolean; note: string; decline_reason: string; created_at: string; submitted_by_name: string | null };
+  lines: { line_no: number; label: string; kind: string; plies: { materialId: string; process: string }[]; interlayer: string | null; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number; rotation_allowed: boolean; note: string }[];
+  files: { id: string; name: string; size: number }[];
+  quotes: { id: string; status: string; revision: number; supply_amount: number | null; vat: number | null; total: number | null; valid_until: string; ship_date: string; customer_note: string; sent_at: string | null; created_at: string; version: number; created_by_name: string | null; approved_by_name: string | null; decision_note: string }[];
+  quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
+  costing: { verdict: string; est_cost: number; est_margin_rate: number; recommended_price: number; floor_price: number; override: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null; result: QuoteResult; created_at: string } | null;
+  order: { id: string; status: string; case_no: string; promised_date: string | null } | null;
+  events: EventRow[];
+  canPrice: boolean;
+}
+interface Cfg {
+  config: { furnace: { bedWidthMm: number; bedLengthMm: number } };
+}
+
+export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: string }> }) {
+  const { rfqId } = use(params);
+  const q = useQuery<Detail>("rfq.detail", { rfqId });
+  const cfg = useQuery<Cfg>("settings.get", {});
+  const { me } = useSession();
+  const biz = me?.role === "ceo" || me?.role === "office";
+  return (
+    <Q q={q} rows={10}>
+      {(d) => {
+        const latest = d.quotes[0];
+        const r = d.costing?.result;
+        return (
+          <div>
+            <PageHead
+              kicker={
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <Link href="/ax/quotes" className="hover:underline">
+                    견적·수주
+                  </Link>
+                  <span aria-hidden>›</span> <CaseNo v={d.rfq.case_no} /> <SB map={RFQ_STATUS} v={d.rfq.status} />
+                  {latest && <SB map={QUOTE_STATUS} v={latest.status} />}
+                </span>
+              }
+              title={`${d.rfq.customer_name}${d.rfq.site_name ? ` · ${d.rfq.site_name}` : ""}`}
+              sub={`${CHANNEL_LABEL[d.rfq.channel] ?? d.rfq.channel} 접수 ${dt(d.rfq.created_at)}${d.rfq.submitted_by_name ? ` · ${d.rfq.submitted_by_name}` : ""}${latest ? ` · 견적 ${latest.revision}차` : ""}`}
+              right={biz && <Actions d={d} />}
+            />
+            {d.order && (
+              <Notice tone="ok" title={`발주 확정 — ${ORDER_STATUS_LABEL[d.order.status as keyof typeof ORDER_STATUS_LABEL] ?? d.order.status}`}>
+                약속 출하일 {day(d.order.promised_date)} ·{" "}
+                <Link href={`/ax/orders/${d.order.id}`} className="font-semibold underline">
+                  주문 진행 보기
+                </Link>
+              </Notice>
+            )}
+            {d.rfq.status === "DECLINED" && <Notice tone="bad" title="제작 불가로 회신함">{d.rfq.decline_reason}</Notice>}
+            <div className="mt-4 grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_320px]">
+              <div className="@container min-w-0 space-y-5">
+                {!d.canPrice && <Notice tone="info" title="생산 담당 화면">판매가·원가·마진은 대표·사무실만 볼 수 있습니다 (서버에서 제외됨).</Notice>}
+                {r && (
+                  <>
+                    <DecisionCard r={r} override={d.costing?.override} />
+                    {r.decision.verdict !== "BLOCKED" && <PriceCard r={r} />}
+                    {r.decision.verdict !== "BLOCKED" && <CostMergeCard r={r} />}
+                    <NestingCard r={r} />
+                    <FurnaceScheduleCard r={r} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
+                    <CalcSteps r={r} />
+                  </>
+                )}
+                {d.canPrice && !r && (
+                  <Card className="p-5">
+                    <p className="font-semibold">아직 계산된 견적이 없습니다.</p>
+                    <p className="mt-1 text-[0.84rem] text-ink-3">자동 접수 계산이 실패했거나 요청이 수정되었습니다. 오른쪽 위 &lsquo;다시 계산&rsquo;을 누르세요.</p>
+                  </Card>
+                )}
+              </div>
+              <div className="min-w-0 space-y-5">
+                <Section title="요청 내용">
+                  <KV
+                    cols={1}
+                    items={[
+                      ["납품지", d.rfq.ship_to || "—"],
+                      ["희망 출하일", day(d.rfq.requested_date)],
+                      ...(d.canPrice ? ([["희망 금액", d.rfq.target_price ? won(d.rfq.target_price) : "—"]] as [string, string][]) : []),
+                      ["배송", d.rfq.include_delivery ? "포함" : "거래처 직접 수령"],
+                      ["메모", d.rfq.note || "—"],
+                    ]}
+                  />
+                  {d.files.length > 0 && (
+                    <ul className="mt-3 space-y-1">
+                      {d.files.map((f) => (
+                        <li key={f.id}>
+                          <a href={`/api/files/${f.id}`} className="hov inline-flex items-center gap-1.5 rounded-lg px-1 text-[0.82rem] font-semibold text-tink hover:underline">
+                            <FileDown size={15} aria-hidden /> {f.name}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Section>
+                <Section title={`품목 ${d.lines.length}종`}>
+                  <ul className="divide-y divide-line">
+                    {d.lines.map((l) => (
+                      <li key={l.line_no} className="py-2.5 text-[0.84rem]">
+                        <p className="font-semibold">
+                          {l.line_no}. {l.label || PRODUCT_LABEL[l.kind]} <span className="num font-normal text-ink-3">× {l.qty}장</span>
+                        </p>
+                        <p className="num text-ink-2">
+                          {l.width_mm}×{l.height_mm}mm · {l.plies.map((p) => p.materialId).join(" + ")} · {PRODUCT_LABEL[l.kind]}
+                          {l.kind === "LAMINATED" && ` (${PROCESS_LABEL[l.plies[0]?.process]} · ${INTERLAYER_LABEL[l.interlayer ?? ""] ?? ""})`}
+                        </p>
+                        <p className="text-[0.76rem] text-ink-3">
+                          {EDGE_LABEL[l.edge]} · 타공 {l.holes.length} · 따내기 {l.notches} · 도려내기 {l.cutouts} · {l.rotation_allowed ? "회전 허용" : "회전 금지"}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+                {d.canPrice && d.quotes.length > 0 && (
+                  <Section title="견적 이력">
+                    <ul className="space-y-2">
+                      {d.quotes.map((x) => (
+                        <li key={x.id} className="rounded-xl border border-line p-3 text-[0.82rem]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">{x.revision}차</span>
+                            <SB map={QUOTE_STATUS} v={x.status} />
+                          </div>
+                          <p className="num mt-1">
+                            {won(x.supply_amount)} · 출하 {day(x.ship_date)} · 유효 {day(x.valid_until)}
+                          </p>
+                          <p className="text-[0.72rem] text-ink-3">
+                            {x.approved_by_name ? `승인 ${x.approved_by_name}` : `작성 ${x.created_by_name ?? "자동 접수"}`}
+                            {x.sent_at && ` · 발송 ${dt(x.sent_at)}`}
+                          </p>
+                          {x.decision_note && <p className="mt-1 text-[0.76rem] text-ink-2">거래처: {x.decision_note}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                )}
+                <CaseTimeline events={d.events} />
+              </div>
+            </div>
+          </div>
+        );
+      }}
+    </Q>
+  );
+}
+
+function Actions({ d }: { d: Detail }) {
+  const latest = d.quotes[0];
+  const blocked = d.costing?.verdict === "BLOCKED";
+  const rfqOpen = ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED", "QUOTED", "EXPIRED"].includes(d.rfq.status);
+  const recompute = rfqOpen && (!latest || ["DRAFT", "CHANGE_REQUESTED", "EXPIRED", "REJECTED"].includes(latest.status)) && (
+    <CmdButton name="quote.compute" args={{ rfqId: d.rfq.id }} icon={<Calculator size={16} />} done="최신 재고·일정·원가로 다시 계산했습니다." testid="quote-recompute">
+      다시 계산
+    </CmdButton>
+  );
+  const decline = rfqOpen && !d.order && (
+    <ReasonButton name="rfq.decline" args={{ rfqId: d.rfq.id, expectedVersion: d.rfq.version }} title="제작 불가 회신" label="거래처에 보낼 사유" body="거래처 포털에 '회신: 제작 불가'와 사유가 표시됩니다. 대안 사양(두께·크기·구멍 위치)을 함께 적으면 재요청으로 이어질 수 있습니다." variant={blocked ? "danger" : "ghost"} icon={<ShieldX size={16} />} done="제작 불가로 회신했습니다." testid="rfq-decline">
+      제작 불가 회신
+    </ReasonButton>
+  );
+  if (!latest) return <>{recompute}</>;
+  if (latest.status === "DRAFT")
+    return (
+      <>
+        {decline}
+        {recompute}
+        {!blocked && <AdjustButton d={d} />}
+        {blocked ? (
+          <Button variant="secondary" disabled title="안전·필수 제조조건 위반 — 승인할 수 없습니다" icon={<ShieldX size={16} />} data-testid="quote-approve-blocked">
+            승인 불가 (제조 불가)
+          </Button>
+        ) : (
+          <CmdButton
+            name="quote.approve"
+            args={{ quoteId: latest.id, expectedVersion: latest.version, send: true }}
+            variant="primary"
+            icon={<Send size={16} />}
+            confirm={{
+              title: "승인하고 거래처에 발송",
+              ok: "승인·발송",
+              body: (
+                <>
+                  <p>
+                    공급가 <b className="num">{won(latest.supply_amount)}</b> · 출하 {day(latest.ship_date)} · 유효기간 {day(latest.valid_until)}
+                  </p>
+                  <p className="text-[0.8rem] text-ink-3">지금의 계산 결과(엔진 버전·제조조건·원가 설정·입력값)가 승인 스냅샷으로 고정되고, 거래처 포털에 견적이 나타납니다.</p>
+                  {d.costing?.override?.belowFloor && <Notice tone="warn">최저가 미만 — 대표만 승인할 수 있습니다.</Notice>}
+                </>
+              ),
+            }}
+            done="승인하고 거래처에 발송했습니다."
+            testid="quote-approve"
+          >
+            승인 후 발송
+          </CmdButton>
+        )}
+      </>
+    );
+  if (latest.status === "APPROVED")
+    return (
+      <CmdButton name="quote.send" args={{ quoteId: latest.id, expectedVersion: latest.version }} variant="primary" icon={<Send size={16} />} done="발송했습니다." testid="quote-send">
+        거래처에 발송
+      </CmdButton>
+    );
+  if (latest.status === "SENT")
+    return (
+      <>
+        <ReasonButton name="quote.reject" args={{ quoteId: latest.id, expectedVersion: latest.version }} title="거래처 거절 기록" label="거절 사유 (전화로 들은 내용)" variant="ghost" done="거절로 기록했습니다.">
+          거절 기록
+        </ReasonButton>
+        <ReasonButton name="quote.requestChange" args={{ quoteId: latest.id, expectedVersion: latest.version }} field="message" title="변경 요청 기록" label="변경 요청 내용" done="변경 요청으로 기록했습니다. 다시 계산하세요.">
+          변경 요청 기록
+        </ReasonButton>
+        <PhoneOrderButton d={d} />
+      </>
+    );
+  if (latest.status === "ACCEPTED" && !d.order) return <PhoneOrderButton d={d} acceptedAlready />;
+  if (d.order)
+    return (
+      <LinkButton href={`/ax/orders/${d.order.id}`} variant="primary" icon={<ArrowRight size={16} />}>
+        주문 진행
+      </LinkButton>
+    );
+  return <>{recompute}</>;
+}
+
+/** 전화·메일로 받은 발주를 거래처 대신 기록: 수락 → 발주 확정 (두 명령 · 각각 기록) */
+function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?: boolean }) {
+  const latest = d.quotes[0];
+  const accept = useCommand();
+  const confirm = useCommand();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [po, setPo] = useState("");
+  async function go() {
+    if (!acceptedAlready) {
+      const r = await accept.run<{ status: string; expired: boolean }>("quote.accept", { quoteId: latest.id, expectedVersion: latest.version });
+      if (!r) return;
+      if (r.expired) {
+        toast("warn", "유효기간이 지나 견적이 만료되었습니다. 다시 계산해 새 견적을 보내세요.");
+        setOpen(false);
+        return;
+      }
+    }
+    const o = await confirm.run<{ orderId: string }>("order.confirm", { quoteId: latest.id, poNo: po });
+    if (o) {
+      setOpen(false);
+      toast("ok", "발주 확정 — 생산계획 대기 목록에 올렸습니다.");
+    }
+  }
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)} data-testid="phone-order">
+        {acceptedAlready ? "발주 확정" : "발주 받음 (대신 기록)"}
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="발주 확정"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              닫기
+            </Button>
+            <Button busy={accept.busy || confirm.busy} onClick={go} data-testid="phone-order-ok">
+              발주 확정
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-[0.86rem] text-ink-2">
+            {d.rfq.customer_name}의 {latest.revision}차 견적 <b className="num">{won(latest.supply_amount)}</b>로 발주를 확정합니다. 약속 출하일은 견적의 출하일({day(latest.ship_date)})입니다.
+          </p>
+          <Field label="거래처 발주 번호 (선택)" htmlFor="po-no">
+            <Input id="po-no" value={po} onChange={(e) => setPo(e.target.value)} maxLength={60} />
+          </Field>
+          <ErrorBox error={accept.error ?? confirm.error} />
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+function AdjustButton({ d }: { d: Detail }) {
+  const latest = d.quotes[0];
+  const cmd = useCommand();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [prices, setPrices] = useState<Record<number, number>>({});
+  const [ship, setShip] = useState(latest.ship_date);
+  const [valid, setValid] = useState(latest.valid_until);
+  const [note, setNote] = useState(latest.customer_note ?? "");
+  const [reason, setReason] = useState("");
+  const supply = useMemo(() => d.quoteLines.reduce((s, l) => s + (prices[l.line_no] ?? l.unit_price) * l.qty, 0), [d.quoteLines, prices]);
+  const est = d.costing?.est_cost ?? 0;
+  const floor = d.costing?.floor_price ?? 0;
+  const margin = supply > 0 ? (supply - est) / supply : 0;
+  async function go() {
+    const r = await cmd.run("quote.adjust", { quoteId: latest.id, expectedVersion: latest.version, lines: Object.entries(prices).map(([k, v]) => ({ lineNo: Number(k), unitPrice: v })), shipDate: ship, validUntil: valid, customerNote: note, reason });
+    if (r) {
+      setOpen(false);
+      toast("ok", "조정했습니다. 사유와 조정 전 금액이 기록되었습니다.");
+    }
+  }
+  return (
+    <>
+      <Button variant="secondary" icon={<PencilLine size={16} />} onClick={() => setOpen(true)} data-testid="quote-adjust">
+        금액·날짜 조정
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="견적 조정"
+        wide
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              닫기
+            </Button>
+            <Button busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="quote-adjust-ok">
+              조정 저장
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="overflow-x-auto">
+            <table className="tbl min-w-[520px]">
+              <thead>
+                <tr>
+                  <th>품목</th>
+                  <th className="text-right">수량</th>
+                  <th className="text-right">추천 단가</th>
+                  <th className="text-right">조정 단가</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.quoteLines.map((l) => (
+                  <tr key={l.line_no}>
+                    <td className="max-w-[240px] truncate text-[0.84rem]">{l.description}</td>
+                    <td className="num text-right">{l.qty}</td>
+                    <td className="num text-right text-ink-3">{won(l.unit_price)}</td>
+                    <td className="text-right">
+                      <Input type="number" min={0} className="h-9 w-32 text-right" value={prices[l.line_no] ?? l.unit_price} onChange={(e) => setPrices({ ...prices, [l.line_no]: Math.max(0, Number(e.target.value) || 0) })} aria-label={`${l.line_no}번 품목 단가`} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className={cx("grid grid-cols-3 gap-3 rounded-xl p-3 text-[0.84rem]", supply < floor ? "bg-bad-soft" : "bg-surface-2")}>
+            <div>
+              <p className="text-ink-3">조정 공급가</p>
+              <p className="num font-bold">{won(supply)}</p>
+            </div>
+            <div>
+              <p className="text-ink-3">예상 마진</p>
+              <p className={cx("num font-bold", margin < 0.08 && "text-bad")}>{pct(margin)}</p>
+            </div>
+            <div>
+              <p className="text-ink-3">최저가</p>
+              <p className="num font-bold">{won(floor)}</p>
+            </div>
+          </div>
+          {supply < floor && <Notice tone="bad">최저가 미만입니다. 저장은 되지만 승인은 대표만 할 수 있습니다.</Notice>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="출하 예정일" hint={`계산된 출하 가능일 ${day(d.costing?.result.schedule.keepPlan.shipDate ?? null)} — 앞당기면 납기 위험`} htmlFor="adj-ship">
+              <Input id="adj-ship" type="date" value={ship} onChange={(e) => setShip(e.target.value)} />
+            </Field>
+            <Field label="견적 유효기간" htmlFor="adj-valid">
+              <Input id="adj-valid" type="date" value={valid} onChange={(e) => setValid(e.target.value)} />
+            </Field>
+          </div>
+          {d.costing?.result.schedule.keepPlan.shipDate && ship < d.costing.result.schedule.keepPlan.shipDate && <Notice tone="warn">계산된 출하 가능일보다 이릅니다. 다른 주문 일정에 영향이 있을 수 있습니다.</Notice>}
+          <Field label="거래처에 보이는 메모" htmlFor="adj-note">
+            <Textarea id="adj-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
+          </Field>
+          <Field label="조정 사유 (내부 기록)" required htmlFor="adj-reason">
+            <Input id="adj-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 장기 거래처 단가 협의" data-testid="quote-adjust-reason" />
+          </Field>
+          <ErrorBox error={cmd.error} />
+          <Badge tone="neutral">조정 전 추천가·원가·마진은 그대로 보존되어 비교됩니다</Badge>
+        </div>
+      </Modal>
+    </>
+  );
+}

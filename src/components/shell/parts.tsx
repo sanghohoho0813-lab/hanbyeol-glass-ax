@@ -1,0 +1,173 @@
+"use client";
+/** Shell 공통 부품: 브랜드 · 실시간 시계 · 화면 설정(테마 7종·글자 크기·모션) · 비밀번호 변경 */
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, Palette } from "lucide-react";
+import { call } from "@/lib/client/api";
+import { setPrefs, usePrefs } from "@/lib/client/prefs";
+import { useSession } from "@/lib/client/session";
+import { THEMES } from "@/lib/theme/themes";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { Button, ErrorBox, Field, Input, Tabs, cx } from "@/components/ui/ui";
+
+export function BrandMark({ size = 30 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0">
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="#15181d" />
+      <path d="M17 46 L31 14 H40 L26 46 Z" fill="#dfe7ee" opacity=".95" />
+      <path d="M33 46 L44 21 H50 L39 46 Z" fill="#a9c2d3" opacity=".9" />
+      <rect x="14" y="48" width="36" height="3.5" rx="1.75" fill="#D47A4A" />
+    </svg>
+  );
+}
+
+export function Brand({ compact, sub = true, light }: { compact?: boolean; sub?: boolean; light?: boolean }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2.5">
+      <BrandMark />
+      {!compact && (
+        <span className="min-w-0 leading-tight">
+          <span className={cx("block truncate text-[0.92rem] font-extrabold tracking-tight", light ? "text-white" : "text-[var(--t-shell-strong)]")}>
+            HANBYEOL <span className="text-[var(--t-wordmark)]">GLASS</span> AX
+          </span>
+          {sub && <span className={cx("block truncate text-[0.68rem] font-medium", light ? "text-white/65" : "text-[var(--t-shell-muted)]")}>㈜한별강화 · 판유리 가공 운영 시스템</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** 한국 시간 실시간 시계 (초 단위) */
+export function LiveClock({ className }: { className?: string }) {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!now) return <span className={cx("num inline-block w-[11.5rem]", className)} aria-hidden />;
+  const d = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short" }).format(now);
+  const t = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
+  return (
+    <span className={cx("num inline-flex items-center gap-1.5 whitespace-nowrap", className)} data-testid="live-clock" title="한국 표준시 (KST)">
+      <span>{d}</span>
+      <span className="font-bold text-ink">{t}</span>
+    </span>
+  );
+}
+
+export function PrefsButton({ className, label }: { className?: string; label?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={cx("hov press inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-[0.8rem] font-semibold text-ink-2 hover:bg-[#eef0f3]", className)} aria-label="화면 설정" data-testid="prefs-open">
+        <Palette size={17} aria-hidden />
+        {label && "화면 설정"}
+      </button>
+      <PrefsModal open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+export function PrefsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const p = usePrefs();
+  return (
+    <Modal open={open} onClose={onClose} title="화면 설정" testid="prefs-modal">
+      <div className="space-y-5">
+        <section>
+          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">테마 (7종)</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {THEMES.map((t) => (
+              <button key={t.id} type="button" onClick={() => setPrefs({ theme: t.id })} aria-pressed={p.theme === t.id} className={cx("hov hov-lift press relative flex flex-col gap-2 rounded-2xl border p-2.5 text-left", p.theme === t.id ? "border-ink ring-2 ring-ink/10" : "border-line")} data-testid={`theme-${t.id}`}>
+                <span className="flex h-9 overflow-hidden rounded-lg border border-line">
+                  <span className="w-1/3" style={{ background: t.core.shell }} />
+                  <span className="w-1/3" style={{ background: t.core.primary }} />
+                  <span className="w-1/6" style={{ background: t.core.highlight }} />
+                  <span className="w-1/6" style={{ background: t.core.soft }} />
+                </span>
+                <span className="text-[0.76rem] font-semibold text-ink-2">
+                  {t.no} {t.name}
+                </span>
+                {p.theme === t.id && (
+                  <span className="absolute right-2 top-2 rounded-full bg-ink p-0.5 text-white">
+                    <Check size={12} aria-hidden />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-[0.74rem] text-ink-3">테마는 메뉴·강조색만 바꿉니다. 표·입력칸·경고색은 모든 테마에서 같습니다.</p>
+        </section>
+        <section>
+          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">글자 크기</h3>
+          <Tabs value={p.font} onChange={(v) => setPrefs({ font: v })} items={[{ id: "s", label: "작게" }, { id: "m", label: "기본 (권장)" }, { id: "l", label: "크게" }]} />
+        </section>
+        <section>
+          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">화면 움직임</h3>
+          <Tabs value={p.motion} onChange={(v) => setPrefs({ motion: v })} items={[{ id: "auto", label: "기기 설정 따름" }, { id: "full", label: "켜기" }, { id: "reduce", label: "줄이기" }]} />
+        </section>
+      </div>
+    </Modal>
+  );
+}
+
+/** 첫 로그인(임시 비밀번호)이면 바꿀 때까지 닫을 수 없다 */
+export function ForcePasswordChange() {
+  const { me, reload } = useSession();
+  const toast = useToast();
+  const [cur, setCur] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Error | null>(null);
+  if (!me?.mustChangePassword) return null;
+  async function save() {
+    setErr(null);
+    if (next !== again) return setErr(new Error("새 비밀번호가 서로 다릅니다."));
+    setBusy(true);
+    try {
+      await call("/api/auth/password", { json: { current: cur, next } });
+      await reload();
+      toast("ok", "비밀번호를 바꿨습니다. 다른 기기의 로그인은 해제되었습니다.");
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal open onClose={() => {}} title="비밀번호를 먼저 바꿔주세요" footer={<Button busy={busy} onClick={save}>변경하고 시작</Button>}>
+      <div className="space-y-3">
+        <p className="text-[0.86rem] text-ink-3">관리자가 만든 임시 비밀번호로 로그인했습니다. 본인만 아는 비밀번호로 바꿔야 계속할 수 있습니다.</p>
+        <Field label="현재(임시) 비밀번호" htmlFor="pw-cur">
+          <Input id="pw-cur" type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} />
+        </Field>
+        <Field label="새 비밀번호" hint="8자 이상 · 영문과 숫자 포함" htmlFor="pw-new">
+          <Input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+        </Field>
+        <Field label="새 비밀번호 확인" htmlFor="pw-again">
+          <Input id="pw-again" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+        </Field>
+        <ErrorBox error={err} />
+      </div>
+    </Modal>
+  );
+}
+
+export function DataClassBadge({ cls, practice }: { cls?: string; practice?: boolean }) {
+  if (practice) return <span className="inline-flex items-center rounded-full bg-warn-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-warn" title="연습 모드: 기록은 실증 성과 표본에서 제외됩니다">연습 모드</span>;
+  if (cls === "DEMO") return <span className="inline-flex items-center rounded-full bg-[#fbeee6] px-2.5 py-0.5 text-[0.72rem] font-bold text-[#9a4a1f]" title="데모 데이터 — 실증 성과로 쓸 수 없음">DEMO 데이터</span>;
+  if (cls === "LIVE") return <span className="inline-flex items-center rounded-full bg-ok-soft px-2.5 py-0.5 text-[0.72rem] font-bold text-ok">운영 데이터</span>;
+  return null;
+}
+
+export function Watermark({ className, children }: { className?: string; children?: ReactNode }) {
+  return (
+    <p className={cx("text-[0.66rem] leading-snug text-[var(--t-shell-muted)]", className)} data-testid="watermark">
+      {children ?? (
+        <>
+          Developed by <span className="font-bold">미래에이아이랩</span>
+        </>
+      )}
+    </p>
+  );
+}

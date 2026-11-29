@@ -1,0 +1,300 @@
+@import "tailwindcss";
+
+/* ── 디자인 토큰 ─────────────────────────────────────────────
+ * Neutral(본문·표·폼)·Semantic(의미색)·Group(메뉴 그룹)은 테마와 분리해 고정한다.
+ * Theme(--t-*)는 Shell·Active·CTA·강조·차트만 바꾼다 (themes.ts → layout에서 주입).
+ */
+@theme {
+  --font-sans: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --color-canvas: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-surface-2: #f8f9fb;
+  --color-ink: #111418;
+  --color-ink-2: #343b44;
+  --color-ink-3: #5c6773;
+  --color-line: #e4e7ec;
+  --color-line-strong: #ccd2d9;
+  --color-ok: #127a4b;
+  --color-ok-soft: #e7f5ee;
+  --color-warn: #a85a07;
+  --color-warn-soft: #fdf3e4;
+  --color-bad: #c2271d;
+  --color-bad-soft: #fdecea;
+  --color-info: #1f5fbf;
+  --color-info-soft: #e9f0fc;
+  --color-g-ops: #5b8def;
+  --color-g-growth: #d79a43;
+  --color-g-ax: #3c9a75;
+  --color-g-sys: #718096;
+  --color-shell: var(--t-shell);
+  --color-primary: var(--t-primary);
+  --color-highlight: var(--t-highlight);
+  --color-soft: var(--t-soft);
+  --color-cta: var(--t-cta);
+  --color-active: var(--t-active);
+  --color-active-soft: var(--t-active-soft);
+  --color-tink: var(--t-ink);
+  --radius-card: 18px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 1px rgba(16, 24, 40, 0.03);
+  --shadow-lift: 0 10px 28px -14px rgba(16, 24, 40, 0.28), 0 2px 6px rgba(16, 24, 40, 0.06);
+  --ease-out-soft: cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+/* 글자 크기 설정 (Executive Readability: 기본 19px) */
+html {
+  font-size: 19px;
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+html[data-font="s"] {
+  font-size: 17px;
+}
+html[data-font="l"] {
+  font-size: 21px;
+}
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.wrap-any {
+  overflow-wrap: anywhere;
+}
+
+/* 포커스는 항상 보인다 */
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--t-active) 55%, white);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ── 상호작용 피드백 (Desktop hover · Mobile pressed) ── */
+.hov {
+  transition:
+    background-color 160ms var(--ease-out-soft),
+    border-color 160ms var(--ease-out-soft),
+    box-shadow 160ms var(--ease-out-soft),
+    transform 160ms var(--ease-out-soft),
+    color 160ms var(--ease-out-soft);
+}
+@media (hover: hover) {
+  .hov-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lift);
+    border-color: var(--color-line-strong);
+  }
+  .hov-row:hover {
+    background: #f3f5f8;
+  }
+  .hov-tint:hover {
+    background: color-mix(in srgb, var(--t-active) 7%, white);
+  }
+  .hov-img:hover img,
+  .hov-img:hover .img {
+    transform: scale(1.025);
+  }
+}
+.press:active {
+  transform: scale(0.985);
+}
+.hov-img img,
+.hov-img .img {
+  transition: transform 260ms var(--ease-out-soft);
+}
+
+/* ── 모션 (첫 진입 1회) ── */
+@keyframes hb-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes hb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hb-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes hb-sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes hb-drawer {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes hb-shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+.rise {
+  animation: hb-rise 300ms var(--ease-out-soft) both;
+}
+.rise-1 {
+  animation-delay: 50ms;
+}
+.rise-2 {
+  animation-delay: 100ms;
+}
+.rise-3 {
+  animation-delay: 150ms;
+}
+.rise-4 {
+  animation-delay: 200ms;
+}
+.rise-5 {
+  animation-delay: 250ms;
+}
+.fade {
+  animation: hb-fade 220ms ease-out both;
+}
+.grow-x {
+  transform-origin: left;
+  animation: hb-grow 700ms var(--ease-out-soft) both;
+}
+.sheet-in {
+  animation: hb-sheet 220ms var(--ease-out-soft) both;
+}
+.drawer-in {
+  animation: hb-drawer 220ms var(--ease-out-soft) both;
+}
+.skeleton {
+  background: linear-gradient(90deg, #eef0f3 0%, #f7f8fa 50%, #eef0f3 100%);
+  background-size: 200% 100%;
+  animation: hb-shimmer 1.3s linear infinite;
+  border-radius: 10px;
+}
+html[data-motion="reduce"] *,
+html[data-motion="reduce"] *::before,
+html[data-motion="reduce"] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  transition-duration: 1ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) *,
+  html:not([data-motion="full"]) *::before,
+  html:not([data-motion="full"]) *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* ── 사이드바 그룹 아이콘 ── */
+.gicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+.gicon[data-g="ops"] {
+  background: color-mix(in srgb, var(--color-g-ops) var(--t-icon-mix), transparent);
+  color: var(--color-g-ops);
+}
+.gicon[data-g="ax"] {
+  background: color-mix(in srgb, var(--color-g-ax) var(--t-icon-mix), transparent);
+  color: var(--color-g-ax);
+}
+.gicon[data-g="growth"] {
+  background: color-mix(in srgb, var(--color-g-growth) var(--t-icon-mix), transparent);
+  color: var(--color-g-growth);
+}
+.gicon[data-g="sys"] {
+  background: color-mix(in srgb, var(--color-g-sys) var(--t-icon-mix), transparent);
+  color: var(--color-g-sys);
+}
+
+/* 표 */
+.tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.tbl th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.78rem;
+  color: var(--color-ink-3);
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  white-space: nowrap;
+  background: var(--color-surface-2);
+}
+.tbl td {
+  padding: 0.7rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  vertical-align: middle;
+  font-size: 0.9rem;
+}
+.tbl tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 유리 질감 배경 (고객 플랫폼) */
+.glass-panel {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.52));
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.edge-light {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+/* 모바일 하단 고정 영역 안전 여백 */
+.safe-b {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* 기기 미리보기 iframe */
+.device-iframe {
+  width: 390px;
+  border: 0;
+  background: white;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

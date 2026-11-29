@@ -1,0 +1,190 @@
+"use client";
+/**
+ * 데모 배포 전용 상단 바 — "가상 데이터" 명시 · 역할별 원클릭 로그인(실제 세션·실제 서버 권한) · 데모 초기화 · 투어 · 시연 모드
+ * 운영(live) 배포에서는 렌더되지 않고, 서버의 데모 API도 404를 돌려준다.
+ */
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ChevronDown, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { call } from "@/lib/client/api";
+import { invalidateAll } from "@/lib/client/data";
+import { broadcastSession, useSession } from "@/lib/client/session";
+import { ROLE_LABEL, type Role } from "@/lib/shared/roles";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { Button, cx } from "@/components/ui/ui";
+
+interface Account {
+  id: string;
+  name: string;
+  title: string;
+  role: Role;
+  customerName: string | null;
+}
+
+export const homeOf = (role: Role | undefined) => (role === "customer" ? "/portal" : "/ax");
+
+export function DemoBar() {
+  const { me, reload } = useSession();
+  const router = useRouter();
+  const toast = useToast();
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [open, setOpen] = useState(false);
+  const [reset, setReset] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    call<{ accounts: Account[] }>("/api/demo/accounts")
+      .then((r) => setAccounts(r.accounts))
+      .catch(() => setAccounts([]));
+  }, [me?.id]);
+
+  // 상단 바 높이 → 다른 고정 요소(모바일 프레임·사이드바)의 기준
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty("--demo-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.removeProperty("--demo-h");
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: MouseEvent) => !menu.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", on);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", on);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+
+  async function loginAs(a: Account) {
+    setBusy(a.id);
+    try {
+      await call("/api/demo/login", { json: { memberId: a.id } });
+      invalidateAll();
+      await reload();
+      broadcastSession();
+      setOpen(false);
+      router.push(homeOf(a.role));
+      toast("ok", `${a.customerName ?? "한별강화"} · ${a.name} (${ROLE_LABEL[a.role]})로 전환했습니다.`);
+    } catch (e) {
+      toast("bad", (e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function doReset() {
+    setBusy("reset");
+    try {
+      await call("/api/demo/reset", { json: {} });
+      invalidateAll();
+      await reload();
+      broadcastSession();
+      setReset(false);
+      router.push("/");
+      toast("ok", "데모 데이터를 처음 상태로 되돌렸습니다.");
+    } catch (e) {
+      toast("bad", (e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const internal = accounts.filter((a) => a.role !== "customer");
+  const customers = accounts.filter((a) => a.role === "customer");
+
+  return (
+    <>
+      <div ref={bar} className="no-print sticky top-0 z-[45] border-b border-[#2a2f36] bg-[#14171c] text-white" data-testid="demo-bar">
+        <div className="mx-auto flex h-11 max-w-[1800px] items-center gap-2 px-3 text-[0.78rem] sm:px-4">
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D47A4A]/20 px-2.5 py-0.5 font-bold text-[#F2B48F]" title="이 화면의 회사·거래처·주문·금액은 모두 가상의 데모 데이터입니다.">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#F2B48F]" aria-hidden /> 데모 · 가상 데이터
+          </span>
+          <span className="hidden truncate text-[#aab2bd] md:inline">실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값</span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <div className="relative" ref={menu}>
+              <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18" data-testid="persona-switch">
+                <UserRound size={15} aria-hidden />
+                <span className="max-w-[9rem] truncate">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
+                <ChevronDown size={14} aria-hidden />
+              </button>
+              {open && (
+                <div role="menu" className="sheet-in absolute right-0 top-10 z-50 w-[min(92vw,320px)] overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-2xl">
+                  <p className="border-b border-line px-4 py-2.5 text-[0.74rem] text-ink-3">역할을 고르면 실제 로그인 세션으로 바뀝니다. 권한은 서버·DB에서 확인합니다.</p>
+                  <MenuGroup title="㈜한별강화 내부" items={internal} me={me?.id} busy={busy} onPick={loginAs} />
+                  <MenuGroup title="거래처 (B2B 포털)" items={customers} me={me?.id} busy={busy} onPick={loginAs} />
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:tour"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2.5 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex" data-testid="tour-start">
+              <Sparkles size={15} aria-hidden /> 투어
+            </button>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:present"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2.5 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex" data-testid="present-start">
+              <Presentation size={15} aria-hidden /> 시연
+            </button>
+            <button type="button" onClick={() => setReset(true)} className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 font-semibold text-[#d5dae1] hover:bg-white/10" data-testid="demo-reset" aria-label="데모 초기화">
+              <RotateCcw size={15} aria-hidden /> <span className="hidden sm:inline">초기화</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <Modal
+        open={reset}
+        onClose={() => setReset(false)}
+        title="데모 데이터 초기화"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReset(false)}>
+              닫기
+            </Button>
+            <Button variant="danger" busy={busy === "reset"} onClick={doReset} data-testid="demo-reset-confirm">
+              처음 상태로 되돌리기
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[0.9rem] text-ink-2">데모 시연 중 만든 견적·주문·생산 기록을 모두 지우고, 같은 시나리오(가상 거래처 5곳 · 진행 중 주문 · 오늘 들어온 견적 요청 3건)로 다시 만듭니다.</p>
+        <p className="mt-2 text-[0.8rem] text-ink-3">데모 DB에서만 동작합니다. 운영 DB에는 이 기능이 없습니다. 로그인도 해제됩니다.</p>
+      </Modal>
+    </>
+  );
+}
+
+function MenuGroup({ title, items, me, busy, onPick }: { title: string; items: Account[]; me?: string; busy: string | null; onPick: (a: Account) => void }) {
+  if (!items.length) return null;
+  return (
+    <div className="py-1.5">
+      <p className="px-4 pb-1 pt-1 text-[0.7rem] font-bold text-ink-3">{title}</p>
+      {items.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          role="menuitem"
+          disabled={!!busy}
+          onClick={() => onPick(a)}
+          className={cx("hov hov-row flex w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-60", me === a.id && "bg-active-soft")}
+          data-testid={`persona-${a.role}${a.customerName ? "-" + a.customerName : ""}`}
+        >
+          <span className={cx("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[0.78rem] font-bold", a.role === "customer" ? "bg-[#eef0f3] text-ink-2" : "bg-ink text-white")}>{a.name.slice(0, 1)}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[0.86rem] font-semibold">
+              {a.name} <span className="font-normal text-ink-3">{a.title}</span>
+            </span>
+            <span className="block truncate text-[0.74rem] text-ink-3">{a.customerName ? `${a.customerName} · 거래처` : ROLE_LABEL[a.role]}</span>
+          </span>
+          {busy === a.id ? <span className="text-[0.72rem] text-ink-3">전환 중…</span> : me === a.id ? <span className="text-[0.72rem] font-bold text-tink">현재</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}

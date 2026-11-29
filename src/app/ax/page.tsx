@@ -1,0 +1,264 @@
+"use client";
+/** 오늘의 업무 — 처리할 일 · 근거가 붙은 제안 · 견적 판단 대기 · 납기 위험 · 공정 부하 · 매출·기회 · KPI */
+import Link from "next/link";
+import { AlertTriangle, ArrowRight, Info, Siren } from "lucide-react";
+import { useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { ORDER_STATUS_LABEL, ORDER_TONE, STAGE_LABEL, VERDICT } from "@/lib/client/labels";
+import { day, man, pct, won } from "@/lib/client/format";
+import type { KpiValue } from "@/lib/engine/kpi";
+import { CaseNo, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
+import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
+
+interface Dash {
+  today: string;
+  role: string;
+  queue: Record<string, number>;
+  pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; est_margin_rate: number | null }[];
+  lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string; status: string; customer_name: string }[];
+  dueSoon: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string }[];
+  remnants: { materialId: string; n: number; area: number }[];
+  insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[];
+  revenue: { month: string; revenue: number }[];
+  opportunities: { customerId: string; name: string; orders: number; avgDays: number; lastDate: string; nextDate: string; avgAmount: number; due: boolean; hasOpen: boolean }[];
+  followups: { id: string; case_no: string; sent_at: string; valid_until: string; supply_amount: number; customer_name: string; customer_id: string }[];
+  kpis: KpiValue[];
+  quality: { passed: number; failed: number };
+  loadNext: { stage: string; sec: number }[];
+  furnaceCapacitySecPerDay: number;
+  sampleClass: string;
+}
+
+export default function TodayPage() {
+  const { me } = useSession();
+  const q = useQuery<Dash>("ax.dashboard", {});
+  const priceOk = me?.role !== "production";
+  return (
+    <div>
+      <PageHead kicker={day(q.data?.today ?? null)} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub="숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다." />
+      <Q q={q} rows={8}>
+        {(d) => (
+          <div className="space-y-5">
+            <section data-tour="today-queue" aria-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
+              {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
+              {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub="발송 후 거래처 결정 대기" href="/ax/quotes?status=QUOTED" />}
+              <Stat label="계획 전 주문" value={d.queue.toPlan} sub="발주 확정 · 생산계획 필요" tone={d.queue.toPlan ? "warn" : undefined} href="/ax/production" testid="q-toplan" />
+              <Stat label="작업 지시 · 강화로 대기" value={`${d.queue.plansReleased} · ${d.queue.loadsPlanned}`} sub="재단 대기 계획 · 적재 대기 로드" href="/ax/production" />
+              <Stat label="재작업" value={d.queue.reworkOpen} sub="검사 불합격 처리 대기" tone={d.queue.reworkOpen ? "bad" : undefined} href="/ax/quality" />
+              <Stat label="출하 대기" value={d.queue.readyToShip} sub={priceOk ? `미청구 ${d.queue.unbilled} · 연체 ${d.queue.overdue}` : "검사 합격 · 출하 가능"} tone={d.queue.overdue ? "bad" : undefined} href="/ax/finance" />
+            </section>
+
+            {d.insights.length > 0 && (
+              <Section title="확인이 필요한 신호" sub="규칙·통계·최적화 계산 결과입니다 (학습된 AI 모델이 아닙니다). 근거를 함께 표시합니다." tour="today-insights">
+                <ul className="grid gap-2.5 @3xl/main:grid-cols-2">
+                  {d.insights.map((it, i) => (
+                    <li key={i}>
+                      <Link href={it.route} className={cx("hov hov-lift press flex h-full gap-3 rounded-2xl border p-3.5", it.level === "risk" ? "border-bad/25 bg-bad-soft/50" : it.level === "warn" ? "border-warn/25 bg-warn-soft/50" : "border-line bg-surface-2")}>
+                        <span className={cx("mt-0.5 shrink-0", it.level === "risk" ? "text-bad" : it.level === "warn" ? "text-warn" : "text-info")}>{it.level === "risk" ? <Siren size={19} /> : it.level === "warn" ? <AlertTriangle size={19} /> : <Info size={19} />}</span>
+                        <span className="min-w-0">
+                          <span className="block text-[0.9rem] font-bold text-ink">{it.title}</span>
+                          <span className="mt-0.5 block text-[0.8rem] text-ink-2">{it.detail}</span>
+                          <span className="mt-1.5 block text-[0.68rem] font-semibold text-ink-3">근거 · {it.basis}</span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            )}
+
+            <div className="grid gap-5 @5xl/main:grid-cols-[1.35fr_1fr]">
+              {priceOk ? (
+                <Section title="견적 판단 대기" sub="접수 즉시 계산된 결과 — 열어서 근거를 확인하고 승인·발송하세요" right={<Link href="/ax/quotes" className="hov text-[0.8rem] font-semibold text-tink hover:underline">전체 보기</Link>}>
+                  {d.pendingQuotes.length === 0 ? (
+                    <Empty title="판단할 견적이 없습니다." />
+                  ) : (
+                    <TableWrap>
+                      <table className="tbl min-w-[640px]">
+                        <thead>
+                          <tr>
+                            <th>사건</th>
+                            <th>거래처</th>
+                            <th>판정</th>
+                            <th className="text-right">추천 공급가</th>
+                            <th className="text-right">예상 마진</th>
+                            <th>출하 가능</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.pendingQuotes.map((p) => (
+                            <tr key={p.rfq_id} className="hov-row">
+                              <td>
+                                <CaseNo v={p.case_no} href={`/ax/quotes/${p.rfq_id}`} />
+                              </td>
+                              <td className="font-semibold">
+                                <Link href={`/ax/quotes/${p.rfq_id}`} className="hover:underline">
+                                  {p.customer_name}
+                                </Link>
+                              </td>
+                              <td>
+                                <SB map={VERDICT} v={p.verdict} />
+                              </td>
+                              <td className="num text-right">{p.verdict === "BLOCKED" ? "—" : won(p.supply_amount)}</td>
+                              <td className={cx("num text-right font-semibold", (p.est_margin_rate ?? 0) < 0.08 ? "text-bad" : "")}>{p.verdict === "BLOCKED" ? "—" : pct(p.est_margin_rate)}</td>
+                              <td className="num">
+                                {day(p.ship_date)}
+                                {p.requested_date && p.ship_date > p.requested_date && <Badge tone="warn" className="ml-1">희망일 초과</Badge>}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TableWrap>
+                  )}
+                </Section>
+              ) : (
+                <Section title="다가오는 납기 (7일)" sub="약속 출하일 기준">
+                  <DueList rows={d.dueSoon} />
+                </Section>
+              )}
+              <Section title="납기 지연 위험" sub="계획 출하일이 약속일보다 늦은 주문 (유한용량 일정 재계산 결과)">
+                {d.lateRisk.length === 0 ? (
+                  <Empty title="지연 위험 주문이 없습니다." />
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {d.lateRisk.map((o) => (
+                      <li key={o.id} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="truncate text-[0.88rem] font-semibold">
+                            <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
+                          </p>
+                          <p className="text-[0.74rem] text-ink-3">
+                            약속 {day(o.promised_date)} → 계획 <b className="text-bad">{day(o.planned_ship_date)}</b>
+                          </p>
+                        </div>
+                        <Link href={`/ax/production?rush=${o.id}`} className="hov press inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[0.78rem] font-semibold text-tink hover:bg-active-soft">
+                          영향 보기 <ArrowRight size={14} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Section>
+            </div>
+
+            <div className="grid gap-5 @4xl/main:grid-cols-3">
+              <Section title="공정 부하 (앞으로 7일)" sub="저장된 생산 일정 기준 · 강화로 하루 가용시간 대비">
+                <HBars
+                  items={d.loadNext.map((l) => ({ label: STAGE_LABEL[l.stage] ?? l.stage, value: Math.round(l.sec / 3600), sub: l.stage === "TEMPER" ? `/ 하루 ${Math.round(d.furnaceCapacitySecPerDay / 3600)}시간` : undefined }))}
+                  unit="시간"
+                />
+              </Section>
+              <Section title="재사용 잔재" sub="재고에 있는 잔재 (재질별)">
+                <HBars items={d.remnants.map((r) => ({ label: r.materialId, value: Math.round(r.area * 10) / 10, sub: `${r.n}장` }))} unit="㎡" tone="ok" />
+              </Section>
+              <Section title="최근 30일 검사" sub="합격 / 불합격 수량">
+                <div className="flex items-end gap-6">
+                  <div>
+                    <p className="num text-[1.6rem] font-extrabold">{d.quality.passed}</p>
+                    <p className="text-[0.74rem] text-ink-3">합격</p>
+                  </div>
+                  <div>
+                    <p className={cx("num text-[1.6rem] font-extrabold", d.quality.failed ? "text-bad" : "")}>{d.quality.failed}</p>
+                    <p className="text-[0.74rem] text-ink-3">불합격</p>
+                  </div>
+                  <div>
+                    <p className="num text-[1.6rem] font-extrabold">{d.quality.passed + d.quality.failed ? pct(d.quality.failed / (d.quality.passed + d.quality.failed)) : "—"}</p>
+                    <p className="text-[0.74rem] text-ink-3">불량률</p>
+                  </div>
+                </div>
+              </Section>
+            </div>
+
+            {priceOk && (
+              <div className="grid gap-5 @4xl/main:grid-cols-[1.2fr_1fr]">
+                <Section title="월별 출하 매출" sub="출하 기준 공급가 합계 (청구·입금과 별도)">
+                  <VBars items={[...d.revenue].reverse().map((r) => ({ label: r.month.slice(2), value: r.revenue }))} format={(v) => man(v)} />
+                </Section>
+                <Section title="매출 기회" sub="재주문 주기 기반 (통계) · 회신 대기 견적">
+                  <ul className="divide-y divide-line">
+                    {d.opportunities.map((o) => (
+                      <li key={o.customerId} className="flex items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <Link href={`/ax/customers/${o.customerId}`} className="truncate text-[0.86rem] font-semibold hover:underline">
+                            {o.name}
+                          </Link>
+                          <p className="text-[0.72rem] text-ink-3">
+                            평균 {o.avgDays}일 주기 · 마지막 {day(o.lastDate)} · 평균 {man(o.avgAmount)}
+                          </p>
+                        </div>
+                        {o.due ? <Badge tone="warn">재주문 시점</Badge> : o.hasOpen ? <Badge tone="info">진행 중 요청</Badge> : <Badge>예상 {day(o.nextDate)}</Badge>}
+                      </li>
+                    ))}
+                    {d.followups.map((f) => (
+                      <li key={f.id} className="flex items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-[0.86rem] font-semibold">
+                            <CaseNo v={f.case_no} /> {f.customer_name}
+                          </p>
+                          <p className="text-[0.72rem] text-ink-3">
+                            견적 발송 {day(f.sent_at)} · 유효 {day(f.valid_until)} · {won(f.supply_amount)}
+                          </p>
+                        </div>
+                        <Badge tone={f.valid_until < d.today ? "bad" : "theme"}>{f.valid_until < d.today ? "만료" : "회신 대기"}</Badge>
+                      </li>
+                    ))}
+                    {!d.opportunities.length && !d.followups.length && <Empty title="표시할 기회가 없습니다." />}
+                  </ul>
+                </Section>
+              </div>
+            )}
+
+            {priceOk && <DueSoonCard rows={d.dueSoon} />}
+
+            <Card className="p-5">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-[1.02rem] font-bold">Money KPI (최근 90일)</h2>
+                  <p className="text-[0.78rem] text-ink-3">정의·표본·제외 기준은 실증·성과 화면에 있습니다. {d.sampleClass === "DEMO" && "이 배포의 수치는 데모 데이터입니다."}</p>
+                </div>
+                <Link href="/ax/evidence" className="hov text-[0.8rem] font-semibold text-tink hover:underline">
+                  KPI 계약 보기
+                </Link>
+              </div>
+              <div className="grid gap-3 @2xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+                {d.kpis.map((k) => (
+                  <KpiCard key={k.key} k={k} />
+                ))}
+              </div>
+            </Card>
+          </div>
+        )}
+      </Q>
+    </div>
+  );
+}
+
+function DueList({ rows }: { rows: Dash["dueSoon"] }) {
+  if (!rows.length) return <Empty title="7일 안에 약속된 출하가 없습니다." />;
+  return (
+    <ul className="divide-y divide-line">
+      {rows.map((o) => (
+        <li key={o.id} className="flex items-center justify-between gap-2 py-2.5">
+          <div className="min-w-0">
+            <p className="truncate text-[0.86rem] font-semibold">
+              <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
+            </p>
+            <p className="text-[0.72rem] text-ink-3">
+              약속 {day(o.promised_date)} · 계획 {day(o.planned_ship_date)}
+            </p>
+          </div>
+          <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL] ?? o.status}</Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DueSoonCard({ rows }: { rows: Dash["dueSoon"] }) {
+  return (
+    <Section title="다가오는 납기 (7일)" sub="약속 출하일 기준">
+      <DueList rows={rows} />
+    </Section>
+  );
+}
