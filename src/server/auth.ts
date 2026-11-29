@@ -1,0 +1,185 @@
+/**
+ * 로그인·세션
+ * - 비밀번호: scrypt (salt 16바이트, N=16384) — 원문 저장 안 함
+ * - 세션: 무작위 32바이트 토큰을 HttpOnly 쿠키로, DB에는 SHA-256 해시만 (DB가 유출돼도 세션 탈취 불가)
+ * - 마지막 사용 후 14일 유지(사용 시 연장), 최초 로그인 후 최대 90일
+ * - 연속 실패 8회 → 10분 잠금
+ */
+import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { AppError } from "@/lib/shared/errors";
+import type { DataClass, Role } from "@/lib/shared/roles";
+import { asSystem, type Actor } from "./context";
+import type { Tx } from "./sql";
+
+export const SESSION_COOKIE = "hb_session";
+export const SESSION_DAYS = 14;
+export const SESSION_MAX_DAYS = 90;
+const MAX_FAILS = 8;
+const LOCK_MINUTES = 10;
+
+function scrypt(pw: string, salt: Buffer, keylen: number, opts: ScryptOptions): Promise<Buffer> {
+  return new Promise((resolve, reject) => scryptCb(pw, salt, keylen, opts, (err, key) => (err ? reject(err) : resolve(key))));
+}
+
+export async function hashPassword(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  const N = 16384,
+    r = 8,
+    p = 1;
+  const key = await scrypt(pw.normalize("NFKC"), salt, 64, { N, r, p, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$${N}$${r}$${p}$${salt.toString("base64")}$${key.toString("base64")}`;
+}
+
+export async function verifyPassword(pw: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const [, n, r, p, saltB64, keyB64] = parts;
+  const expected = Buffer.from(keyB64, "base64");
+  const key = await scrypt(pw.normalize("NFKC"), Buffer.from(saltB64, "base64"), expected.length, { N: Number(n), r: Number(r), p: Number(p), maxmem: 64 * 1024 * 1024 });
+  return key.length === expected.length && timingSafeEqual(key, expected);
+}
+
+export function passwordProblem(pw: unknown): string | null {
+  if (typeof pw !== "string" || pw.length < 8) return "비밀번호는 8자 이상이어야 합니다.";
+  if (pw.length > 128) return "비밀번호가 너무 깁니다.";
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return "비밀번호에 영문과 숫자를 함께 넣어주세요.";
+  return null;
+}
+
+export function normalizeEmail(email: unknown): string | null {
+  if (typeof email !== "string") return null;
+  const e = email.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 160 ? e : null;
+}
+
+export function tokenHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+interface MemberRow {
+  id: string;
+  company_id: string;
+  email: string;
+  name: string;
+  title: string;
+  role: Role;
+  customer_id: string | null;
+  active: boolean;
+  must_change_password: boolean;
+  company_class: DataClass;
+  company_settings: { practiceMode?: boolean } | null;
+}
+
+export function dataClassOf(companyClass: DataClass, settings: { practiceMode?: boolean } | null): DataClass {
+  if (companyClass === "DEMO") return "DEMO";
+  if (companyClass === "TEST") return "TEST";
+  if (settings?.practiceMode) return "PRACTICE";
+  return "LIVE";
+}
+
+function toActor(r: MemberRow): Actor {
+  return {
+    memberId: r.id,
+    companyId: r.company_id,
+    role: r.role,
+    customerId: r.customer_id,
+    name: r.name,
+    email: r.email,
+    title: r.title,
+    dataClass: dataClassOf(r.company_class, r.company_settings),
+    mustChangePassword: r.must_change_password,
+  };
+}
+
+const MEMBER_SELECT = `select m.id, m.company_id, m.email, m.name, m.title, m.role, m.customer_id, m.active, m.must_change_password,
+  c.data_class as company_class, c.settings as company_settings
+  from members m join companies c on c.id = m.company_id`;
+
+export async function createSession(tx: Tx, memberId: string, companyId: string, userAgent = ""): Promise<{ token: string; expires: Date }> {
+  const token = randomBytes(32).toString("base64url");
+  const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+  await tx.query(`insert into sessions (token_hash, member_id, company_id, expires_at, user_agent) values ($1, $2, $3, $4, $5)`, [tokenHash(token), memberId, companyId, expires.toISOString(), userAgent.slice(0, 200)]);
+  return { token, expires };
+}
+
+/** 쿠키 토큰 → 로그인 사용자 (만료·비활성 확인, 사용 시 기간 연장) */
+export async function actorFromToken(token: string | undefined, onRenew?: (exp: Date) => void): Promise<Actor | null> {
+  if (!token || token.length < 20 || token.length > 100) return null;
+  return asSystem(async (tx) => {
+    const rows = await tx.query<MemberRow & { s_created: Date | string; s_expires: Date | string; s_seen: Date | string }>(
+      `${MEMBER_SELECT.replace("from members m", ", s.created_at as s_created, s.expires_at as s_expires, s.last_seen_at as s_seen from members m")} join sessions s on s.member_id = m.id where s.token_hash = $1`,
+      [tokenHash(token)],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    const exp = new Date(r.s_expires);
+    if (exp.getTime() <= Date.now() || !r.active) {
+      await tx.query(`delete from sessions where token_hash = $1`, [tokenHash(token)]);
+      return null;
+    }
+    // 10분마다 한 번 연장 (최대 SESSION_MAX_DAYS)
+    const seen = new Date(r.s_seen).getTime();
+    if (Date.now() - seen > 10 * 60_000) {
+      const cap = new Date(r.s_created).getTime() + SESSION_MAX_DAYS * 86_400_000;
+      const next = new Date(Math.min(cap, Date.now() + SESSION_DAYS * 86_400_000));
+      await tx.query(`update sessions set last_seen_at = now(), expires_at = $2 where token_hash = $1`, [tokenHash(token), next.toISOString()]);
+      if (next.getTime() > exp.getTime()) onRenew?.(next);
+    }
+    return toActor(r);
+  });
+}
+
+export async function login(emailRaw: unknown, password: unknown, userAgent: string): Promise<{ token: string; expires: Date; actor: Actor }> {
+  const email = normalizeEmail(emailRaw);
+  const generic = new AppError("UNAUTHENTICATED", "이메일 또는 비밀번호가 올바르지 않습니다.");
+  if (!email || typeof password !== "string" || !password) throw generic;
+  return asSystem(async (tx) => {
+    const rows = await tx.query<MemberRow & { password_hash: string; failed_logins: number; locked_until: Date | string | null }>(
+      `${MEMBER_SELECT.replace("m.must_change_password,", "m.must_change_password, m.password_hash, m.failed_logins, m.locked_until,")} where m.email = $1 for update of m`,
+      [email],
+    );
+    const m = rows[0];
+    if (!m) {
+      // 존재 여부를 응답 시간으로 알 수 없게 같은 비용의 계산을 한다
+      await verifyPassword(password, "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" + "A".repeat(86) + "==");
+      throw generic;
+    }
+    if (m.locked_until && new Date(m.locked_until).getTime() > Date.now()) throw new AppError("RATE_LIMIT", `로그인 시도가 많아 잠시 잠겼습니다. ${LOCK_MINUTES}분 뒤 다시 시도해주세요.`);
+    const ok = await verifyPassword(password, m.password_hash);
+    if (!ok) {
+      const fails = (m.failed_logins ?? 0) + 1;
+      await tx.query(`update members set failed_logins = $2, locked_until = $3 where id = $1`, [m.id, fails >= MAX_FAILS ? 0 : fails, fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null]);
+      throw generic;
+    }
+    if (!m.active) throw new AppError("FORBIDDEN", "사용이 중지된 계정입니다. 관리자에게 문의해주세요.");
+    await tx.query(`update members set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1`, [m.id]);
+    const s = await createSession(tx, m.id, m.company_id, userAgent);
+    return { ...s, actor: toActor(m) };
+  });
+}
+
+export async function logout(token: string | undefined) {
+  if (!token) return;
+  await asSystem((tx) => tx.query(`delete from sessions where token_hash = $1`, [tokenHash(token)]));
+}
+
+export async function changePassword(actor: Actor, current: unknown, next: unknown) {
+  const p = passwordProblem(next);
+  if (p) throw new AppError("VALIDATION", p, { fieldErrors: { next: p } });
+  await asSystem(async (tx) => {
+    const r = (await tx.query<{ password_hash: string }>(`select password_hash from members where id = $1`, [actor.memberId]))[0];
+    if (!r || typeof current !== "string" || !(await verifyPassword(current, r.password_hash))) throw new AppError("VALIDATION", "현재 비밀번호가 올바르지 않습니다.", { fieldErrors: { current: "현재 비밀번호가 올바르지 않습니다." } });
+    await tx.query(`update members set password_hash = $2, must_change_password = false, version = version + 1, updated_at = now() where id = $1`, [actor.memberId, await hashPassword(next as string)]);
+    // 다른 기기 세션 정리 (현재 세션 제외는 호출자가 다시 로그인 처리)
+  });
+}
+
+/** 데모 배포 전용: 데모 계정으로 바로 로그인 (호출자가 데모 모드 확인) */
+export async function demoLogin(memberId: string, userAgent: string): Promise<{ token: string; expires: Date; actor: Actor }> {
+  return asSystem(async (tx) => {
+    const m = (await tx.query<MemberRow>(`${MEMBER_SELECT} where m.id = $1 and c.data_class = 'DEMO' and m.active`, [memberId]))[0];
+    if (!m) throw new AppError("NOT_FOUND", "데모 계정을 찾을 수 없습니다.");
+    const s = await createSession(tx, m.id, m.company_id, userAgent);
+    return { ...s, actor: toActor(m) };
+  });
+}

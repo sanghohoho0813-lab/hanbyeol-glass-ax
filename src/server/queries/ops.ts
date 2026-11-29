@@ -1,0 +1,154 @@
+/** 내부: 대시보드 · 사이드바 배지 · 출하·매출·청구 · 운영 관리 · 설정 */
+import { v } from "@/lib/shared/v";
+import { AppError } from "@/lib/shared/errors";
+import { addDays, calendarDaysBetween } from "@/lib/engine/calendar";
+import { KPI_CONTRACTS } from "@/lib/engine/kpi";
+import { query } from "../kernel";
+import { appMode } from "../mode";
+import { activeConfig, activeCost, availableRemnants } from "../domain/common";
+import { reorderSignals } from "../domain/evidence";
+import { computeKpis, sampleClass } from "./evidence";
+
+const INTERNAL = ["ceo", "office", "production"] as const;
+
+const n = async (tx: { query: <T>(s: string, p?: unknown[]) => Promise<T[]> }, sql: string, p: unknown[] = []) => Number((await tx.query<{ n: number }>(sql, p))[0]?.n ?? 0);
+
+export const shell = query({ name: "ax.shell", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
+  const tx = qx.tx;
+  const company = (await tx.query<{ name: string; data_class: string; settings: Record<string, unknown> }>(`select name, data_class, settings from companies limit 1`))[0];
+  const cfg = await activeConfig(tx);
+  const cost = await activeCost(tx);
+  const badges = {
+    quotes: await n(tx, `select count(*)::int as n from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED')`),
+    production: await n(tx, `select count(*)::int as n from orders where status = 'CONFIRMED'`) + (await n(tx, `select count(*)::int as n from cut_plans where status = 'RELEASED'`)),
+    quality: await n(tx, `select count(*)::int as n from rework_orders where status in ('OPEN','IN_PROGRESS')`),
+    finance: await n(tx, `select count(*)::int as n from orders where status = 'READY_TO_SHIP'`),
+    inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
+    coach: await n(tx, `select count(*)::int as n from coach_missions where member_id = $1 and day = $2 and status in ('SHOWN','ADOPTED')`, [qx.actor.memberId, qx.today]),
+  };
+  return { company: { name: company?.name ?? "", dataClass: company?.data_class ?? "LIVE", practiceMode: !!company?.settings?.practiceMode }, mode: appMode(), config: { version: cfg.version, status: cfg.status }, cost: { version: cost.version, source: cost.source }, badges, today: qx.today };
+});
+
+export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
+  const tx = qx.tx;
+  const role = qx.actor.role;
+  const priceOk = role !== "production";
+  const today = qx.today;
+  const queue = {
+    rfqPending: await n(tx, `select count(*)::int as n from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED')`),
+    blocked: await n(tx, `select count(*)::int as n from quotes q join quote_costings qc on qc.quote_id = q.id where q.status = 'DRAFT' and qc.verdict = 'BLOCKED'`),
+    belowFloor: await n(tx, `select count(*)::int as n from quotes q join quote_costings qc on qc.quote_id = q.id where q.status = 'DRAFT' and (q.supply_amount < qc.floor_price)`),
+    quotesOpen: await n(tx, `select count(*)::int as n from quotes where status = 'SENT'`),
+    toPlan: await n(tx, `select count(*)::int as n from orders where status = 'CONFIRMED'`),
+    plansReleased: await n(tx, `select count(*)::int as n from cut_plans where status = 'RELEASED'`),
+    plansPlanned: await n(tx, `select count(*)::int as n from cut_plans where status = 'PLANNED'`),
+    loadsPlanned: await n(tx, `select count(*)::int as n from furnace_loads f join cut_plans p on p.id = f.cut_plan_id where f.status = 'PLANNED' and p.status = 'CUT'`),
+    reworkOpen: await n(tx, `select count(*)::int as n from rework_orders where status in ('OPEN','IN_PROGRESS')`),
+    readyToShip: await n(tx, `select count(*)::int as n from orders where status = 'READY_TO_SHIP'`),
+    unbilled: await n(tx, `select count(*)::int as n from shipments s where s.status in ('DISPATCHED','DELIVERED') and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID')`),
+    overdue: await n(tx, `select count(*)::int as n from invoices where status in ('ISSUED','PARTIALLY_PAID') and due_on < $1`, [today]),
+    inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
+  };
+  const pendingQuotes = await tx.query(
+    `select r.id as rfq_id, r.case_no, r.created_at, r.requested_date, c.name as customer_name, q.id as quote_id, q.supply_amount, q.ship_date, qc.verdict, qc.est_margin_rate, qc.est_cost, qc.floor_price
+     from rfqs r join customers c on c.id = r.customer_id join quotes q on q.rfq_id = r.id and q.status = 'DRAFT' join quote_costings qc on qc.quote_id = q.id where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') order by r.created_at limit 8`,
+  );
+  const lateRisk = await tx.query(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, c.name as customer_name ${priceOk ? ", o.supply_amount" : ""} from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') and o.promised_date is not null and o.planned_ship_date is not null and o.planned_ship_date > o.promised_date order by o.promised_date limit 8`);
+  const dueSoon = await tx.query(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, o.customer_stage, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP') and o.promised_date <= $1 order by o.promised_date limit 10`, [addDays(today, 7)]);
+  const remnants = await availableRemnants(tx);
+  const remByMat = new Map<string, { n: number; area: number }>();
+  for (const r of remnants) {
+    const g = remByMat.get(r.materialId) ?? { n: 0, area: 0 };
+    g.n++;
+    g.area += (r.widthMm * r.heightMm) / 1e6;
+    remByMat.set(r.materialId, g);
+  }
+  const mergeGroups = await tx.query<{ material_id: string; orders: number; case_nos: string[] }>(
+    `select p->>'materialId' as material_id, count(distinct o.id)::int as orders, array_agg(distinct o.case_no) as case_nos from orders o join order_lines ol on ol.order_id = o.id, jsonb_array_elements(ol.spec->'plies') p where o.status = 'CONFIRMED' group by 1 having count(distinct o.id) >= 2`,
+  );
+  const quality = (await tx.query<{ passed: number; failed: number }>(`select coalesce(sum((x->>'passed')::int),0)::int as passed, coalesce(sum((x->>'failed')::int),0)::int as failed from inspections i, jsonb_array_elements(i.lines) x where i.status = 'ACTIVE' and i.inspected_at > now() - interval '30 days'`))[0];
+  const revenue = priceOk
+    ? await tx.query<{ month: string; revenue: number }>(
+        `select to_char(s.dispatched_at at time zone 'Asia/Seoul', 'YYYY-MM') as month, sum((x->>'qty')::int * ol.unit_price)::float as revenue from shipments s, jsonb_array_elements(s.lines) x join order_lines ol on ol.id = x->>'orderLineId' where s.status in ('DISPATCHED','DELIVERED') group by 1 order by 1 desc limit 6`,
+      )
+    : [];
+  const profit = priceOk
+    ? await tx.query(`select o.case_no, o.id, c.name as customer_name, o.supply_amount, qc.est_cost, qc.est_margin_rate, oc.actual_cost, o.status from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 8`)
+    : [];
+  const opportunities = role === "production" ? [] : (await reorderSignals(tx, today)).filter((r) => r.due || calendarDaysBetween(today, r.nextDate) <= 14).slice(0, 6);
+  const followups = role === "production" ? [] : await tx.query(`select q.id, q.case_no, q.sent_at, q.valid_until, q.supply_amount, c.name as customer_name, c.id as customer_id from quotes q join customers c on c.id = q.customer_id where q.status = 'SENT' order by q.sent_at limit 6`);
+  const cls = await sampleClass(tx);
+  const kpis = await computeKpis(tx, addDays(today, -89), today);
+  const proof = await tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events group by 1,2`);
+  const loadNext = await tx.query<{ stage: string; sec: number }>(`select stage, coalesce(sum(work_sec),0)::float as sec from production_jobs where status in ('PLANNED','IN_PROGRESS') and planned_start <= $1 group by stage`, [addDays(today, 6)]);
+  const cfg = await activeConfig(tx);
+  // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
+  const insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[] = [];
+  for (const g of mergeGroups) insights.push({ level: "info", title: `${g.material_id} 계획 전 주문 ${g.orders}건 — 통합 생산 검토`, detail: `${g.case_nos.join(", ")}를 한 계획으로 묶으면 원판·강화로 가동을 줄일 수 있는지 계산해 보세요.`, route: `/ax/production`, basis: "RULE: 같은 재질 · 발주 확정 · 계획 전 주문 2건 이상" });
+  if (queue.blocked) insights.push({ level: "risk", title: `제조 불가 판정 견적 ${queue.blocked}건`, detail: "안전·필수 제조조건 위반 — 거래처에 사양 변경을 요청하거나 회신 불가로 처리하세요.", route: "/ax/quotes?status=IN_REVIEW", basis: "RULE: 제조가능성 검증 BLOCK" });
+  if (lateRisk.length) insights.push({ level: "warn", title: `납기 지연 위험 ${lateRisk.length}건`, detail: "계획 출하일이 약속일보다 늦습니다. 우선순위 조정·분할 출하를 검토하세요.", route: "/ax/production", basis: "OPTIMIZATION: 유한용량 일정 재계산 결과" });
+  for (const [m, g] of remByMat) if (g.area > 2) insights.push({ level: "info", title: `${m} 재사용 잔재 ${g.n}장 (${g.area.toFixed(1)}㎡)`, detail: "다음 생산계획 때 잔재를 먼저 쓰면 신규 원판을 줄일 수 있습니다.", route: "/ax/optimize", basis: "RULE: 재고 잔재 면적" });
+  if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "STATISTICAL: 검사 기록 합계" });
+  return { today, role, queue, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, est_margin_rate: null, est_cost: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
+});
+
+export const financeOverview = query({ name: "finance.overview", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
+  const tx = qx.tx;
+  const priceOk = qx.actor.role !== "production";
+  const ready = await tx.query(`select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.site_name, o.ship_to, o.version, c.name as customer_name, (select json_agg(json_build_object('id', ol.id, 'lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'passed', ol.passed_qty, 'shipped', ol.shipped_qty) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o join customers c on c.id = o.customer_id where o.status in ('READY_TO_SHIP','PARTIALLY_SHIPPED','IN_PRODUCTION') order by o.promised_date nulls last`);
+  const shipments = await tx.query(`select s.id, s.shipment_no, s.status, s.planned_date, s.dispatched_at, s.delivered_at, s.lines, s.vehicle, s.driver, ${priceOk ? "s.delivery_cost," : ""} s.version, o.case_no, o.id as order_id, c.name as customer_name, exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') as invoiced from shipments s join orders o on o.id = s.order_id join customers c on c.id = s.customer_id order by s.created_at desc limit 200`);
+  if (!priceOk) return { ready, shipments, invoices: [], payments: [], aging: null, revenue: [] };
+  const invoices = await tx.query(`select i.*, o.case_no, c.name as customer_name, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding from invoices i join orders o on o.id = i.order_id join customers c on c.id = i.customer_id order by i.issued_on desc limit 300`);
+  const payments = await tx.query(`select p.*, i.invoice_no, c.name as customer_name from payments p join invoices i on i.id = p.invoice_id join customers c on c.id = p.customer_id order by p.paid_on desc limit 200`);
+  const open = (invoices as { status: string; outstanding: number; due_on: string }[]).filter((i) => ["ISSUED", "PARTIALLY_PAID"].includes(i.status));
+  const bucket = (lo: number, hi: number) => open.filter((i) => {
+    const d = calendarDaysBetween(i.due_on, qx.today);
+    return d >= lo && d <= hi;
+  }).reduce((s, i) => s + i.outstanding, 0);
+  const aging = { notDue: open.filter((i) => i.due_on >= qx.today).reduce((s, i) => s + i.outstanding, 0), d1_30: bucket(1, 30), d31_60: bucket(31, 60), d61: bucket(61, 100000), total: open.reduce((s, i) => s + i.outstanding, 0) };
+  const revenue = await tx.query(`select to_char(s.dispatched_at at time zone 'Asia/Seoul', 'YYYY-MM') as month, sum((x->>'qty')::int * ol.unit_price)::float as revenue, count(distinct s.id)::int as shipments from shipments s, jsonb_array_elements(s.lines) x join order_lines ol on ol.id = x->>'orderLineId' where s.status in ('DISPATCHED','DELIVERED') group by 1 order by 1`);
+  return { ready, shipments, invoices, payments, aging, revenue };
+});
+
+export const adminOverview = query({ name: "admin.overview", roles: ["ceo", "office"], args: v.obj({}) }).run(async (qx) => {
+  const tx = qx.tx;
+  const members = await tx.query(`select m.id, m.email, m.name, m.title, m.role, m.active, m.customer_id, m.last_login_at, m.must_change_password, m.version, c.name as customer_name from members m left join customers c on c.id = m.customer_id order by m.role, m.name`);
+  const company = (await tx.query(`select id, name, biz_no, settings, data_class, created_at from companies limit 1`))[0];
+  const counts = {
+    customers: await n(tx, `select count(*)::int as n from customers`),
+    rfqs: await n(tx, `select count(*)::int as n from rfqs`),
+    orders: await n(tx, `select count(*)::int as n from orders`),
+    files: await n(tx, `select count(*)::int as n from files where deleted_at is null`),
+    events: await n(tx, `select count(*)::int as n from domain_events`),
+    audit: qx.actor.role === "ceo" ? await n(tx, `select count(*)::int as n from audit_log`) : null,
+  };
+  return { company, members, counts, mode: appMode() };
+});
+
+export const auditList = query({ name: "audit.list", roles: ["ceo"], args: v.obj({ entityType: v.opt(v.str({ max: 40 })), entityId: v.opt(v.str({ max: 80 })), q: v.opt(v.str({ max: 60 })), before: v.opt(v.int({ min: 1 })) }) }).run(async (qx, a) => {
+  return qx.tx.query(
+    `select al.seq, al.at, al.actor_role, al.command, al.entity_type, al.entity_id, al.case_no, al.before, al.after, m.name as actor_name from audit_log al left join members m on m.id = al.actor_member_id
+     where ($1::text is null or al.entity_type = $1) and ($2::text is null or al.entity_id = $2) and ($3::text is null or al.command ilike '%' || $3 || '%' or al.case_no ilike '%' || $3 || '%') and ($4::bigint is null or al.seq < $4) order by al.seq desc limit 100`,
+    [a.entityType ?? null, a.entityId ?? null, a.q ?? null, a.before ?? null],
+  );
+});
+
+export const settingsGet = query({ name: "settings.get", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
+  const company = (await qx.tx.query(`select name, biz_no, settings, data_class from companies limit 1`))[0];
+  const cfg = await activeConfig(qx.tx);
+  const cost = await activeCost(qx.tx);
+  const priceOk = qx.actor.role !== "production";
+  return { company, config: cfg, cost: priceOk ? cost : null, mode: appMode() };
+});
+
+export const inquiriesInternal = query({ name: "inquiry.list", roles: ["ceo", "office"], args: v.obj({ status: v.opt(v.str({ max: 10 })) }) }).run(async (qx, a) => {
+  const list = await qx.tx.query(`select i.id, i.subject, i.status, i.case_no, i.created_at, i.updated_at, i.version, c.name as customer_name, c.id as customer_id from inquiries i join customers c on c.id = i.customer_id where ($1::text is null or i.status = $1) order by i.updated_at desc limit 100`, [a.status ?? null]);
+  return list;
+});
+
+export const inquiryThread = query({ name: "inquiry.thread", roles: ["ceo", "office", "customer"], args: v.obj({ inquiryId: v.id("inq_") }) }).run(async (qx, a) => {
+  const inq = (await qx.tx.query(`select i.id, i.subject, i.status, i.case_no, i.created_at, c.name as customer_name from inquiries i join customers c on c.id = i.customer_id where i.id = $1`, [a.inquiryId]))[0];
+  if (!inq) throw new AppError("NOT_FOUND", "문의를 찾을 수 없습니다.");
+  const msgs = await qx.tx.query(`select m.id, m.author_side, m.body, m.created_at, mm.name as author_name from inquiry_messages m left join members mm on mm.id = m.author_member_id where m.inquiry_id = $1 order by m.created_at`, [a.inquiryId]);
+  return { inquiry: inq, messages: msgs };
+});

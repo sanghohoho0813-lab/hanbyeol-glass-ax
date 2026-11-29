@@ -1,0 +1,970 @@
+/**
+ * 운영 DB 스키마 (Postgres · Supabase / 로컬·테스트는 PGlite) — 앱이 처음 DB에 연결할 때 자동 적용 (적용 이력: schema_migrations)
+ * `npm run db:sql` → supabase/migrations/ 용 SQL 출력 (단위 테스트로 일치 확인)
+ *
+ * 보안 설계 (DECISIONS D-07):
+ * - 모든 표에 RLS를 켠다. 정책은 비특권 역할 `hb_app` 에만 둔다 → Supabase 공개 API(anon/authenticated)는 정책이 없어 0행.
+ * - 일반 요청은 트랜잭션마다 `SET LOCAL ROLE hb_app` + app.company_id / app.role / app.customer_id / app.member_id 를 고정하고 실행한다.
+ *   · 모든 표: 같은 회사(company_id) 행만
+ *   · 거래처 역할: 자기 거래처(customer_id) 행만, 내부 전용 표(원가 계산 스냅샷·원가/제조조건 설정·배치·적재·재고·실적·감사 등)는 0행
+ *   · 생산 담당: 견적 원가 스냅샷·청구·입금 표 0행 (판매가·마진은 서버 DTO에서도 제외)
+ * - 로그인·최초 설정·마이그레이션·백업/복원 같은 시스템 경로만 소유자 권한으로 실행한다 (src/server/system.ts).
+ * - audit_log 는 hb_app 에서 UPDATE/DELETE 권한을 회수 → 앱으로는 수정·삭제 불가 (추가만).
+ * - 금액은 원 단위 integer(건당 21억 미만), 날짜(YYYY-MM-DD)는 text, 시각은 timestamptz.
+ */
+import type { Tx } from "./sql";
+
+const DATE = (col: string, nullable = true) => `${col} text${nullable ? "" : " not null"} check (${col} is null or ${col} ~ '^\\d{4}-\\d{2}-\\d{2}$')`;
+const DC = `data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE'))`;
+
+/** 거래처 역할이 볼 수 있는 표 (customer_id 열로 범위 제한) */
+export const CUSTOMER_SCOPED = ["customers", "customer_contacts", "rfqs", "rfq_lines", "quotes", "quote_lines", "orders", "order_lines", "shipments", "invoices", "payments", "inquiries", "inquiry_messages", "files"];
+/** 거래처 역할이 읽지 못하는 내부 전용 표 (쓰기는 표별 정책) */
+export const INTERNAL_ONLY = [
+  "quote_costings",
+  "factory_configs",
+  "cost_params",
+  "sheet_skus",
+  "sheet_lots",
+  "inventory_moves",
+  "remnants",
+  "cut_plans",
+  "cut_plan_items",
+  "furnace_loads",
+  "furnace_load_items",
+  "production_jobs",
+  "production_results",
+  "inspections",
+  "rework_orders",
+  "order_closeouts",
+  "calibration_proposals",
+  "crm_activities",
+  "equipment",
+  "equipment_events",
+  "proof_events",
+  "coach_missions",
+  "kpi_baselines",
+  "audit_log",
+  "domain_events",
+];
+/** 생산 담당이 읽지 못하는 표 (판매 금액·마진) */
+export const NO_PRODUCTION = ["quote_costings", "invoices", "payments", "cost_params"];
+/** 거래처 명령이 추가(INSERT)할 수 있는 내부 전용 표 — 읽기는 불가 */
+export const CUSTOMER_APPEND = ["audit_log", "domain_events"];
+
+export const MIGRATIONS: { name: string; sql: string }[] = [
+  {
+    name: "001_core",
+    sql: `
+create table if not exists system_meta (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+create table if not exists companies (
+  id text primary key,
+  company_id text generated always as (id) stored,
+  name text not null,
+  biz_no text not null default '',
+  info jsonb not null default '{}'::jsonb,
+  settings jsonb not null default '{}'::jsonb,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists customers (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text generated always as (id) stored,
+  code text not null,
+  name text not null,
+  segment text not null default 'ETC' check (segment in ('WINDOW','CONSTRUCTION','INTERIOR','INSTALLER','DISTRIBUTOR','ETC')),
+  biz_no text not null default '',
+  phone text not null default '',
+  email text not null default '',
+  address text not null default '',
+  region text not null default '',
+  grade text not null default 'B',
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','PROSPECT','INACTIVE')),
+  payment_terms_days integer not null default 30,
+  owner_member_id text,
+  note text not null default '',
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, code)
+);
+create table if not exists customer_contacts (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id) on delete cascade,
+  name text not null,
+  phone text not null default '',
+  email text not null default '',
+  position text not null default '',
+  created_at timestamptz not null default now()
+);
+create table if not exists members (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  email text not null unique,
+  name text not null,
+  title text not null default '',
+  role text not null check (role in ('ceo','office','production','customer')),
+  customer_id text references customers(id),
+  password_hash text not null,
+  active boolean not null default true,
+  must_change_password boolean not null default false,
+  failed_logins integer not null default 0,
+  locked_until timestamptz,
+  last_login_at timestamptz,
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((role = 'customer') = (customer_id is not null))
+);
+create index if not exists members_company on members(company_id);
+create table if not exists sessions (
+  token_hash text primary key,
+  member_id text not null references members(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  last_seen_at timestamptz not null default now(),
+  user_agent text not null default ''
+);
+create index if not exists sessions_member on sessions(member_id);
+create table if not exists counters (
+  company_id text not null references companies(id) on delete cascade,
+  key text not null,
+  value integer not null default 0,
+  primary key (company_id, key)
+);
+
+create table if not exists materials (
+  id text not null,
+  company_id text not null references companies(id) on delete cascade,
+  code text not null,
+  name text not null,
+  base text not null,
+  thickness_mm integer not null check (thickness_mm > 0),
+  coated boolean not null default false,
+  active boolean not null default true,
+  primary key (company_id, id)
+);
+create table if not exists sheet_skus (
+  id text not null,
+  company_id text not null references companies(id) on delete cascade,
+  material_id text not null,
+  width_mm integer not null check (width_mm > 0),
+  height_mm integer not null check (height_mm > 0),
+  unit_cost integer not null check (unit_cost >= 0),
+  active boolean not null default true,
+  primary key (company_id, id),
+  foreign key (company_id, material_id) references materials(company_id, id)
+);
+create table if not exists factory_configs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  version_no integer not null,
+  status text not null check (status in ('HYPOTHESIS','CONFIRMED')),
+  config jsonb not null,
+  active boolean not null default false,
+  note text not null default '',
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, version_no)
+);
+create table if not exists cost_params (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  version_no integer not null,
+  source text not null check (source in ('DEMO_DEFAULT','MANUAL','CALIBRATION')),
+  params jsonb not null,
+  active boolean not null default false,
+  note text not null default '',
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, version_no)
+);
+create table if not exists equipment (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  code text not null,
+  name text not null,
+  stage text not null,
+  spec jsonb not null default '{}'::jsonb,
+  status text not null default 'ACTIVE',
+  config_status text not null default 'HYPOTHESIS' check (config_status in ('HYPOTHESIS','CONFIRMED')),
+  external_ref text not null default '',
+  created_at timestamptz not null default now()
+);
+create table if not exists equipment_events (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  equipment_id text not null references equipment(id) on delete cascade,
+  at timestamptz not null,
+  kind text not null,
+  payload jsonb not null default '{}'::jsonb,
+  source text not null default 'MANUAL'
+);
+
+create table if not exists sheet_lots (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  lot_no text not null,
+  supplier text not null default '',
+  ${DATE("received_on", false)},
+  qty_received integer not null check (qty_received > 0),
+  unit_cost integer not null check (unit_cost >= 0),
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, lot_no),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+create table if not exists inventory_moves (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  lot_id text references sheet_lots(id),
+  kind text not null check (kind in ('RECEIPT','RESERVE','RELEASE','CONSUME','ADJUST')),
+  d_on_hand integer not null,
+  d_reserved integer not null,
+  ref_type text not null default '',
+  ref_id text not null default '',
+  note text not null default '',
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+create index if not exists inventory_moves_sku on inventory_moves(company_id, sku_id);
+create table if not exists remnants (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  material_id text not null,
+  width_mm integer not null check (width_mm > 0),
+  height_mm integer not null check (height_mm > 0),
+  status text not null default 'AVAILABLE' check (status in ('AVAILABLE','RESERVED','CONSUMED','SCRAPPED')),
+  source_plan_id text,
+  reserved_plan_id text,
+  location text not null default '',
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (status <> 'RESERVED' or reserved_plan_id is not null),
+  check (status <> 'AVAILABLE' or reserved_plan_id is null)
+);
+create index if not exists remnants_mat on remnants(company_id, material_id, status);
+
+create table if not exists rfqs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  case_no text not null,
+  customer_id text not null references customers(id),
+  channel text not null check (channel in ('PORTAL','PHONE','EMAIL','KAKAO','VISIT','FAX')),
+  status text not null check (status in ('SUBMITTED','IN_REVIEW','QUOTED','CHANGE_REQUESTED','CONVERTED','DECLINED','WITHDRAWN','EXPIRED')),
+  site_name text not null default '',
+  ship_to text not null default '',
+  ${DATE("requested_date")},
+  target_price integer check (target_price is null or target_price > 0),
+  raw_price jsonb not null default '{}'::jsonb,
+  include_delivery boolean not null default true,
+  note text not null default '',
+  decline_reason text not null default '',
+  submitted_by text references members(id),
+  client_key text,
+  source_order_id text,
+  assignee_member_id text,
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, case_no),
+  unique (company_id, client_key)
+);
+create index if not exists rfqs_customer on rfqs(company_id, customer_id);
+create table if not exists rfq_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  rfq_id text not null references rfqs(id) on delete cascade,
+  customer_id text not null references customers(id),
+  line_no integer not null,
+  label text not null default '',
+  kind text not null check (kind in ('TEMPERED','HEAT_STRENGTHENED','LAMINATED')),
+  plies jsonb not null,
+  interlayer text,
+  width_mm integer not null,
+  height_mm integer not null,
+  qty integer not null,
+  edge text not null check (edge in ('SEAMED','FLAT_POLISH','PENCIL_POLISH')),
+  holes jsonb not null default '[]'::jsonb,
+  notches integer not null default 0,
+  cutouts integer not null default 0,
+  rotation_allowed boolean not null default true,
+  note text not null default '',
+  unique (rfq_id, line_no)
+);
+
+create table if not exists quotes (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  rfq_id text not null references rfqs(id),
+  case_no text not null,
+  customer_id text not null references customers(id),
+  revision integer not null,
+  status text not null check (status in ('DRAFT','APPROVED','SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED','SUPERSEDED','VOID')),
+  ${DATE("valid_until")},
+  ${DATE("ship_date")},
+  supply_amount integer not null default 0,
+  vat integer not null default 0,
+  total integer not null default 0,
+  terms text not null default '',
+  customer_note text not null default '',
+  basis text not null default 'STANDALONE',
+  created_by text,
+  approved_by text,
+  approved_at timestamptz,
+  sent_at timestamptz,
+  decided_at timestamptz,
+  decided_by text,
+  decision_note text not null default '',
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (rfq_id, revision)
+);
+create index if not exists quotes_customer on quotes(company_id, customer_id);
+create table if not exists quote_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  quote_id text not null references quotes(id) on delete cascade,
+  customer_id text not null references customers(id),
+  rfq_line_id text not null references rfq_lines(id),
+  line_no integer not null,
+  description text not null,
+  qty integer not null,
+  area_m2 double precision not null,
+  unit_price integer not null,
+  amount integer not null
+);
+create table if not exists quote_costings (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  quote_id text not null unique references quotes(id) on delete cascade,
+  engine_version text not null,
+  input_digest text not null,
+  factory_config_version integer not null,
+  cost_params_version integer not null,
+  input jsonb not null,
+  result jsonb not null,
+  verdict text not null check (verdict in ('RECOMMEND','CONDITIONAL','REVIEW','BLOCKED')),
+  est_cost integer not null,
+  est_margin_rate double precision not null,
+  recommended_price integer not null,
+  floor_price integer not null,
+  override jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  case_no text not null,
+  quote_id text not null unique references quotes(id),
+  rfq_id text not null references rfqs(id),
+  customer_id text not null references customers(id),
+  po_no text not null default '',
+  status text not null check (status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP','PARTIALLY_SHIPPED','SHIPPED','CLOSED','ON_HOLD','CANCELLED')),
+  customer_stage text not null default 'ORDER_CONFIRMED',
+  priority integer not null default 5,
+  ${DATE("promised_date")},
+  ${DATE("planned_ship_date")},
+  site_name text not null default '',
+  ship_to text not null default '',
+  supply_amount integer not null,
+  vat integer not null,
+  total integer not null,
+  note text not null default '',
+  confirmed_at timestamptz not null default now(),
+  confirmed_by text,
+  hold_reason text not null default '',
+  status_before_hold text,
+  cancel_reason text not null default '',
+  cancelled_at timestamptz,
+  cancelled_by text,
+  status_before_cancel text,
+  cancel_requested boolean not null default false,
+  amend_count integer not null default 0,
+  closed_at timestamptz,
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, case_no)
+);
+create index if not exists orders_customer on orders(company_id, customer_id);
+create index if not exists orders_status on orders(company_id, status);
+create table if not exists order_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id) on delete cascade,
+  customer_id text not null references customers(id),
+  quote_line_id text not null references quote_lines(id),
+  rfq_line_id text not null references rfq_lines(id),
+  line_no integer not null,
+  description text not null,
+  spec jsonb not null,
+  qty integer not null check (qty > 0),
+  unit_price integer not null,
+  amount integer not null,
+  cut_qty integer not null default 0,
+  tempered_qty integer not null default 0,
+  laminated_qty integer not null default 0,
+  passed_qty integer not null default 0,
+  failed_qty integer not null default 0,
+  shipped_qty integer not null default 0,
+  unique (order_id, line_no),
+  check (shipped_qty <= passed_qty)
+);
+
+create table if not exists cut_plans (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  plan_no text not null,
+  material_id text not null,
+  status text not null check (status in ('PLANNED','RELEASED','CUT','CANCELLED')),
+  algorithm text not null,
+  engine_version text not null,
+  layout jsonb not null,
+  metrics jsonb not null,
+  baseline_metrics jsonb,
+  order_ids jsonb not null default '[]'::jsonb,
+  ${DATE("planned_date")},
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  released_at timestamptz,
+  cut_at timestamptz,
+  cancelled_at timestamptz,
+  version integer not null default 1,
+  unique (company_id, plan_no)
+);
+create table if not exists cut_plan_items (
+  cut_plan_id text not null references cut_plans(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  order_line_id text not null references order_lines(id),
+  pieces integer not null,
+  primary key (cut_plan_id, order_line_id)
+);
+create table if not exists furnace_loads (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  load_no text not null,
+  cut_plan_id text references cut_plans(id),
+  process text not null check (process in ('TEMPER','HS')),
+  thickness_mm integer not null,
+  coated boolean not null,
+  status text not null check (status in ('PLANNED','DONE','CANCELLED')),
+  ${DATE("planned_date")},
+  layout jsonb not null,
+  utilization double precision not null,
+  cycle_sec integer not null,
+  ${DC},
+  created_at timestamptz not null default now(),
+  done_at timestamptz,
+  version integer not null default 1,
+  unique (company_id, load_no)
+);
+create table if not exists furnace_load_items (
+  load_id text not null references furnace_loads(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  order_line_id text not null references order_lines(id),
+  pieces integer not null,
+  primary key (load_id, order_line_id)
+);
+create table if not exists production_jobs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id) on delete cascade,
+  stage text not null,
+  seq integer not null,
+  ${DATE("planned_start")},
+  ${DATE("planned_end")},
+  work_sec integer not null,
+  status text not null default 'PLANNED' check (status in ('PLANNED','IN_PROGRESS','DONE','CANCELLED')),
+  updated_at timestamptz not null default now(),
+  unique (order_id, stage)
+);
+create table if not exists production_results (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  stage text not null,
+  lines jsonb not null,
+  sheets_used jsonb not null default '[]'::jsonb,
+  remnants_used jsonb not null default '[]'::jsonb,
+  remnants_created jsonb not null default '[]'::jsonb,
+  work_minutes integer not null default 0,
+  cut_plan_id text,
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUPERSEDED','VOID')),
+  corrects_id text references production_results(id),
+  correction_reason text not null default '',
+  note text not null default '',
+  ${DC},
+  recorded_by text,
+  recorded_at timestamptz not null default now()
+);
+create index if not exists production_results_order on production_results(company_id, order_id);
+create table if not exists inspections (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  lines jsonb not null,
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUPERSEDED','VOID')),
+  corrects_id text references inspections(id),
+  correction_reason text not null default '',
+  note text not null default '',
+  ${DC},
+  inspector text,
+  inspected_at timestamptz not null default now()
+);
+create table if not exists rework_orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  order_line_id text not null references order_lines(id),
+  inspection_id text references inspections(id),
+  qty integer not null check (qty > 0),
+  defect_type text not null,
+  cause text not null,
+  decision text not null default 'REMAKE' check (decision in ('REMAKE','REPAIR','SCRAP')),
+  est_cost integer not null default 0,
+  actual_cost integer,
+  due_impact_days integer not null default 0,
+  status text not null default 'OPEN' check (status in ('OPEN','IN_PROGRESS','DONE','CANCELLED')),
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  closed_at timestamptz,
+  version integer not null default 1
+);
+
+create table if not exists shipments (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  customer_id text not null references customers(id),
+  shipment_no text not null,
+  status text not null check (status in ('PLANNED','DISPATCHED','DELIVERED','CANCELLED')),
+  ${DATE("planned_date")},
+  dispatched_at timestamptz,
+  delivered_at timestamptz,
+  vehicle text not null default '',
+  driver text not null default '',
+  lines jsonb not null,
+  delivery_cost integer,
+  received_by text not null default '',
+  note text not null default '',
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  unique (company_id, shipment_no)
+);
+create table if not exists invoices (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  customer_id text not null references customers(id),
+  shipment_id text references shipments(id),
+  invoice_no text not null,
+  ${DATE("issued_on", false)},
+  ${DATE("due_on", false)},
+  supply_amount integer not null,
+  vat integer not null,
+  total integer not null,
+  status text not null check (status in ('ISSUED','PARTIALLY_PAID','PAID','VOID')),
+  void_reason text not null default '',
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  unique (company_id, invoice_no)
+);
+create table if not exists payments (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  invoice_id text not null references invoices(id),
+  customer_id text not null references customers(id),
+  amount integer not null check (amount > 0),
+  ${DATE("paid_on", false)},
+  method text not null default 'TRANSFER',
+  note text not null default '',
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','VOID')),
+  void_reason text not null default '',
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now()
+);
+create table if not exists order_closeouts (
+  order_id text primary key references orders(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  est jsonb not null,
+  actual jsonb not null,
+  variance jsonb not null,
+  est_cost integer not null,
+  actual_cost integer not null,
+  ${DC},
+  computed_at timestamptz not null default now(),
+  recomputed integer not null default 0
+);
+create table if not exists calibration_proposals (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  factor text not null,
+  sample_n integer not null,
+  ratio_mean double precision not null,
+  ratio_sd double precision not null,
+  current_value double precision not null,
+  proposed_value double precision not null,
+  status text not null default 'PROPOSED' check (status in ('PROPOSED','APPLIED','DISMISSED')),
+  applied_version integer,
+  decided_by text,
+  decided_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists inquiries (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id),
+  case_no text,
+  subject text not null,
+  status text not null default 'OPEN' check (status in ('OPEN','ANSWERED','CLOSED')),
+  created_by text,
+  ${DC},
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists inquiry_messages (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  inquiry_id text not null references inquiries(id) on delete cascade,
+  customer_id text not null references customers(id),
+  author_member_id text,
+  author_side text not null check (author_side in ('CUSTOMER','STAFF')),
+  body text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists crm_activities (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id),
+  kind text not null check (kind in ('CALL','VISIT','EMAIL','MEETING','NOTE','FOLLOWUP')),
+  summary text not null,
+  ${DATE("due_on")},
+  done_at timestamptz,
+  owner_member_id text,
+  case_no text,
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  version integer not null default 1
+);
+
+create table if not exists files (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text references customers(id),
+  owner_type text not null check (owner_type in ('RFQ','ORDER','INSPECTION','INQUIRY','SHIPMENT')),
+  owner_id text not null,
+  name text not null,
+  mime text not null,
+  size integer not null check (size > 0),
+  sha256 text not null,
+  data bytea not null,
+  internal_only boolean not null default false,
+  uploaded_by text,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  deleted_by text
+);
+create index if not exists files_owner on files(company_id, owner_type, owner_id);
+
+create table if not exists domain_events (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  type text not null,
+  case_no text,
+  entity_type text not null,
+  entity_id text not null,
+  actor_member_id text,
+  actor_role text,
+  customer_id text,
+  payload jsonb not null default '{}'::jsonb,
+  ${DC},
+  created_at timestamptz not null default now()
+);
+create index if not exists domain_events_type on domain_events(company_id, type, created_at);
+create index if not exists domain_events_case on domain_events(company_id, case_no);
+create table if not exists proof_events (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  event_type text not null,
+  case_no text,
+  trigger text not null,
+  decision text not null,
+  decision_method text not null,
+  why text not null,
+  human_approval text not null default '',
+  action text not null,
+  result text not null default '',
+  kpi jsonb not null default '{}'::jsonb,
+  data_source text not null,
+  user_id text,
+  evidence_class text not null check (evidence_class in ('LIVE_VERIFIED','LIVE','DEMO','TEST','PRACTICE','MIGRATED','SIMULATION','REPLAY_TEST','CANCELLED','UNKNOWN')),
+  status text not null default 'OPEN' check (status in ('OPEN','RESULT_CONFIRMED','CANCELLED')),
+  source_event_seq bigint,
+  created_at timestamptz not null default now(),
+  result_confirmed_at timestamptz
+);
+create table if not exists coach_missions (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  member_id text not null references members(id) on delete cascade,
+  ${DATE("day", false)},
+  kind text not null,
+  target_type text not null,
+  target_id text not null,
+  case_no text,
+  title text not null,
+  reason text not null,
+  expected_effect text not null,
+  route text not null,
+  verify_event text not null,
+  status text not null default 'SHOWN' check (status in ('SHOWN','ADOPTED','VERIFIED','EXPIRED','DISMISSED')),
+  shown_at timestamptz not null default now(),
+  adopted_at timestamptz,
+  verified_at timestamptz,
+  verify_event_seq bigint,
+  dismissed_reason text not null default '',
+  ${DC},
+  unique (member_id, day, kind, target_id)
+);
+create table if not exists kpi_baselines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  kpi_key text not null,
+  ${DATE("period_from", false)},
+  ${DATE("period_to", false)},
+  value double precision not null,
+  sample_n integer not null,
+  method text not null,
+  source text not null,
+  ${DC},
+  recorded_by text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists audit_log (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  at timestamptz not null default now(),
+  actor_member_id text,
+  actor_role text,
+  command text not null,
+  entity_type text not null,
+  entity_id text not null,
+  case_no text,
+  before jsonb,
+  after jsonb,
+  request_id text,
+  idem_key text
+);
+create index if not exists audit_entity on audit_log(company_id, entity_type, entity_id);
+create table if not exists command_log (
+  company_id text not null references companies(id) on delete cascade,
+  idem_key text not null,
+  member_id text not null,
+  command text not null,
+  request_hash text not null,
+  response jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (company_id, idem_key)
+);
+create table if not exists error_log (
+  seq bigint generated always as identity primary key,
+  company_id text,
+  at timestamptz not null default now(),
+  source text not null,
+  message text not null,
+  detail jsonb not null default '{}'::jsonb
+)
+`,
+  },
+];
+
+/** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
+function securitySql(tables: string[]): string[] {
+  const out: string[] = [];
+  out.push(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$`);
+  out.push(`grant usage on schema public to hb_app`);
+  for (const t of tables) {
+    out.push(`alter table ${t} enable row level security`);
+    out.push(`grant select, insert, update, delete on ${t} to hb_app`);
+    out.push(`drop policy if exists hb_tenant on ${t}`);
+    out.push(`create policy hb_tenant on ${t} as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true))`);
+    out.push(`drop policy if exists hb_customer_scope on ${t}`);
+    out.push(`drop policy if exists hb_internal_read on ${t}`);
+    out.push(`drop policy if exists hb_internal_write on ${t}`);
+    out.push(`drop policy if exists hb_internal_update on ${t}`);
+    out.push(`drop policy if exists hb_internal_delete on ${t}`);
+    out.push(`drop policy if exists hb_no_production on ${t}`);
+    if (CUSTOMER_SCOPED.includes(t))
+      out.push(
+        `create policy hb_customer_scope on ${t} as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
+      );
+    if (INTERNAL_ONLY.includes(t)) {
+      out.push(`create policy hb_internal_read on ${t} as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer')`);
+      out.push(`create policy hb_internal_update on ${t} as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer')`);
+      out.push(`create policy hb_internal_delete on ${t} as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer')`);
+      if (!CUSTOMER_APPEND.includes(t)) out.push(`create policy hb_internal_write on ${t} as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer')`);
+    }
+    if (NO_PRODUCTION.includes(t)) out.push(`create policy hb_no_production on ${t} as restrictive for all to hb_app using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production')`);
+  }
+  // 감사기록·업무 이벤트는 추가만 (수정·삭제 권한 회수)
+  out.push(`revoke update, delete on audit_log from hb_app`);
+  out.push(`revoke update, delete on domain_events from hb_app`);
+  out.push(`grant usage, select on all sequences in schema public to hb_app`);
+  // 시스템 표: 앱 역할은 접근 불가 (소유자 경로만)
+  for (const t of ["system_meta", "sessions", "schema_migrations"]) {
+    out.push(`alter table ${t} enable row level security`);
+    out.push(`revoke all on ${t} from hb_app`);
+  }
+  return out;
+}
+
+export const APP_TABLES = [
+  "companies",
+  "customers",
+  "customer_contacts",
+  "members",
+  "counters",
+  "materials",
+  "sheet_skus",
+  "factory_configs",
+  "cost_params",
+  "equipment",
+  "equipment_events",
+  "sheet_lots",
+  "inventory_moves",
+  "remnants",
+  "rfqs",
+  "rfq_lines",
+  "quotes",
+  "quote_lines",
+  "quote_costings",
+  "orders",
+  "order_lines",
+  "cut_plans",
+  "cut_plan_items",
+  "furnace_loads",
+  "furnace_load_items",
+  "production_jobs",
+  "production_results",
+  "inspections",
+  "rework_orders",
+  "shipments",
+  "invoices",
+  "payments",
+  "order_closeouts",
+  "calibration_proposals",
+  "inquiries",
+  "inquiry_messages",
+  "crm_activities",
+  "files",
+  "domain_events",
+  "proof_events",
+  "coach_missions",
+  "kpi_baselines",
+  "audit_log",
+  "command_log",
+  "error_log",
+];
+
+/** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
+export const SECURITY_VERSION = "security_v1";
+
+/** error_log는 별도 정책(추가만) */
+const SECURED = APP_TABLES.filter((t) => t !== "error_log");
+
+export function statements(sql: string): string[] {
+  return sql
+    .split(/;\s*\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 표별 추가 정책: 사용자·명령기록·파일·견적 공개 범위 */
+function extraPolicySql(): string[] {
+  const SENT = `('SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED')`;
+  return [
+    // 사용자: 거래처는 자기 거래처 사용자만, 사용자 추가는 대표만
+    `drop policy if exists hb_member_scope on members`,
+    `create policy hb_member_scope on members as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
+    `drop policy if exists hb_member_write on members`,
+    `create policy hb_member_write on members as restrictive for insert to hb_app with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'))`,
+    // 사용자 수정: 대표는 전부, 사무실 직원은 거래처 계정만, 그 외는 자기 행만
+    `drop policy if exists hb_member_update on members`,
+    `create policy hb_member_update on members as restrictive for update to hb_app using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true))`,
+    // 명령 기록(중복 방지): 거래처는 자기 명령만
+    `drop policy if exists hb_cmd_scope on command_log`,
+    `create policy hb_cmd_scope on command_log as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true))`,
+    // 파일: 내부 전용 파일은 거래처가 볼 수 없음
+    `drop policy if exists hb_file_internal on files`,
+    `create policy hb_file_internal on files as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or internal_only = false)`,
+    // 견적: 거래처는 발송된 견적만 (작성 중·승인 대기 견적과 그 줄은 0행)
+    `drop policy if exists hb_quote_sent on quotes`,
+    `create policy hb_quote_sent on quotes as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or status in ${SENT})`,
+    `drop policy if exists hb_quote_line_sent on quote_lines`,
+    `create policy hb_quote_line_sent on quote_lines as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or exists (select 1 from quotes q where q.id = quote_id and q.status in ${SENT}))`,
+    // 오류 기록: 회사 구분 없이 시스템이 기록 — 앱 역할은 추가만
+    `alter table error_log enable row level security`,
+    `grant insert on error_log to hb_app`,
+    `drop policy if exists hb_error_insert on error_log`,
+    `create policy hb_error_insert on error_log as permissive for insert to hb_app with check (true)`,
+  ];
+}
+
+export async function runMigrations(db: Tx & { transaction?: <R>(fn: (tx: Tx) => Promise<R>) => Promise<R> }) {
+  const all = async (tx: Tx) => {
+    await tx.query(`select pg_advisory_xact_lock(7240512)`);
+    await tx.query(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
+    const done = new Set((await tx.query<{ name: string }>(`select name from schema_migrations`)).map((r) => r.name));
+    for (const m of MIGRATIONS) {
+      if (done.has(m.name)) continue;
+      for (const st of statements(m.sql)) await tx.query(st);
+      await tx.query(`insert into schema_migrations (name) values ($1) on conflict (name) do nothing`, [m.name]);
+    }
+    // 보안 정책은 버전이 바뀔 때만 다시 적용 (서버리스 첫 요청마다 수백 문장을 돌리지 않게)
+    if (!done.has(SECURITY_VERSION)) {
+      for (const st of [...securitySql(SECURED), ...extraPolicySql()]) await tx.query(st);
+      await tx.query(`insert into schema_migrations (name) values ($1) on conflict (name) do nothing`, [SECURITY_VERSION]);
+    }
+  };
+  if (db.transaction) await db.transaction(all);
+  else await all(db);
+}
+
+/** Supabase SQL Editor에 붙여넣을 수 있는 전체 SQL (멱등) */
+export function migrationSqlFile(): string {
+  const parts = MIGRATIONS.map((m) => `-- ${m.name}\n${statements(m.sql).join(";\n\n")};\n`);
+  parts.push(`-- security (RLS · hb_app role · 감사기록 추가 전용)\n${[...securitySql(SECURED), ...extraPolicySql()].join(";\n")};\n`);
+  return parts.join("\n");
+}

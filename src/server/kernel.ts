@@ -1,0 +1,221 @@
+/**
+ * 명령·조회 실행 커널
+ *
+ * 명령(쓰기) 한 번 = DB 트랜잭션 한 번:
+ *   권한 확인 → 인자 검증 → (멱등키) 이미 처리한 명령이면 저장된 응답 반환 → 실행 → 감사기록·업무 이벤트 →
+ *   AX Coach 미션 검증 · Proof Event 갱신 → 명령 기록 저장 → 커밋
+ * 실패하면 전부 되돌아간다 (부분 저장 없음).
+ * 동시 수정: 버전 열(version)과 기대 버전(expectedVersion)이 다르면 VERSION_CONFLICT (409).
+ * 같은 멱등키로 다른 내용을 보내면 IDEMPOTENCY_MISMATCH (422).
+ */
+import { createHash } from "node:crypto";
+import { AppError, conflict, notFound } from "@/lib/shared/errors";
+import type { DataClass, Role } from "@/lib/shared/roles";
+import { parse, type Parser } from "@/lib/shared/v";
+import { todaySeoul } from "@/lib/engine/calendar";
+import { bindActor, type Actor } from "./context";
+import { getDb, type Tx } from "./sql";
+import { newId } from "./ids";
+
+export interface DomainEvent {
+  type: string;
+  entityType: string;
+  entityId: string;
+  caseNo?: string | null;
+  customerId?: string | null;
+  payload?: Record<string, unknown>;
+}
+
+export interface Cx {
+  tx: Tx;
+  actor: Actor;
+  now: Date;
+  today: string;
+  requestId: string;
+  idemKey: string;
+  dataClass: DataClass;
+  events: (DomainEvent & { seq: number })[];
+  emit(e: DomainEvent): Promise<number>;
+  audit(entityType: string, entityId: string, before: unknown, after: unknown, caseNo?: string | null): Promise<void>;
+  /** 명령 이름 */
+  command: string;
+}
+
+export interface CommandDef<A = unknown, R = unknown> {
+  name: string;
+  roles: Role[];
+  /** 데모 배포에서만 */
+  demoOnly?: boolean;
+  args: Parser<A>;
+  run(cx: Cx, args: A): Promise<R>;
+}
+
+export interface QueryDef<A = unknown, R = unknown> {
+  name: string;
+  roles: Role[];
+  args: Parser<A>;
+  run(q: Qx, args: A): Promise<R>;
+}
+
+export interface Qx {
+  tx: Tx;
+  actor: Actor;
+  now: Date;
+  today: string;
+}
+
+/**
+ * 명령·조회 정의 (2단계: 메타·검증기 → 실행 함수)
+ *   export const x = command({ name, roles, args }).run(async (cx, a) => { ... });
+ * 검증기에서 인자 타입을 먼저 확정한 뒤 실행 함수를 타입 검사한다 (인라인 검증기 추론 실패 방지).
+ */
+export function command<A>(meta: { name: string; roles: Role[]; demoOnly?: boolean; args: Parser<A> }) {
+  return { run: <R>(fn: (cx: Cx, args: A) => Promise<R>): CommandDef<A, R> => ({ ...meta, run: fn }) };
+}
+export function query<A>(meta: { name: string; roles: Role[]; args: Parser<A> }) {
+  return { run: <R>(fn: (q: Qx, args: A) => Promise<R>): QueryDef<A, R> => ({ ...meta, run: fn }) };
+}
+
+const stableHash = (v: unknown) => createHash("sha256").update(JSON.stringify(v ?? null)).digest("hex");
+
+/** 명령 실행 후 훅 (AX Coach 검증·Proof Event) — 순환 import를 피하려고 등록식 */
+type AfterHook = (cx: Cx) => Promise<void>;
+const afterHooks: AfterHook[] = [];
+export function registerAfterHook(h: AfterHook) {
+  if (!afterHooks.includes(h)) afterHooks.push(h);
+}
+
+export interface ExecMeta {
+  idemKey: string;
+  requestId: string;
+  now?: Date;
+  isDemo: boolean;
+}
+
+export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, raw: unknown, meta: ExecMeta): Promise<{ result: R; replayed: boolean; events: string[] }> {
+  if (!def.roles.includes(actor.role)) throw new AppError("FORBIDDEN", "이 작업을 할 권한이 없습니다.");
+  if (def.demoOnly && !meta.isDemo) throw new AppError("FORBIDDEN", "데모 배포에서만 사용할 수 있습니다.");
+  if (actor.mustChangePassword) throw new AppError("MUST_CHANGE_PASSWORD", "비밀번호를 먼저 바꿔주세요.");
+  if (!/^[A-Za-z0-9_\-:.]{8,100}$/.test(meta.idemKey)) throw new AppError("VALIDATION", "요청 번호(멱등키)가 올바르지 않습니다.");
+  const args = parse(def.args, raw);
+  const reqHash = stableHash({ c: def.name, a: raw });
+  const db = await getDb();
+  return db.transaction(async (tx) => {
+    await bindActor(tx, actor);
+    const prev = (await tx.query<{ request_hash: string; response: { result: R; events: string[] }; command: string }>(`select request_hash, response, command from command_log where company_id = $1 and idem_key = $2`, [actor.companyId, meta.idemKey]))[0];
+    if (prev) {
+      if (prev.request_hash !== reqHash || prev.command !== def.name) throw new AppError("IDEMPOTENCY_MISMATCH", "같은 요청 번호로 다른 내용이 왔습니다. 화면을 새로고침한 뒤 다시 시도해주세요.");
+      return { result: prev.response.result, replayed: true, events: prev.response.events };
+    }
+    const now = meta.now ?? new Date();
+    const cx: Cx = {
+      tx,
+      actor,
+      now,
+      today: todaySeoul(now),
+      requestId: meta.requestId,
+      idemKey: meta.idemKey,
+      dataClass: actor.dataClass,
+      events: [],
+      command: def.name,
+      async emit(e) {
+        const params = [actor.companyId, e.type, e.caseNo ?? null, e.entityType, e.entityId, actor.memberId, actor.role, e.customerId ?? null, JSON.stringify(e.payload ?? {}), cx.dataClass, now.toISOString()];
+        const sql = `insert into domain_events (company_id, type, case_no, entity_type, entity_id, actor_member_id, actor_role, customer_id, payload, data_class, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`;
+        let seq = 0;
+        // 거래처 역할은 업무 이벤트를 읽을 수 없으므로(RLS) RETURNING 없이 추가만 한다
+        if (actor.role === "customer") await tx.query(sql, params);
+        else seq = Number((await tx.query<{ seq: string | number }>(`${sql} returning seq`, params))[0]?.seq ?? 0);
+        cx.events.push({ ...e, seq });
+        return seq;
+      },
+      async audit(entityType, entityId, before, after, caseNo) {
+        await tx.query(
+          `insert into audit_log (company_id, actor_member_id, actor_role, command, entity_type, entity_id, case_no, before, after, request_id, idem_key, at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [actor.companyId, actor.memberId, actor.role, def.name, entityType, entityId, caseNo ?? null, before === undefined ? null : JSON.stringify(before), after === undefined ? null : JSON.stringify(after), meta.requestId, meta.idemKey, now.toISOString()],
+        );
+      },
+    };
+    const result = await def.run(cx, args);
+    for (const h of afterHooks) await h(cx);
+    const events = cx.events.map((e) => e.type);
+    await tx.query(`insert into command_log (company_id, idem_key, member_id, command, request_hash, response, created_at) values ($1,$2,$3,$4,$5,$6,$7)`, [
+      actor.companyId,
+      meta.idemKey,
+      actor.memberId,
+      def.name,
+      reqHash,
+      JSON.stringify({ result, events }),
+      now.toISOString(),
+    ]);
+    return { result, replayed: false, events };
+  });
+}
+
+export async function executeQuery<A, R>(def: QueryDef<A, R>, actor: Actor, raw: unknown, now = new Date()): Promise<R> {
+  if (!def.roles.includes(actor.role)) throw new AppError("FORBIDDEN", "이 화면을 볼 권한이 없습니다.");
+  if (actor.mustChangePassword) throw new AppError("MUST_CHANGE_PASSWORD", "비밀번호를 먼저 바꿔주세요.");
+  const args = parse(def.args, raw);
+  const db = await getDb();
+  return db.transaction(async (tx) => {
+    await bindActor(tx, actor);
+    return def.run({ tx, actor, now, today: todaySeoul(now) }, args);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 행 갱신 도우미
+// ─────────────────────────────────────────────────────────────
+
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+
+/** 버전 확인 갱신: expectedVersion이 주어지면 같을 때만, 버전 +1 */
+export async function updateVersioned<T = Record<string, unknown>>(tx: Tx, table: string, id: string, expectedVersion: number | undefined, patch: Record<string, unknown>, opts: { touch?: boolean } = {}): Promise<T> {
+  if (!IDENT.test(table)) throw new Error("bad table");
+  // undefined 값은 "바꾸지 않음" (null로 덮어쓰지 않는다)
+  const cols = Object.keys(patch).filter((c) => patch[c] !== undefined);
+  for (const c of cols) if (!IDENT.test(c)) throw new Error("bad column");
+  const sets = cols.map((c, i) => `${c} = $${i + 3}`);
+  sets.push(`version = version + 1`);
+  if (opts.touch !== false) sets.push(`updated_at = now()`);
+  const params: unknown[] = [id, expectedVersion ?? null, ...cols.map((c) => toParam(patch[c]))];
+  const rows = await tx.query<T>(`update ${table} set ${sets.join(", ")} where id = $1 and ($2::int is null or version = $2::int) returning *`, params);
+  if (rows[0]) return rows[0];
+  const exists = await tx.query<{ version: number }>(`select version from ${table} where id = $1`, [id]);
+  if (exists[0]) throw conflict({ table, id, expectedVersion, currentVersion: exists[0].version });
+  throw notFound();
+}
+
+export function toParam(v: unknown): unknown {
+  if (v === undefined) return null;
+  if (v instanceof Date) return v.toISOString();
+  if (v !== null && typeof v === "object") return JSON.stringify(v);
+  return v;
+}
+
+export async function insertRow(tx: Tx, table: string, row: Record<string, unknown>): Promise<void> {
+  if (!IDENT.test(table)) throw new Error("bad table");
+  const cols = Object.keys(row);
+  for (const c of cols) if (!IDENT.test(c)) throw new Error("bad column");
+  await tx.query(`insert into ${table} (${cols.join(", ")}) values (${cols.map((_, i) => `$${i + 1}`).join(", ")})`, cols.map((c) => toParam(row[c])));
+}
+
+export async function one<T>(tx: Tx, sql: string, params: unknown[] = [], what = "대상"): Promise<T> {
+  const r = await tx.query<T>(sql, params);
+  if (!r[0]) throw notFound(what);
+  return r[0];
+}
+
+/** 회사별 일련번호 (예: 사건번호 HB-2611-0007) */
+export async function nextNumber(tx: Tx, companyId: string, key: string): Promise<number> {
+  const r = await tx.query<{ value: number }>(`insert into counters (company_id, key, value) values ($1, $2, 1) on conflict (company_id, key) do update set value = counters.value + 1 returning value`, [companyId, key]);
+  return Number(r[0].value);
+}
+
+export function yymm(today: string): string {
+  return today.slice(2, 4) + today.slice(5, 7);
+}
+export function yymmdd(today: string): string {
+  return today.slice(2, 4) + today.slice(5, 7) + today.slice(8, 10);
+}
+
+export { newId };

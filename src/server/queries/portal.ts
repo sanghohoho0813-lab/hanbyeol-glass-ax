@@ -1,0 +1,95 @@
+/**
+ * 거래처 포털 조회 — 거래처 역할 전용 DTO
+ * 열을 명시해서 고른다(select *) 금지: 내부 원가·마진·우선순위·내부 메모·다른 거래처 정보는 응답에 없다.
+ * 그 위에 DB 행 보안(RLS)이 다른 거래처·내부 전용 표를 0행으로 막는다 (이중 차단).
+ */
+import { v } from "@/lib/shared/v";
+import { AppError } from "@/lib/shared/errors";
+import { CUSTOMER_STEPS, stepIndex, type CustomerStage } from "@/lib/engine/progress";
+import { query } from "../kernel";
+
+const RFQ_STAGE: Record<string, string> = { SUBMITTED: "접수됨", IN_REVIEW: "견적 검토 중", QUOTED: "견적 도착", CHANGE_REQUESTED: "변경 요청 검토 중", CONVERTED: "발주 확정", DECLINED: "회신: 제작 불가", WITHDRAWN: "종료", EXPIRED: "견적 만료" };
+
+export const portalHome = query({ name: "portal.home", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
+  const tx = qx.tx;
+  const customer = (await tx.query(`select id, name, segment, payment_terms_days from customers where id = $1`, [qx.actor.customerId]))[0];
+  const rfqs = await tx.query<{ id: string; case_no: string; status: string; site_name: string; created_at: Date | string; requested_date: string | null; decline_reason: string; version: number }>(
+    `select id, case_no, status, site_name, created_at, requested_date, decline_reason, version from rfqs where status in ('SUBMITTED','IN_REVIEW','QUOTED','CHANGE_REQUESTED','DECLINED','EXPIRED') and created_at > now() - interval '60 days' order by created_at desc`,
+  );
+  const quotes = await tx.query<{ id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; sent_at: Date | string; version: number; revision: number }>(
+    `select id, rfq_id, case_no, status, supply_amount, vat, total, valid_until, ship_date, sent_at, version, revision from quotes where status in ('SENT','ACCEPTED','CHANGE_REQUESTED','EXPIRED') order by sent_at desc`,
+  );
+  const orders = await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: Date | string; version: number }>(
+    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, site_name, total, confirmed_at, version from orders where status not in ('CLOSED','CANCELLED') or confirmed_at > now() - interval '30 days' order by confirmed_at desc`,
+  );
+  const shipments = await tx.query(`select s.id, s.shipment_no, s.status, s.planned_date, s.dispatched_at, s.delivered_at, s.vehicle, s.version, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('PLANNED','DISPATCHED') order by s.planned_date`);
+  const inquiries = Number((await tx.query<{ n: number }>(`select count(*)::int as n from inquiries where status <> 'CLOSED'`))[0].n);
+  const today = qx.today;
+  return {
+    customer,
+    rfqs: rfqs.map((r) => ({ ...r, label: RFQ_STAGE[r.status] ?? r.status })),
+    quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.valid_until < today && q.status === "SENT") })),
+    orders: orders.map((o) => ({ ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) })),
+    shipments,
+    openInquiries: inquiries,
+    today,
+  };
+});
+
+export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
+  const tx = qx.tx;
+  const r = (await tx.query<{ id: string; case_no: string; status: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: Date | string; version: number; target_price: number | null; include_delivery: boolean }>(
+    `select id, case_no, status, site_name, ship_to, requested_date, note, decline_reason, created_at, version, target_price, include_delivery from rfqs where id = $1`,
+    [a.rfqId],
+  ))[0];
+  if (!r) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
+  const lines = await tx.query(`select line_no, label, kind, plies, interlayer, width_mm, height_mm, qty, edge, holes, notches, cutouts, rotation_allowed, note from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
+  const files = await tx.query(`select id, name, size, mime, created_at from files where owner_type = 'RFQ' and owner_id = $1 and deleted_at is null`, [a.rfqId]);
+  const quotes = await tx.query<{ id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: Date | string; decided_at: Date | string | null; decision_note: string; version: number }>(
+    `select id, status, revision, supply_amount, vat, total, valid_until, ship_date, terms, customer_note, sent_at, decided_at, decision_note, version from quotes where rfq_id = $1 order by revision desc`,
+    [a.rfqId],
+  );
+  const qlines = quotes[0] ? await tx.query(`select line_no, description, qty, area_m2, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [quotes[0].id]) : [];
+  const order = (await tx.query(`select id, case_no, customer_stage, status from orders where rfq_id = $1`, [a.rfqId]))[0] ?? null;
+  return { rfq: { ...r, label: RFQ_STAGE[r.status] ?? r.status }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today) })), quoteLines: qlines, order, today: qx.today };
+});
+
+export const portalOrder = query({ name: "portal.order", roles: ["customer"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
+  const tx = qx.tx;
+  const o = (await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: Date | string; cancel_requested: boolean; version: number; rfq_id: string }>(
+    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, po_no, supply_amount, vat, total, confirmed_at, cancel_requested, version, rfq_id from orders where id = $1`,
+    [a.orderId],
+  ))[0];
+  if (!o) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
+  const lines = await tx.query(`select id, line_no, description, qty, unit_price, amount, cut_qty, passed_qty, shipped_qty, spec from order_lines where order_id = $1 order by line_no`, [a.orderId]);
+  const shipments = await tx.query(`select id, shipment_no, status, planned_date, dispatched_at, delivered_at, vehicle, received_by, lines, version from shipments where order_id = $1 and status <> 'CANCELLED' order by planned_date`, [a.orderId]);
+  const invoices = await tx.query(`select id, invoice_no, issued_on, due_on, supply_amount, vat, total, status from invoices where order_id = $1 and status <> 'VOID' order by issued_on`, [a.orderId]);
+  const paid = await tx.query(`select p.invoice_id, sum(p.amount)::int as paid from payments p join invoices i on i.id = p.invoice_id where i.order_id = $1 and p.status = 'ACTIVE' group by 1`, [a.orderId]);
+  // 거래처용 진행 이력: 업무 이벤트는 내부 전용이므로 주문·출하 시각으로 만든다
+  const history = [
+    { label: "발주 확정", at: o.confirmed_at },
+    ...(shipments as { shipment_no: string; dispatched_at: Date | string | null; delivered_at: Date | string | null }[]).flatMap((s) => [s.dispatched_at ? { label: `출하 ${s.shipment_no}`, at: s.dispatched_at } : null, s.delivered_at ? { label: `인수 완료 ${s.shipment_no}`, at: s.delivered_at } : null].filter(Boolean)),
+  ];
+  return {
+    order: { ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) },
+    lines: (lines as { spec: Record<string, unknown> }[]).map((l) => ({ ...l, spec: { kind: l.spec.kind, plies: l.spec.plies, interlayer: l.spec.interlayer, widthMm: l.spec.widthMm, heightMm: l.spec.heightMm, edge: l.spec.edge, holes: l.spec.holes, notches: l.spec.notches, cutouts: l.spec.cutouts } })),
+    shipments,
+    invoices: (invoices as { id: string; total: number }[]).map((i) => ({ ...i, paid: (paid as { invoice_id: string; paid: number }[]).find((p) => p.invoice_id === i.id)?.paid ?? 0 })),
+    history,
+  };
+});
+
+export const portalHistory = query({ name: "portal.history", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
+  const orders = await qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.site_name, o.supply_amount, o.confirmed_at, (select json_agg(json_build_object('lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'unitPrice', ol.unit_price) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 100`);
+  return { orders };
+});
+
+export const portalInquiries = query({ name: "portal.inquiries", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
+  return qx.tx.query(`select id, subject, status, case_no, created_at, updated_at from inquiries order by updated_at desc limit 100`);
+});
+
+export const portalAccount = query({ name: "portal.account", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
+  const customer = (await qx.tx.query(`select name, segment, biz_no, phone, email, address, region, payment_terms_days from customers where id = $1`, [qx.actor.customerId]))[0];
+  const members = await qx.tx.query(`select name, email, title, active, last_login_at from members where customer_id = $1 order by created_at`, [qx.actor.customerId]);
+  return { customer, members, me: { name: qx.actor.name, email: qx.actor.email } };
+});

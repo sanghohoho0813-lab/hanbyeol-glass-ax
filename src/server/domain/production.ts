@@ -1,0 +1,582 @@
+/**
+ * 생산: 생산계획(원판 배치·재고 예약·강화로 적재·공정 일정) → 재단 → 강화 → 접합 → 검사 → 재작업
+ * 실적 수량은 언제나 유효 기록에서 다시 계산한다 (recomputeOrder) — 정정해도 집계가 어긋나지 않음.
+ */
+import { materialMap } from "@/lib/engine/config";
+import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
+import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
+import { needCut, readyForInspection } from "@/lib/engine/progress";
+import { compareSchedules, schedule, stageWork, type WorkItem } from "@/lib/engine/schedule";
+import { addWorkdays } from "@/lib/engine/calendar";
+import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
+import { AppError, stateError } from "@/lib/shared/errors";
+import { v } from "@/lib/shared/v";
+import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, type Cx } from "../kernel";
+import { activeConfig, activeCost, availableRemnants, lineProgress, materials as loadMaterials, plannedOpenUnits, recomputeOrder, skus as loadSkus, type OrderLineRow } from "./common";
+import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
+import type { Tx } from "../sql";
+
+function nestOptsOf(cfg: Awaited<ReturnType<typeof activeConfig>>, useRemnants: boolean): NestOptions {
+  return {
+    kerfMm: cfg.cutting.kerfMm,
+    trimMm: cfg.cutting.trimMm,
+    remnantTrimMm: cfg.cutting.remnantTrimMm,
+    remnantRule: { minShortMm: cfg.cutting.remnantMinShortMm, minLongMm: cfg.cutting.remnantMinLongMm, minAreaM2: cfg.cutting.remnantMinAreaM2 },
+    useRemnants,
+    allowShortage: true,
+  };
+}
+
+/** 열린 주문 전체의 공정 일정을 다시 계산해 production_jobs·출하 예정일 저장, 변경 전후 비교 반환 */
+export async function rescheduleAll(cx: Cx) {
+  const cfg = await activeConfig(cx.tx);
+  const mats = materialMap(await loadMaterials(cx.tx));
+  const orders = await cx.tx.query<{ id: string; case_no: string; promised_date: string | null; priority: number; planned_ship_date: string | null; customer_name: string }>(
+    `select o.id, o.case_no, o.promised_date, o.priority, o.planned_ship_date, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP','PARTIALLY_SHIPPED') order by o.id`,
+  );
+  if (!orders.length) return { impacts: [], items: [] };
+  const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)]);
+  const items: WorkItem[] = [];
+  for (const o of orders) {
+    // 남은 작업: 공정별로 아직 안 끝난 수량만
+    const ls = lines.filter((l) => l.order_id === o.id);
+    const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
+    const cutW = stageWork(remain((l) => needCut(lineProgress(l))), cfg, mats).filter((s) => ["CUT", "DRILL", "EDGE"].includes(s.stage));
+    const tempW = stageWork(remain((l) => (lineProgress(l).needsTemper ? l.qty + l.failed_qty - l.tempered_qty : 0)), cfg, mats).filter((s) => s.stage === "TEMPER");
+    const lamW = stageWork(remain((l) => (lineProgress(l).needsLaminate ? l.qty + l.failed_qty - l.laminated_qty : 0)), cfg, mats).filter((s) => s.stage === "LAMINATE");
+    const insW = stageWork(remain((l) => l.qty - l.passed_qty), cfg, mats).filter((s) => s.stage === "INSPECT");
+    const stages = [...cutW, ...tempW, ...lamW, ...insW];
+    items.push({ id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: cx.today, stages });
+  }
+  const res = schedule(items, cfg, cx.today);
+  const impacts: { caseNo: string; before: string | null; after: string; due?: string; late: boolean }[] = [];
+  for (const it of res.items) {
+    const o = orders.find((x) => x.id === it.id)!;
+    const ship = it.shipDate;
+    if (o.planned_ship_date !== ship) impacts.push({ caseNo: o.case_no, before: o.planned_ship_date, after: ship, due: it.due, late: !it.onTime });
+    await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
+    await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
+    let seq = 0;
+    for (const s of it.slots) {
+      seq++;
+      await cx.tx.query(
+        `insert into production_jobs (id, company_id, order_id, stage, seq, planned_start, planned_end, work_sec, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'PLANNED') on conflict (order_id, stage) do update set planned_start = excluded.planned_start, planned_end = excluded.planned_end, work_sec = excluded.work_sec, seq = excluded.seq, updated_at = now()`,
+        [newId("job"), cx.actor.companyId, it.id, s.stage, seq, s.start, s.end, s.sec],
+      );
+    }
+  }
+  return { impacts, items: res.items.map((i) => ({ caseNo: i.caseNo, shipDate: i.shipDate, due: i.due, onTime: i.onTime, lateDays: i.lateDays })), overloaded: res.overloaded };
+}
+
+export const buildPlan = command({
+  name: "plan.build",
+  roles: ["production", "ceo"],
+  args: v.obj({ orderIds: v.arr(v.id("ord_"), { min: 1, max: 40, label: "주문" }), plannedDate: v.opt(v.date("작업일")), useRemnants: v.dflt(v.bool(), true) }),
+}).run(async (cx, a) => {
+    await lockInventory(cx.tx, cx.actor.companyId);
+    const cfg = await activeConfig(cx.tx);
+    const mats = await loadMaterials(cx.tx);
+    const mm = materialMap(mats);
+    const sk = await loadSkus(cx.tx);
+    const orders = await cx.tx.query<{ id: string; case_no: string; status: string }>(`select id, case_no, status from orders where id = any($1) for update`, [a.orderIds]);
+    if (orders.length !== new Set(a.orderIds).size) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
+    for (const o of orders) if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(o.status)) throw stateError(`${o.case_no}: 생산계획을 세울 수 없는 상태입니다 (${o.status}).`);
+    const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1) order by order_id, line_no`, [a.orderIds]);
+    const open = await plannedOpenUnits(cx.tx);
+    // 재단할 조각: 주문 줄별 (재단 필요 수량 − 이미 계획된 수량) × 판
+    const byMat = new Map<string, { pieces: NestPiece[]; furnace: FurnacePiece[]; units: Map<string, number> }>();
+    for (const l of lines) {
+      const units = needCut(lineProgress(l)) - (open.get(l.id) ?? 0);
+      if (units <= 0) continue;
+      const allow = cfg.cutting.cutAllowanceMm[l.spec.edge] ?? 0;
+      l.spec.plies.forEach((ply, pi) => {
+        if (!byMat.has(ply.materialId)) byMat.set(ply.materialId, { pieces: [], furnace: [], units: new Map() });
+        const g = byMat.get(ply.materialId)!;
+        g.units.set(l.id, units);
+        const m = mm.get(ply.materialId);
+        for (let u = 0; u < units; u++) {
+          const id = `${l.id}#${u + 1}-p${pi + 1}`;
+          g.pieces.push({ id, ref: l.id, materialId: ply.materialId, w: l.spec.widthMm + allow, h: l.spec.heightMm + allow, rotatable: l.spec.rotationAllowed });
+          if (ply.process !== "ANNEALED" && m) g.furnace.push({ id, ref: l.id, process: ply.process, thicknessMm: m.thicknessMm, coated: m.coated, w: l.spec.widthMm, h: l.spec.heightMm });
+        }
+      });
+    }
+    if (!byMat.size) throw stateError("선택한 주문에 새로 계획할 재단 수량이 없습니다 (이미 계획되었거나 완료됨).");
+    const plannedDate = a.plannedDate ?? cx.today;
+    const plans: { planId: string; planNo: string; materialId: string; sheets: number; baselineSheets: number; remnantsUsed: number; utilization: number; baselineUtilization: number; shortage: number; loads: number }[] = [];
+    const rems = await availableRemnants(cx.tx);
+    for (const [materialId, g] of byMat) {
+      const stocks: NestStock[] = [];
+      for (const r of rems.filter((x) => x.materialId === materialId)) stocks.push({ kind: "REMNANT", id: r.id, materialId, w: r.widthMm, h: r.heightMm, unitCost: 0, available: 1 });
+      for (const s of sk.filter((x) => x.materialId === materialId)) stocks.push({ kind: "SHEET", id: s.id, materialId, w: s.widthMm, h: s.heightMm, unitCost: s.unitCost, available: Math.max(0, (await skuBalance(cx.tx, s.id)).available) });
+      if (!stocks.some((s) => s.kind === "SHEET")) throw stateError(`${mm.get(materialId)?.name ?? materialId}: 등록된 원판 규격이 없습니다.`);
+      const opts = nestOptsOf(cfg, a.useRemnants);
+      const opt = nestOptimized(g.pieces, stocks, opts);
+      const base = nestBaseline(g.pieces, stocks, { ...opts, useRemnants: false });
+      const issues = validateNest(opt, g.pieces, stocks, opts);
+      if (issues.length) throw new AppError("SERVER", `배치 자동검증 실패: ${issues[0].message}`, { issues });
+      if (opt.unplaced.length) throw stateError(`원판보다 큰 조각 ${opt.unplaced.length}장이 있어 계획할 수 없습니다.`);
+      const n = await nextNumber(cx.tx, cx.actor.companyId, `plan:${yymmdd(plannedDate)}`);
+      const planNo = `CP-${yymmdd(plannedDate)}-${String(n).padStart(2, "0")}`;
+      const planId = newId("cpl");
+      await insertRow(cx.tx, "cut_plans", {
+        id: planId,
+        company_id: cx.actor.companyId,
+        plan_no: planNo,
+        material_id: materialId,
+        status: "PLANNED",
+        algorithm: opt.strategy,
+        engine_version: ENGINE_VERSION,
+        layout: opt.stocks,
+        metrics: opt.metrics,
+        baseline_metrics: base.metrics,
+        order_ids: [...new Set(lines.filter((l) => g.units.has(l.id)).map((l) => l.order_id))],
+        planned_date: plannedDate,
+        data_class: cx.dataClass,
+        created_by: cx.actor.memberId,
+        created_at: cx.now,
+      });
+      for (const [lineId, units] of g.units) await insertRow(cx.tx, "cut_plan_items", { cut_plan_id: planId, company_id: cx.actor.companyId, order_line_id: lineId, pieces: units });
+      // 원판 예약 (재고 있는 만큼) · 잔재 예약
+      for (const [skuId, cnt] of Object.entries(opt.metrics.sheetsBySku)) {
+        const avail = (await skuBalance(cx.tx, skuId)).available;
+        const take = Math.min(cnt, Math.max(0, avail));
+        if (take > 0) await addMove(cx, { skuId, kind: "RESERVE", dOnHand: 0, dReserved: take, refType: "cut_plan", refId: planId });
+      }
+      for (const s of opt.stocks.filter((x) => x.kind === "REMNANT")) {
+        const r = await cx.tx.query(`update remnants set status = 'RESERVED', reserved_plan_id = $2, version = version + 1, updated_at = now() where id = $1 and status = 'AVAILABLE' returning id`, [s.stockId, planId]);
+        if (!r.length) throw new AppError("VERSION_CONFLICT", "잔재가 다른 계획에 먼저 예약되었습니다. 다시 계획해주세요.");
+      }
+      // 강화로 적재안
+      const fp = planFurnace(g.furnace, cfg);
+      let loadSeq = 0;
+      for (const grp of fp.groups)
+        for (const ld of grp.loads) {
+          loadSeq++;
+          const ln = await nextNumber(cx.tx, cx.actor.companyId, `load:${yymmdd(plannedDate)}`);
+          const loadId = newId("fld");
+          await insertRow(cx.tx, "furnace_loads", {
+            id: loadId,
+            company_id: cx.actor.companyId,
+            load_no: `FL-${yymmdd(plannedDate)}-${String(ln).padStart(3, "0")}`,
+            cut_plan_id: planId,
+            process: grp.process,
+            thickness_mm: grp.thicknessMm,
+            coated: grp.coated,
+            status: "PLANNED",
+            planned_date: addWorkdays(plannedDate, cfg.handoffDays.TEMPER, cfg),
+            layout: ld.placements,
+            utilization: ld.utilization,
+            cycle_sec: grp.cycleSec,
+            data_class: cx.dataClass,
+            created_at: cx.now,
+          });
+          const count = new Map<string, number>();
+          for (const p of ld.placements) count.set(p.ref, (count.get(p.ref) ?? 0) + 1);
+          for (const [lineId, c] of count) await insertRow(cx.tx, "furnace_load_items", { load_id: loadId, company_id: cx.actor.companyId, order_line_id: lineId, pieces: c });
+        }
+      let reserved = 0;
+      for (const s of Object.keys(opt.metrics.sheetsBySku)) reserved += await reservedFor(cx.tx, s, planId);
+      const shortage = Math.max(0, opt.metrics.newSheets - reserved);
+      plans.push({ planId, planNo, materialId, sheets: opt.metrics.newSheets, baselineSheets: base.metrics.newSheets, remnantsUsed: opt.metrics.remnantsUsed, utilization: opt.metrics.utilization, baselineUtilization: base.metrics.utilization, shortage, loads: loadSeq });
+      await cx.audit("cut_plan", planId, null, { planNo, materialId, sheets: opt.metrics.newSheets, baseline: base.metrics.newSheets, remnants: opt.metrics.remnantsUsed });
+      await cx.emit({
+        type: "PLAN_BUILT",
+        entityType: "cut_plan",
+        entityId: planId,
+        payload: { planNo, materialId, orders: [...new Set(lines.filter((l) => g.units.has(l.id)).map((l) => l.order_id))], sheets: opt.metrics.newSheets, baselineSheets: base.metrics.newSheets, sheetCost: opt.metrics.newSheetCost, baselineSheetCost: base.metrics.newSheetCost, utilization: opt.metrics.utilization, baselineUtilization: base.metrics.utilization, remnantsUsed: opt.metrics.remnantsUsed, shortage, loads: loadSeq },
+      });
+    }
+    for (const o of orders) await recomputeOrder(cx.tx, o.id);
+    const sched = await rescheduleAll(cx);
+    return { plans, schedule: sched };
+});
+
+async function planRow(tx: Tx, id: string) {
+  return one<{ id: string; plan_no: string; status: string; material_id: string; layout: { kind: string; stockId: string; placements: { ref: string; w: number; h: number }[]; reusable: { w: number; h: number }[] }[]; metrics: { sheetsBySku: Record<string, number>; newSheets: number }; order_ids: string[]; version: number }>(
+    tx,
+    `select id, plan_no, status, material_id, layout, metrics, order_ids, version from cut_plans where id = $1 for update`,
+    [id],
+    "생산계획",
+  );
+}
+
+export const releasePlan = command({
+  name: "plan.release",
+  roles: ["production", "ceo"],
+  args: v.obj({ planId: v.id("cpl_"), expectedVersion: v.int({ min: 1 }) }),
+}).run(async (cx, a) => {
+    await lockInventory(cx.tx, cx.actor.companyId);
+    const p = await planRow(cx.tx, a.planId);
+    if (p.status !== "PLANNED") throw stateError("계획 상태에서만 작업 지시할 수 있습니다.");
+    // 부족분 추가 예약 시도
+    for (const [skuId, cnt] of Object.entries(p.metrics.sheetsBySku)) {
+      const have = await reservedFor(cx.tx, skuId, a.planId);
+      const need = cnt - have;
+      if (need <= 0) continue;
+      const avail = (await skuBalance(cx.tx, skuId)).available;
+      if (avail < need) throw stateError(`원판 부족: ${skuId} ${need - Math.max(0, avail)}장 — 입고 후 작업 지시할 수 있습니다.`, { skuId, need, available: avail });
+      await addMove(cx, { skuId, kind: "RESERVE", dOnHand: 0, dReserved: need, refType: "cut_plan", refId: a.planId });
+    }
+    await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "RELEASED", released_at: cx.now }, { touch: false });
+    await cx.audit("cut_plan", a.planId, { status: "PLANNED" }, { status: "RELEASED" });
+    await cx.emit({ type: "PLAN_RELEASED", entityType: "cut_plan", entityId: a.planId, payload: { planNo: p.plan_no, orders: p.order_ids } });
+    return { status: "RELEASED" };
+});
+
+export const cancelPlan = command({
+  name: "plan.cancel",
+  roles: ["production", "ceo"],
+  args: v.obj({ planId: v.id("cpl_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "취소 사유" }) }),
+}).run(async (cx, a) => {
+    await lockInventory(cx.tx, cx.actor.companyId);
+    const p = await planRow(cx.tx, a.planId);
+    if (!["PLANNED", "RELEASED"].includes(p.status)) throw stateError("재단 전 계획만 취소할 수 있습니다.");
+    for (const skuId of Object.keys(p.metrics.sheetsBySku)) {
+      const have = await reservedFor(cx.tx, skuId, a.planId);
+      if (have > 0) await addMove(cx, { skuId, kind: "RELEASE", dOnHand: 0, dReserved: -have, refType: "cut_plan", refId: a.planId, note: a.reason });
+    }
+    await cx.tx.query(`update remnants set status = 'AVAILABLE', reserved_plan_id = null, version = version + 1, updated_at = now() where reserved_plan_id = $1 and status = 'RESERVED'`, [a.planId]);
+    await cx.tx.query(`update furnace_loads set status = 'CANCELLED', version = version + 1 where cut_plan_id = $1 and status = 'PLANNED'`, [a.planId]);
+    await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "CANCELLED", cancelled_at: cx.now }, { touch: false });
+    for (const o of p.order_ids) await recomputeOrder(cx.tx, o);
+    await rescheduleAll(cx);
+    await cx.audit("cut_plan", a.planId, { status: p.status }, { status: "CANCELLED", reason: a.reason });
+    await cx.emit({ type: "PLAN_CANCELLED", entityType: "cut_plan", entityId: a.planId, payload: { planNo: p.plan_no, reason: a.reason } });
+    return { status: "CANCELLED" };
+});
+
+const qtyLines = v.arr(v.obj({ orderLineId: v.id("orl_"), good: v.int({ min: 0, max: 20000, label: "양품" }), defect: v.dflt(v.int({ min: 0, max: 20000, label: "불량" }), 0) }), { min: 1, max: 200 });
+
+/** 재단 완료: 원판 소비(FIFO LOT)·잔재 사용/생성·재단 실적 */
+export const cutDone = command({
+  name: "plan.cutDone",
+  roles: ["production", "ceo"],
+  args: v.obj({
+    planId: v.id("cpl_"),
+    expectedVersion: v.int({ min: 1 }),
+    lines: v.opt(qtyLines),
+    extraSheets: v.dflt(v.arr(v.obj({ skuId: v.id(), count: v.int({ min: 1, max: 100 }), reason: v.str({ min: 2, max: 200 }) }), { max: 10 }), []),
+    remnantsCreated: v.opt(v.arr(v.obj({ widthMm: v.int({ min: 50, max: 4000 }), heightMm: v.int({ min: 50, max: 4000 }) }), { max: 50 })),
+    workMinutes: v.dflt(v.int({ min: 0, max: 10000 }), 0),
+    note: v.dflt(v.str({ max: 500 }), ""),
+  }),
+}).run(async (cx, a) => {
+    await lockInventory(cx.tx, cx.actor.companyId);
+    const p = await planRow(cx.tx, a.planId);
+    if (p.status !== "RELEASED") throw stateError(p.status === "CUT" ? "이미 재단 완료한 계획입니다." : "작업 지시된 계획만 재단 완료할 수 있습니다.");
+    const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string }>(`select i.order_line_id, i.pieces, ol.order_id from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [a.planId]);
+    const lines = a.lines ?? items.map((i) => ({ orderLineId: i.order_line_id, good: i.pieces, defect: 0 }));
+    for (const l of lines) {
+      const it = items.find((i) => i.order_line_id === l.orderLineId);
+      if (!it) throw new AppError("VALIDATION", "계획에 없는 주문 줄입니다.");
+      if (l.good + l.defect > it.pieces) throw new AppError("VALIDATION", `재단 수량(${l.good + l.defect})이 계획 수량(${it.pieces})보다 많습니다.`);
+    }
+    // 원판 소비
+    const used: unknown[] = [];
+    for (const [skuId, cnt] of Object.entries(p.metrics.sheetsBySku)) {
+      const res = await reservedFor(cx.tx, skuId, a.planId);
+      used.push({ skuId, lots: await consumeSheets(cx, skuId, cnt, "cut_plan", a.planId, Math.min(res, cnt)) });
+    }
+    for (const ex of a.extraSheets) used.push({ skuId: ex.skuId, extra: true, reason: ex.reason, lots: await consumeSheets(cx, ex.skuId, ex.count, "cut_plan", a.planId, 0) });
+    // 잔재: 사용 → CONSUMED, 생성 → AVAILABLE
+    await cx.tx.query(`update remnants set status = 'CONSUMED', version = version + 1, updated_at = now() where reserved_plan_id = $1 and status = 'RESERVED'`, [a.planId]);
+    const created = a.remnantsCreated ?? p.layout.flatMap((s) => s.reusable.map((r) => ({ widthMm: Math.floor(r.w), heightMm: Math.floor(r.h) })));
+    const createdIds: string[] = [];
+    for (const r of created) {
+      const id = newId("rem");
+      createdIds.push(id);
+      await insertRow(cx.tx, "remnants", { id, company_id: cx.actor.companyId, material_id: p.material_id, width_mm: r.widthMm, height_mm: r.heightMm, status: "AVAILABLE", source_plan_id: a.planId, location: `${p.plan_no} 잔재`, data_class: cx.dataClass, created_at: cx.now, updated_at: cx.now });
+    }
+    // 주문별 재단 실적
+    const byOrder = new Map<string, { orderLineId: string; good: number; defect: number }[]>();
+    for (const l of lines) {
+      const it = items.find((i) => i.order_line_id === l.orderLineId)!;
+      if (!byOrder.has(it.order_id)) byOrder.set(it.order_id, []);
+      byOrder.get(it.order_id)!.push(l);
+    }
+    for (const [orderId, ls] of byOrder) {
+      await insertRow(cx.tx, "production_results", { id: newId("prs"), company_id: cx.actor.companyId, order_id: orderId, stage: "CUT", lines: ls, sheets_used: used, remnants_created: createdIds, work_minutes: Math.round(a.workMinutes / byOrder.size), cut_plan_id: a.planId, note: a.note, data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
+      await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and stage in ('CUT','DRILL','EDGE')`, [orderId]);
+      await recomputeOrder(cx.tx, orderId);
+    }
+    await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "CUT", cut_at: cx.now }, { touch: false });
+    const actualSheets = Object.values(p.metrics.sheetsBySku).reduce((s, x) => s + x, 0) + a.extraSheets.reduce((s, x) => s + x.count, 0);
+    await cx.audit("cut_plan", a.planId, { status: "RELEASED" }, { status: "CUT", actualSheets, extra: a.extraSheets, remnantsCreated: createdIds.length });
+    await cx.emit({ type: "CUT_DONE", entityType: "cut_plan", entityId: a.planId, payload: { planNo: p.plan_no, plannedSheets: p.metrics.newSheets, actualSheets, extraSheets: a.extraSheets.reduce((s, x) => s + x.count, 0), remnantsCreated: createdIds.length, orders: [...byOrder.keys()] } });
+    return { actualSheets, remnantsCreated: createdIds.length };
+});
+
+/** 강화로 1회 가동 완료 */
+export const loadDone = command({
+  name: "load.done",
+  roles: ["production", "ceo"],
+  args: v.obj({ loadId: v.id("fld_"), expectedVersion: v.int({ min: 1 }), lines: v.opt(qtyLines), note: v.dflt(v.str({ max: 500 }), "") }),
+}).run(async (cx, a) => {
+    const ld = await one<{ id: string; load_no: string; status: string; cut_plan_id: string | null }>(cx.tx, `select id, load_no, status, cut_plan_id from furnace_loads where id = $1 for update`, [a.loadId], "강화로 적재");
+    if (ld.status !== "PLANNED") throw stateError("계획된 적재만 완료 처리할 수 있습니다.");
+    if (ld.cut_plan_id) {
+      const plan = await one<{ status: string }>(cx.tx, `select status from cut_plans where id = $1`, [ld.cut_plan_id]);
+      if (plan.status !== "CUT") throw stateError("재단을 먼저 완료해야 강화할 수 있습니다.");
+    }
+    const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string; plies: number }>(`select i.order_line_id, i.pieces, ol.order_id, jsonb_array_length(ol.spec->'plies')::int as plies from furnace_load_items i join order_lines ol on ol.id = i.order_line_id where i.load_id = $1`, [a.loadId]);
+    // 적재는 판(ply) 단위, 실적은 제품 단위 → 판 수로 나눔 (접합 2장 = 제품 1개)
+    const lines = a.lines ?? items.map((i) => ({ orderLineId: i.order_line_id, good: Math.floor(i.pieces / Math.max(1, i.plies)), defect: 0 }));
+    const byOrder = new Map<string, typeof lines>();
+    for (const l of lines) {
+      const it = items.find((i) => i.order_line_id === l.orderLineId);
+      if (!it) throw new AppError("VALIDATION", "이 적재에 없는 주문 줄입니다.");
+      if (!byOrder.has(it.order_id)) byOrder.set(it.order_id, []);
+      byOrder.get(it.order_id)!.push(l);
+    }
+    for (const [orderId, ls] of byOrder) {
+      await assertStageLimit(cx.tx, orderId, "TEMPER", ls);
+      await insertRow(cx.tx, "production_results", { id: newId("prs"), company_id: cx.actor.companyId, order_id: orderId, stage: "TEMPER", lines: ls, note: `${ld.load_no} ${a.note}`.trim(), data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
+      await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and stage = 'TEMPER'`, [orderId]);
+      await recomputeOrder(cx.tx, orderId);
+    }
+    await updateVersioned(cx.tx, "furnace_loads", a.loadId, a.expectedVersion, { status: "DONE", done_at: cx.now }, { touch: false });
+    await cx.audit("furnace_load", a.loadId, { status: "PLANNED" }, { status: "DONE", lines });
+    await cx.emit({ type: "LOAD_DONE", entityType: "furnace_load", entityId: a.loadId, payload: { loadNo: ld.load_no, orders: [...byOrder.keys()] } });
+    return { ok: true };
+});
+
+/** 공정별 상한: 앞 공정 양품 − 이 공정에서 이미 처리한 수량 */
+async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER" | "LAMINATE", ls: { orderLineId: string; good: number; defect: number }[]) {
+  const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const done = (st: string, id: string, both = true) => results.filter((r) => r.stage === st).reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === id).reduce((a, x) => a + x.good + (both ? x.defect : 0), 0), 0);
+  for (const l of ls) {
+    const ol = lines.find((x) => x.id === l.orderLineId);
+    if (!ol) throw new AppError("VALIDATION", "이 주문의 줄이 아닙니다.");
+    const p = lineProgress(ol);
+    let cap: number;
+    if (stage === "CUT") cap = p.qty + p.failed - done("CUT", ol.id, false);
+    else if (stage === "TEMPER") {
+      if (!p.needsTemper) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 강화 공정이 없는 품목입니다.`);
+      cap = done("CUT", ol.id, false) - done("TEMPER", ol.id);
+    } else {
+      if (!p.needsLaminate) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 접합 품목이 아닙니다.`);
+      cap = (p.needsTemper ? done("TEMPER", ol.id, false) : done("CUT", ol.id, false)) - done("LAMINATE", ol.id);
+    }
+    if (l.good + l.defect > cap) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 처리 가능 수량 ${Math.max(0, cap)}장보다 많습니다 (${l.good + l.defect}장).`, { cap });
+  }
+}
+
+/** 공정 실적 직접 기록 (접합 등 계획 단위가 아닌 공정, 또는 계획 없이 수기 실적) */
+export const recordResult = command({
+  name: "result.record",
+  roles: ["production", "ceo"],
+  args: v.obj({ orderId: v.id("ord_"), stage: v.oneOf(["CUT", "TEMPER", "LAMINATE"] as const, "공정"), lines: qtyLines, workMinutes: v.dflt(v.int({ min: 0, max: 10000 }), 0), note: v.dflt(v.str({ max: 500 }), "") }),
+}).run(async (cx, a) => {
+    const o = await one<{ status: string; case_no: string }>(cx.tx, `select status, case_no from orders where id = $1 for update`, [a.orderId], "주문");
+    if (["CANCELLED", "ON_HOLD", "CLOSED"].includes(o.status)) throw stateError("취소·보류·종료된 주문에는 실적을 기록할 수 없습니다.");
+    await assertStageLimit(cx.tx, a.orderId, a.stage, a.lines);
+    const id = newId("prs");
+    await insertRow(cx.tx, "production_results", { id, company_id: cx.actor.companyId, order_id: a.orderId, stage: a.stage, lines: a.lines, work_minutes: a.workMinutes, note: a.note, data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
+    await cx.tx.query(`update production_jobs set status = 'IN_PROGRESS', updated_at = now() where order_id = $1 and stage = $2 and status = 'PLANNED'`, [a.orderId, a.stage]);
+    const r = await recomputeOrder(cx.tx, a.orderId);
+    await cx.audit("production_result", id, null, a, o.case_no);
+    await cx.emit({ type: "RESULT_RECORDED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, payload: { stage: a.stage, good: a.lines.reduce((s, l) => s + l.good, 0), defect: a.lines.reduce((s, l) => s + l.defect, 0) } });
+    return { resultId: id, status: r.status };
+});
+
+/** 실적 정정: 기존 기록은 보존(SUPERSEDED) + 새 기록 → 집계 재계산 */
+export const correctResult = command({
+  name: "result.correct",
+  roles: ["production", "ceo"],
+  args: v.obj({ resultId: v.id("prs_"), lines: qtyLines, reason: v.str({ min: 2, max: 300, label: "정정 사유" }) }),
+}).run(async (cx, a) => {
+    const r = await one<{ id: string; order_id: string; stage: string; status: string; lines: unknown; cut_plan_id: string | null; sheets_used: unknown; remnants_created: unknown }>(cx.tx, `select id, order_id, stage, status, lines, cut_plan_id, sheets_used, remnants_created from production_results where id = $1 for update`, [a.resultId], "실적");
+    if (r.status !== "ACTIVE") throw stateError("이미 정정·취소된 기록입니다. 최신 기록을 정정하세요.");
+    const o = await one<{ case_no: string; status: string }>(cx.tx, `select case_no, status from orders where id = $1 for update`, [r.order_id]);
+    if (o.status === "CANCELLED") throw stateError("취소된 주문의 실적은 정정할 수 없습니다.");
+    await cx.tx.query(`update production_results set status = 'SUPERSEDED' where id = $1`, [a.resultId]);
+    // 정정 후 수량이 다음 공정 실적보다 작아지면 거부 (예: 강화 10장을 기록했는데 재단을 8장으로 정정)
+    const id = newId("prs");
+    await insertRow(cx.tx, "production_results", { id, company_id: cx.actor.companyId, order_id: r.order_id, stage: r.stage, lines: a.lines, cut_plan_id: r.cut_plan_id, sheets_used: r.sheets_used, remnants_created: r.remnants_created, corrects_id: r.id, correction_reason: a.reason, status: "ACTIVE", data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
+    await assertConsistent(cx.tx, r.order_id);
+    const rc = await recomputeOrder(cx.tx, r.order_id);
+    await cx.audit("production_result", a.resultId, { lines: r.lines }, { lines: a.lines, reason: a.reason, newId: id }, o.case_no);
+    await cx.emit({ type: "RESULT_CORRECTED", entityType: "order", entityId: r.order_id, caseNo: o.case_no, payload: { stage: r.stage, reason: a.reason } });
+    // 종료된 주문이면 원가 정산 재계산
+    if (o.status === "CLOSED") {
+      const { computeCloseout } = await import("./finance");
+      await computeCloseout(cx, r.order_id);
+    }
+    return { resultId: id, status: rc.status };
+});
+
+/** 공정 순서 정합성: 강화 ≤ 재단, 접합 ≤ (강화|재단), 검사 ≤ 검사 가능 수량 */
+export async function assertConsistent(tx: Tx, orderId: string) {
+  const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  for (const l of lines) {
+    const p = lineProgress(l);
+    const s = (st: string, k: "good" | "all") => results.filter((r) => r.stage === st).reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.good + (k === "all" ? x.defect : 0), 0), 0);
+    const cut = s("CUT", "good");
+    if (p.needsTemper && s("TEMPER", "all") > cut) throw stateError(`${l.line_no}번 줄: 강화 처리 수량이 재단 양품보다 많아집니다. 강화 실적을 먼저 정정하세요.`);
+    const lamBase = p.needsTemper ? s("TEMPER", "good") : cut;
+    if (p.needsLaminate && s("LAMINATE", "all") > lamBase) throw stateError(`${l.line_no}번 줄: 접합 처리 수량이 앞 공정 양품보다 많아집니다.`);
+    const ready = p.needsLaminate ? s("LAMINATE", "good") : lamBase;
+    const inspected = insps.reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.passed + x.failed, 0), 0);
+    if (inspected > ready) throw stateError(`${l.line_no}번 줄: 검사 수량이 검사 가능 수량(${ready})보다 많아집니다. 검사 기록을 먼저 정정하세요.`);
+  }
+}
+
+const inspLines = v.arr(
+  v.obj({
+    orderLineId: v.id("orl_"),
+    passed: v.int({ min: 0, max: 20000, label: "합격" }),
+    failed: v.dflt(v.int({ min: 0, max: 20000, label: "불합격" }), 0),
+    defects: v.dflt(v.arr(v.obj({ type: v.oneOf(["BREAKAGE", "SCRATCH", "DISTORTION", "DIMENSION", "EDGE", "HOLE", "BUBBLE", "DELAMINATION", "COATING", "OTHER"] as const, "불량 유형"), cause: v.oneOf(["MATERIAL", "CUTTING", "PROCESSING", "TEMPERING", "LAMINATING", "HANDLING", "ORDER_INFO", "UNKNOWN"] as const, "원인"), qty: v.int({ min: 1, max: 20000 }) }), { max: 10 }), []),
+  }),
+  { min: 1, max: 200 },
+);
+
+export const DEFECT_LABEL: Record<string, string> = { BREAKAGE: "파손", SCRATCH: "스크래치", DISTORTION: "왜곡·휨", DIMENSION: "치수 불량", EDGE: "연마 불량", HOLE: "구멍 가공 불량", BUBBLE: "기포", DELAMINATION: "박리", COATING: "코팅 불량", OTHER: "기타" };
+export const CAUSE_LABEL: Record<string, string> = { MATERIAL: "원판", CUTTING: "재단", PROCESSING: "가공", TEMPERING: "강화", LAMINATING: "접합", HANDLING: "운반·취급", ORDER_INFO: "주문정보 오류", UNKNOWN: "미상" };
+
+export const recordInspection = command({
+  name: "inspection.record",
+  roles: ["production", "ceo"],
+  args: v.obj({ orderId: v.id("ord_"), lines: inspLines, note: v.dflt(v.str({ max: 500 }), "") }),
+}).run(async (cx, a) => {
+    const o = await one<{ status: string; case_no: string; customer_id: string }>(cx.tx, `select status, case_no, customer_id from orders where id = $1 for update`, [a.orderId], "주문");
+    if (["CANCELLED", "ON_HOLD", "CLOSED"].includes(o.status)) throw stateError("취소·보류·종료된 주문은 검사를 기록할 수 없습니다.");
+    const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [a.orderId]);
+    const prev = await cx.tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [a.orderId]);
+    for (const l of a.lines) {
+      const ol = lines.find((x) => x.id === l.orderLineId);
+      if (!ol) throw new AppError("VALIDATION", "이 주문의 줄이 아닙니다.");
+      const inspected = prev.reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === ol.id).reduce((t, x) => t + x.passed + x.failed, 0), 0);
+      const ready = readyForInspection(lineProgress(ol));
+      if (l.passed + l.failed > ready - inspected) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 검사 가능 수량 ${Math.max(0, ready - inspected)}장보다 많습니다.`);
+      const dsum = l.defects.reduce((s, d) => s + d.qty, 0);
+      if (l.failed > 0 && dsum !== l.failed) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 불합격 ${l.failed}장의 불량 유형·원인을 수량만큼 입력해주세요 (현재 ${dsum}장).`);
+    }
+    const id = newId("ins");
+    await insertRow(cx.tx, "inspections", { id, company_id: cx.actor.companyId, order_id: a.orderId, lines: a.lines, note: a.note, data_class: cx.dataClass, inspector: cx.actor.memberId, inspected_at: cx.now });
+    // 불합격 → 재작업(재제작) 지시 · 예상 손실 원가는 견적 줄 원가 기준
+    const cost = (await cx.tx.query<{ result: { price: { lines: { key: string; cost: number; qty: number }[] } } }>(`select qc.result from quote_costings qc join orders o on o.quote_id = qc.quote_id where o.id = $1`, [a.orderId]))[0];
+    const cfg = await activeConfig(cx.tx);
+    let reworks = 0;
+    for (const l of a.lines.filter((x) => x.failed > 0)) {
+      const ol = lines.find((x) => x.id === l.orderLineId)!;
+      const pl = cost?.result.price.lines.find((x) => x.key === `L${ol.line_no}`);
+      const unitCost = pl ? Math.round(pl.cost / pl.qty) : 0;
+      const top = [...l.defects].sort((x, y) => y.qty - x.qty)[0];
+      await insertRow(cx.tx, "rework_orders", {
+        id: newId("rwk"),
+        company_id: cx.actor.companyId,
+        order_id: a.orderId,
+        order_line_id: ol.id,
+        inspection_id: id,
+        qty: l.failed,
+        defect_type: top?.type ?? "OTHER",
+        cause: top?.cause ?? "UNKNOWN",
+        decision: "REMAKE",
+        est_cost: unitCost * l.failed,
+        due_impact_days: cfg.handoffDays.TEMPER + 1,
+        status: "OPEN",
+        data_class: cx.dataClass,
+        created_by: cx.actor.memberId,
+        created_at: cx.now,
+      });
+      reworks++;
+    }
+    await cx.tx.query(`update production_jobs set status = 'IN_PROGRESS', updated_at = now() where order_id = $1 and stage = 'INSPECT' and status = 'PLANNED'`, [a.orderId]);
+    const r = await recomputeOrder(cx.tx, a.orderId);
+    if (reworks) await rescheduleAll(cx);
+    const passed = a.lines.reduce((s, l) => s + l.passed, 0);
+    const failed = a.lines.reduce((s, l) => s + l.failed, 0);
+    await cx.audit("inspection", id, null, { passed, failed, lines: a.lines }, o.case_no);
+    await cx.emit({ type: "INSPECTION_RECORDED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { passed, failed, inspectionId: id } });
+    if (failed) await cx.emit({ type: "DEFECT_FOUND", entityType: "order", entityId: a.orderId, caseNo: o.case_no, payload: { failed, defects: a.lines.flatMap((l) => l.defects) } });
+    return { inspectionId: id, status: r.status, reworks };
+});
+
+export const correctInspection = command({
+  name: "inspection.correct",
+  roles: ["production", "ceo"],
+  args: v.obj({ inspectionId: v.id("ins_"), lines: inspLines, reason: v.str({ min: 2, max: 300, label: "정정 사유" }) }),
+}).run(async (cx, a) => {
+    const r = await one<{ id: string; order_id: string; status: string; lines: unknown }>(cx.tx, `select id, order_id, status, lines from inspections where id = $1 for update`, [a.inspectionId], "검사 기록");
+    if (r.status !== "ACTIVE") throw stateError("이미 정정된 기록입니다.");
+    const o = await one<{ case_no: string; status: string }>(cx.tx, `select case_no, status from orders where id = $1 for update`, [r.order_id]);
+    await cx.tx.query(`update inspections set status = 'SUPERSEDED' where id = $1`, [a.inspectionId]);
+    const id = newId("ins");
+    await insertRow(cx.tx, "inspections", { id, company_id: cx.actor.companyId, order_id: r.order_id, lines: a.lines, corrects_id: r.id, correction_reason: a.reason, data_class: cx.dataClass, inspector: cx.actor.memberId, inspected_at: cx.now });
+    // 재작업 지시를 새 기록 기준으로 맞춘다: 열린 재작업 취소 후 새로 생성
+    await cx.tx.query(`update rework_orders set status = 'CANCELLED', version = version + 1 where inspection_id = $1 and status in ('OPEN','IN_PROGRESS')`, [r.id]);
+    for (const l of a.lines.filter((x) => x.failed > 0)) {
+      const top = [...l.defects].sort((x, y) => y.qty - x.qty)[0];
+      await insertRow(cx.tx, "rework_orders", { id: newId("rwk"), company_id: cx.actor.companyId, order_id: r.order_id, order_line_id: l.orderLineId, inspection_id: id, qty: l.failed, defect_type: top?.type ?? "OTHER", cause: top?.cause ?? "UNKNOWN", decision: "REMAKE", status: "OPEN", data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+    }
+    await assertConsistent(cx.tx, r.order_id);
+    const rc = await recomputeOrder(cx.tx, r.order_id);
+    await cx.audit("inspection", a.inspectionId, { lines: r.lines }, { lines: a.lines, reason: a.reason, newId: id }, o.case_no);
+    await cx.emit({ type: "INSPECTION_CORRECTED", entityType: "order", entityId: r.order_id, caseNo: o.case_no, payload: { reason: a.reason } });
+    if (o.status === "CLOSED") {
+      const { computeCloseout } = await import("./finance");
+      await computeCloseout(cx, r.order_id);
+    }
+    return { inspectionId: id, status: rc.status };
+});
+
+export const updateRework = command({
+  name: "rework.update",
+  roles: ["production", "ceo"],
+  args: v.obj({ reworkId: v.id("rwk_"), expectedVersion: v.int({ min: 1 }), decision: v.opt(v.oneOf(["REMAKE", "REPAIR", "SCRAP"] as const, "처리 방법")), status: v.opt(v.oneOf(["OPEN", "IN_PROGRESS", "DONE", "CANCELLED"] as const, "상태")), actualCost: v.opt(v.int({ min: 0, max: 100_000_000 })) }),
+}).run(async (cx, a) => {
+    const r = await one<{ order_id: string; status: string; decision: string; qty: number; order_line_id: string }>(cx.tx, `select order_id, status, decision, qty, order_line_id from rework_orders where id = $1 for update`, [a.reworkId], "재작업");
+    if (["DONE", "CANCELLED"].includes(r.status)) throw stateError("이미 종료된 재작업입니다.");
+    if (a.status === "DONE" && (a.decision ?? r.decision) === "REMAKE") {
+      const ol = await one<OrderLineRow>(cx.tx, `select * from order_lines where id = $1`, [r.order_line_id]);
+      if (ol.passed_qty < ol.qty) throw stateError(`재제작분이 아직 검사 합격되지 않았습니다 (합격 ${ol.passed_qty}/${ol.qty}).`);
+    }
+    await updateVersioned(cx.tx, "rework_orders", a.reworkId, a.expectedVersion, { decision: a.decision, status: a.status, actual_cost: a.actualCost, closed_at: a.status === "DONE" || a.status === "CANCELLED" ? cx.now : undefined }, { touch: false });
+    await recomputeOrder(cx.tx, r.order_id);
+    await cx.audit("rework", a.reworkId, { status: r.status, decision: r.decision }, a);
+    await cx.emit({ type: a.status === "DONE" ? "REWORK_CLOSED" : "REWORK_UPDATED", entityType: "rework", entityId: a.reworkId, payload: { orderId: r.order_id, status: a.status, decision: a.decision } });
+    return { ok: true };
+});
+
+export const recomputeSchedule = command({
+  name: "schedule.recompute",
+  roles: ["production", "ceo", "office"],
+  args: v.obj({}),
+}).run((cx) => rescheduleAll(cx));
+
+/** 긴급 주문: 우선순위를 바꾸고 전체 재계산 → 다른 주문 영향 반환 */
+export const setPriority = command({
+  name: "order.setPriority",
+  roles: ["production", "ceo", "office"],
+  args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), priority: v.int({ min: 0, max: 9, label: "우선순위" }), reason: v.str({ min: 2, max: 300, label: "사유" }) }),
+}).run(async (cx, a) => {
+    const o = await one<{ case_no: string; priority: number; status: string }>(cx.tx, `select case_no, priority, status from orders where id = $1 for update`, [a.orderId], "주문");
+    if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(o.status)) throw stateError("생산 전·생산 중 주문만 우선순위를 바꿀 수 있습니다.");
+    await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { priority: a.priority });
+    const res = await rescheduleAll(cx);
+    await cx.audit("order", a.orderId, { priority: o.priority }, { priority: a.priority, reason: a.reason }, o.case_no);
+    await cx.emit({ type: "PRIORITY_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, payload: { from: o.priority, to: a.priority, reason: a.reason, impacts: res.impacts.length } });
+    return res;
+});
+
+/** 화면용: 계획을 저장하지 않고 미리 계산 (긴급 주문 영향 미리보기) */
+export function previewRush(items: WorkItem[], rushId: string, cfg: Parameters<typeof schedule>[1], today: string) {
+  const before = schedule(items, cfg, today);
+  const after = schedule(
+    items.map((i) => (i.id === rushId ? { ...i, priority: 0 } : i)),
+    cfg,
+    today,
+  );
+  return compareSchedules(before, after, cfg);
+}
+
+export async function costParamsForPlan(tx: Tx) {
+  return activeCost(tx);
+}
+
+export const areaOf = (w: number, h: number) => areaM2(w, h);

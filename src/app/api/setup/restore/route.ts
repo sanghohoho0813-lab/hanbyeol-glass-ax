@@ -1,0 +1,29 @@
+import type { NextRequest } from "next/server";
+import { AppError } from "@/lib/shared/errors";
+import { restoreBackup, unpackBackup } from "@/server/backup";
+import { assertSameOrigin, clientIp, errorResponse, json } from "@/server/http";
+import { RULES, limit } from "@/server/rateLimit";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/** 빈 DB에 백업 복원 (운영은 SETUP_CODE 필수) */
+export async function POST(req: NextRequest) {
+  try {
+    assertSameOrigin(req);
+    limit(RULES.setup, `restore:${clientIp(req)}`);
+    const form = await req.formData();
+    const code = process.env.SETUP_CODE?.trim();
+    if (process.env.NODE_ENV === "production" && process.env.VERCEL && !code) throw new AppError("CONFIG", "운영 배포에는 SETUP_CODE 환경변수가 필요합니다.");
+    if (code && form.get("setupCode") !== code) throw new AppError("FORBIDDEN", "설정 코드가 올바르지 않습니다.");
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size <= 0) throw new AppError("VALIDATION", "백업 파일을 선택해주세요.");
+    if (file.size > 40 * 1024 * 1024) throw new AppError("VALIDATION", "백업 파일이 너무 큽니다 (40MB 이하).");
+    const b = unpackBackup(new Uint8Array(await file.arrayBuffer()));
+    const r = await restoreBackup(b);
+    return json({ ok: true, ...r });
+  } catch (e) {
+    return errorResponse(e, null, "restore");
+  }
+}

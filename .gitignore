@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+coverage/
+test-results/
+playwright-report/
+qa-screens/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+.vercel
+# 로컬 DB (PGlite 파일) · 백업 산출물
+.data/
+backups/
+.env
+.env.*
+!.env.example

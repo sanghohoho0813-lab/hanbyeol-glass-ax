@@ -1,0 +1,155 @@
+/** 관리: 사용자·거래처 포털 계정 · 회사 설정 · 제조조건/원가 설정 버전 · 원판 규격 · KPI 기준값 */
+import { randomBytes } from "node:crypto";
+import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG } from "@/lib/engine/config";
+import { AppError, stateError } from "@/lib/shared/errors";
+import { v } from "@/lib/shared/v";
+import { hashPassword, normalizeEmail } from "../auth";
+import { command, insertRow, newId, one, updateVersioned } from "../kernel";
+
+export function tempPassword(): string {
+  const a = randomBytes(12).toString("base64url").replace(/[-_]/g, "");
+  return `${a.slice(0, 4)}${a.slice(4, 8).toUpperCase()}${Math.floor(10 + Math.random() * 89)}`;
+}
+
+export const createMember = command({
+  name: "member.create",
+  roles: ["ceo", "office"],
+  args: v.obj({ email: v.str({ min: 3, max: 160, label: "이메일" }), name: v.str({ min: 1, max: 40, label: "이름" }), title: v.dflt(v.str({ max: 40 }), ""), role: v.oneOf(["ceo", "office", "production", "customer"] as const, "역할"), customerId: v.opt(v.id("cus_")) }),
+}).run(async (cx, a) => {
+  if (cx.actor.role === "office" && a.role !== "customer") throw new AppError("FORBIDDEN", "사무실 직원은 거래처 포털 계정만 만들 수 있습니다.");
+  const email = normalizeEmail(a.email);
+  if (!email) throw new AppError("VALIDATION", "이메일 형식이 올바르지 않습니다.", { fieldErrors: { email: "이메일 형식이 올바르지 않습니다." } });
+  if ((a.role === "customer") !== !!a.customerId) throw new AppError("VALIDATION", "거래처 계정은 거래처를 선택해야 하고, 내부 계정은 거래처를 비워야 합니다.");
+  if (a.customerId) await one(cx.tx, `select id from customers where id = $1`, [a.customerId], "거래처");
+  const temp = tempPassword();
+  const id = newId("mem");
+  try {
+    await insertRow(cx.tx, "members", { id, company_id: cx.actor.companyId, email, name: a.name, title: a.title, role: a.role, customer_id: a.customerId ?? null, password_hash: await hashPassword(temp), must_change_password: true, data_class: cx.dataClass, created_at: cx.now, updated_at: cx.now });
+  } catch (e) {
+    if (String(e).includes("members_email_key") || String(e).includes("duplicate")) throw new AppError("DUPLICATE", "이미 사용 중인 이메일입니다.");
+    throw e;
+  }
+  await cx.audit("member", id, null, { email, role: a.role, customerId: a.customerId });
+  await cx.emit({ type: "MEMBER_CREATED", entityType: "member", entityId: id, customerId: a.customerId ?? null, payload: { role: a.role } });
+  return { memberId: id, tempPassword: temp };
+});
+
+export const updateMember = command({
+  name: "member.update",
+  roles: ["ceo", "office"],
+  args: v.obj({ memberId: v.id("mem_"), expectedVersion: v.int({ min: 1 }), name: v.opt(v.str({ min: 1, max: 40 })), title: v.opt(v.str({ max: 40 })), active: v.opt(v.bool()), role: v.opt(v.oneOf(["ceo", "office", "production"] as const, "역할")) }),
+}).run(async (cx, a) => {
+  const m = await one<{ role: string; active: boolean; email: string }>(cx.tx, `select role, active, email from members where id = $1 for update`, [a.memberId], "사용자");
+  if (cx.actor.role === "office" && m.role !== "customer") throw new AppError("FORBIDDEN", "사무실 직원은 거래처 계정만 관리할 수 있습니다.");
+  if (a.role && m.role === "customer") throw new AppError("VALIDATION", "거래처 계정의 역할은 바꿀 수 없습니다.");
+  if (a.memberId === cx.actor.memberId && (a.active === false || (a.role && a.role !== "ceo"))) throw stateError("자기 계정의 대표 권한·사용을 직접 끌 수 없습니다.");
+  if (m.role === "ceo" && (a.active === false || (a.role && a.role !== "ceo"))) {
+    const ceos = Number((await cx.tx.query<{ n: number }>(`select count(*)::int as n from members where role = 'ceo' and active and id <> $1`, [a.memberId]))[0].n);
+    if (ceos < 1) throw stateError("대표 계정은 최소 1개가 사용 중이어야 합니다.");
+  }
+  await updateVersioned(cx.tx, "members", a.memberId, a.expectedVersion, { name: a.name, title: a.title, active: a.active, role: a.role });
+  if (a.active === false) await cx.tx.query(`select 1`); // 세션 정리는 시스템 경로(sessions는 앱 역할 접근 불가) — API 계층에서 처리
+  await cx.audit("member", a.memberId, { role: m.role, active: m.active }, a);
+  await cx.emit({ type: "MEMBER_UPDATED", entityType: "member", entityId: a.memberId, payload: { active: a.active, role: a.role } });
+  return { ok: true, signOut: a.active === false };
+});
+
+export const resetPassword = command({ name: "member.resetPassword", roles: ["ceo", "office"], args: v.obj({ memberId: v.id("mem_") }) }).run(async (cx, a) => {
+  const m = await one<{ role: string }>(cx.tx, `select role from members where id = $1 for update`, [a.memberId], "사용자");
+  if (cx.actor.role === "office" && m.role !== "customer") throw new AppError("FORBIDDEN", "사무실 직원은 거래처 계정만 관리할 수 있습니다.");
+  const temp = tempPassword();
+  await cx.tx.query(`update members set password_hash = $2, must_change_password = true, failed_logins = 0, locked_until = null, version = version + 1, updated_at = now() where id = $1`, [a.memberId, await hashPassword(temp)]);
+  await cx.audit("member", a.memberId, null, { resetPassword: true });
+  await cx.emit({ type: "PASSWORD_RESET", entityType: "member", entityId: a.memberId });
+  return { tempPassword: temp, signOut: true };
+});
+
+export const updateSettings = command({
+  name: "settings.update",
+  roles: ["ceo"],
+  args: v.obj({ companyName: v.opt(v.str({ min: 1, max: 80 })), quoteValidityDays: v.opt(v.int({ min: 3, max: 90, label: "견적 유효기간" })), followUpDays: v.opt(v.int({ min: 1, max: 30, label: "회신 독촉 기준일" })), practiceMode: v.opt(v.bool()), mergeWindowDays: v.opt(v.int({ min: 0, max: 30 })) }),
+}).run(async (cx, a) => {
+  const c = await one<{ name: string; settings: Record<string, unknown> }>(cx.tx, `select name, settings from companies where id = $1 for update`, [cx.actor.companyId]);
+  const next = { ...c.settings };
+  for (const k of ["quoteValidityDays", "followUpDays", "practiceMode", "mergeWindowDays"] as const) if (a[k] !== undefined) next[k] = a[k];
+  await cx.tx.query(`update companies set name = $2, settings = $3, updated_at = now() where id = $1`, [cx.actor.companyId, a.companyName ?? c.name, JSON.stringify(next)]);
+  await cx.audit("company", cx.actor.companyId, { name: c.name, settings: c.settings }, { name: a.companyName ?? c.name, settings: next });
+  await cx.emit({ type: "SETTINGS_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: next });
+  return { settings: next };
+});
+
+/** 제조조건 새 버전 (대표 승인) — 공장 확인 여부(HYPOTHESIS/CONFIRMED)를 함께 기록 */
+export const updateFactoryConfig = command({
+  name: "config.factory",
+  roles: ["ceo"],
+  args: v.obj({ patch: v.record(v.record(v.num({ min: 0, max: 1_000_000 }), { maxKeys: 40 }), { maxKeys: 20 }), status: v.oneOf(["HYPOTHESIS", "CONFIRMED"] as const, "확인 상태"), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
+}).run(async (cx, a) => {
+  const cur = await one<{ config: Record<string, unknown>; version_no: number }>(cx.tx, `select config, version_no from factory_configs where active order by version_no desc limit 1`, []);
+  const merged: Record<string, unknown> = { ...(DEMO_FACTORY_CONFIG as unknown as Record<string, unknown>), ...cur.config };
+  for (const [group, vals] of Object.entries(a.patch)) {
+    const g = merged[group];
+    if (!g || typeof g !== "object" || Array.isArray(g)) throw new AppError("VALIDATION", `알 수 없는 설정 묶음: ${group}`);
+    for (const [k, val] of Object.entries(vals)) {
+      if (!(k in (g as Record<string, unknown>)) || typeof (g as Record<string, unknown>)[k] !== "number") throw new AppError("VALIDATION", `알 수 없는 설정: ${group}.${k}`);
+    }
+    merged[group] = { ...(g as Record<string, unknown>), ...vals };
+  }
+  const version = cur.version_no + 1;
+  await cx.tx.query(`update factory_configs set active = false where active`);
+  await insertRow(cx.tx, "factory_configs", { id: newId("fcf"), company_id: cx.actor.companyId, version_no: version, status: a.status, config: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
+  await cx.audit("factory_config", String(version), { version: cur.version_no }, { version, patch: a.patch, status: a.status, note: a.note });
+  await cx.emit({ type: "FACTORY_CONFIG_CHANGED", entityType: "factory_config", entityId: String(version), payload: { version, status: a.status } });
+  return { version };
+});
+
+export const updateCostParams = command({
+  name: "config.cost",
+  roles: ["ceo"],
+  args: v.obj({ patch: v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 40 }), groups: v.dflt(v.record(v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 20 }), { maxKeys: 10 }), {}), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
+}).run(async (cx, a) => {
+  const cur = await one<{ params: Record<string, unknown>; version_no: number }>(cx.tx, `select params, version_no from cost_params where active order by version_no desc limit 1`, []);
+  const merged: Record<string, unknown> = { ...(DEMO_COST_PARAMS as unknown as Record<string, unknown>), ...cur.params };
+  for (const [k, val] of Object.entries(a.patch)) {
+    if (typeof merged[k] !== "number") throw new AppError("VALIDATION", `알 수 없는 원가 항목: ${k}`);
+    if (k.endsWith("Rate") && val > 1) throw new AppError("VALIDATION", `${k}는 0~1 사이 비율입니다.`);
+    merged[k] = val;
+  }
+  for (const [g, vals] of Object.entries(a.groups)) {
+    if (!merged[g] || typeof merged[g] !== "object") throw new AppError("VALIDATION", `알 수 없는 원가 묶음: ${g}`);
+    merged[g] = { ...(merged[g] as Record<string, number>), ...vals };
+  }
+  const version = cur.version_no + 1;
+  await cx.tx.query(`update cost_params set active = false where active`);
+  await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: "MANUAL", params: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
+  await cx.audit("cost_params", String(version), { version: cur.version_no }, { version, patch: a.patch, groups: a.groups, note: a.note });
+  await cx.emit({ type: "COST_PARAMS_CHANGED", entityType: "cost_params", entityId: String(version), payload: { version } });
+  return { version };
+});
+
+export const upsertSku = command({
+  name: "sku.upsert",
+  roles: ["ceo", "production"],
+  args: v.obj({ materialId: v.id(), widthMm: v.int({ min: 300, max: 6000, label: "가로" }), heightMm: v.int({ min: 300, max: 4000, label: "세로" }), unitCost: v.int({ min: 0, max: 10_000_000, label: "장당 단가" }), active: v.dflt(v.bool(), true) }),
+}).run(async (cx, a) => {
+  await one(cx.tx, `select id from materials where id = $1`, [a.materialId], "재질");
+  const id = `${a.materialId}-${a.widthMm}x${a.heightMm}`;
+  const ex = (await cx.tx.query<{ unit_cost: number; active: boolean }>(`select unit_cost, active from sheet_skus where id = $1`, [id]))[0];
+  if (ex) await cx.tx.query(`update sheet_skus set unit_cost = $2, active = $3 where id = $1`, [id, a.unitCost, a.active]);
+  else await insertRow(cx.tx, "sheet_skus", { id, company_id: cx.actor.companyId, material_id: a.materialId, width_mm: a.widthMm, height_mm: a.heightMm, unit_cost: a.unitCost, active: a.active });
+  await cx.audit("sheet_sku", id, ex ?? null, a);
+  await cx.emit({ type: "SKU_UPDATED", entityType: "sheet_sku", entityId: id, payload: { unitCost: a.unitCost } });
+  return { skuId: id };
+});
+
+export const recordBaseline = command({
+  name: "kpi.baseline",
+  roles: ["ceo"],
+  args: v.obj({ kpiKey: v.oneOf(["KPI1_SHEET_COST_PER_M2", "KPI2_QUOTE_CONVERSION", "KPI3_QUOTE_LEAD_HOURS", "KPI3B_ON_TIME"] as const, "KPI"), periodFrom: v.date(), periodTo: v.date(), value: v.num({ min: 0, max: 100_000_000 }), sampleN: v.int({ min: 1, max: 100000, label: "표본 수" }), method: v.str({ min: 2, max: 300, label: "측정 방법" }), source: v.str({ min: 2, max: 300, label: "출처" }) }),
+}).run(async (cx, a) => {
+  if (a.periodFrom > a.periodTo) throw new AppError("VALIDATION", "기간이 올바르지 않습니다.");
+  const id = newId("kpb");
+  await insertRow(cx.tx, "kpi_baselines", { id, company_id: cx.actor.companyId, kpi_key: a.kpiKey, period_from: a.periodFrom, period_to: a.periodTo, value: a.value, sample_n: a.sampleN, method: a.method, source: a.source, data_class: cx.dataClass, recorded_by: cx.actor.memberId, created_at: cx.now });
+  await cx.audit("kpi_baseline", id, null, a);
+  await cx.emit({ type: "BASELINE_RECORDED", entityType: "kpi_baseline", entityId: id, payload: { kpiKey: a.kpiKey, value: a.value, sampleN: a.sampleN } });
+  return { baselineId: id };
+});
