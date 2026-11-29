@@ -91,7 +91,7 @@ function Inner({ children }: { children: ReactNode }) {
         )}
         <header className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+2.25rem)]" : "top-[var(--demo-h,0px)]")}>
           <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 lg:h-16">
-            <Link href={href("/portal")} aria-label="포털 홈">
+            <Link href={href("/portal")}>
               <Brand sub={false} />
             </Link>
             <span className="hidden truncate text-[0.8rem] font-semibold text-ink-3 sm:inline">· 거래처 포털</span>

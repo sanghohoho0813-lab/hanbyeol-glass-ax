@@ -15,7 +15,8 @@
     "e2e": "playwright test --trace off",
     "smoke": "node scripts/smoke.mjs",
     "db:sql": "node --experimental-strip-types --no-warnings scripts/print-migrations.mjs",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "e2e:live": "playwright test --config playwright.live.config.ts --trace off"
   },
   "engines": {
     "node": ">=20.9"

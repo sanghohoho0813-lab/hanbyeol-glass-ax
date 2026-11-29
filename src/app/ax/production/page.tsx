@@ -201,7 +201,7 @@ function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
       ) : (
         <ul className="space-y-2">
           {waiting.slice(0, 12).map((l) => (
-            <li key={l.id} className={cx("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-line opacity-70")}>
+            <li key={l.id} className={cx("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-dashed border-line-strong bg-surface-2")}>
               <div className="min-w-0 text-[0.82rem]">
                 <p className="font-semibold">
                   <Flame size={14} className="mr-1 inline text-[#c0622f]" aria-hidden />
@@ -220,9 +220,9 @@ function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
               )}
             </li>
           ))}
-          {waiting.length > 12 && <p className="text-[0.76rem] text-ink-3">외 {waiting.length - 12}회</p>}
         </ul>
       )}
+      {waiting.length > 12 && <p className="mt-2 text-[0.76rem] text-ink-3">외 {waiting.length - 12}회</p>}
     </Section>
   );
 }
@@ -255,7 +255,7 @@ function LoadChart({ d }: { d: Board }) {
                 {d.loadByStage[s].map((x) => {
                   const r = d.capacity[s] ? x.sec / d.capacity[s] : 0;
                   return (
-                    <td key={x.day} title={`${STAGE_LABEL[s]} ${x.day}: ${Math.round(x.sec / 60)}분 / ${Math.round((d.capacity[s] ?? 0) / 60)}분`} className={cx("num h-8 min-w-9 rounded-md text-center font-semibold", r === 0 ? "bg-[#f1f3f5] text-ink-3" : r < 0.6 ? "bg-[#dfeee6] text-ok" : r < 1 ? "bg-warn-soft text-warn" : "bg-bad text-white")}>
+                    <td key={x.day} title={`${STAGE_LABEL[s]} ${x.day}: ${Math.round(x.sec / 60)}분 / ${Math.round((d.capacity[s] ?? 0) / 60)}분`} className={cx("num h-8 min-w-9 rounded-md text-center font-semibold", r === 0 ? "bg-[#f1f3f5] text-ink-3" : r < 0.6 ? "bg-[#e6f3ec] text-[#0f6a40]" : r < 1 ? "bg-warn-soft text-warn" : "bg-bad text-white")}>
                       {r === 0 ? "" : `${Math.round(r * 100)}`}
                     </td>
                   );

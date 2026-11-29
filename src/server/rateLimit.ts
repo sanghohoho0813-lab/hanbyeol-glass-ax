@@ -5,6 +5,8 @@ const buckets = new Map<string, { n: number; reset: number }>();
 
 export const RULES = {
   login: { limit: 30, windowMs: 10 * 60_000 },
+  // 데모 역할 전환: 비밀번호가 없어 대입 공격 대상이 아니고 시연 중 자주 바꾼다 (데모 배포에만 존재)
+  demoLogin: { limit: 200, windowMs: 10 * 60_000 },
   commands: { limit: 240, windowMs: 60_000 },
   queries: { limit: 600, windowMs: 60_000 },
   upload: { limit: 40, windowMs: 10 * 60_000 },

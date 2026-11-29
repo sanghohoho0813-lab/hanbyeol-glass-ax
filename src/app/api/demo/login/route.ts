@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   try {
     if (!isDemo()) return json({ error: "not found" }, 404);
     assertSameOrigin(req);
-    limit(RULES.login, `demo:${clientIp(req)}`);
+    limit(RULES.demoLogin, `demo:${clientIp(req)}`);
     await ensureReady();
     const b = await readJson(req, 2_000);
     if (typeof b.memberId !== "string") return json({ error: "계정을 선택해주세요." }, 400);

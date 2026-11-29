@@ -13,7 +13,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
     <div className="min-h-dvh bg-[#fbfbfa] text-ink">
       <header className="sticky top-[var(--demo-h,0px)] z-30 border-b border-line/80 bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
-          <Link href="/" aria-label="홈">
+          <Link href="/">
             <Brand sub={false} />
           </Link>
           <nav className="ml-auto hidden items-center gap-1 text-[0.86rem] font-semibold text-ink-2 md:flex" aria-label="공개 메뉴">

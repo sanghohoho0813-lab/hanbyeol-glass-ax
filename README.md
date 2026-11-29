@@ -36,8 +36,10 @@ APP_MODE=demo npm run dev        # http://localhost:3000 — 첫 요청 때 데�
 |---|---|---|
 | `npm run typecheck` | TypeScript | 통과 |
 | `npm run lint` | 프로젝트 규칙 7종 (거래처 조회 `select *` 금지, 쓰기 API 출처 확인, 엔진 결정성, 외부 이미지 금지 등) | 통과 |
-| `npm test` | 단위 30 + 통합 60 (RLS·권한·멱등·충돌·사이클·백업/복원·코치·실증) | 90/90 |
-| `npm run e2e` | Playwright 24 (운영 빌드 + 임시 DB): 실제 화면 폐쇄 루프, 격리, BLOCK 우회 불가, 첨부 보안, PC+Mobile 동기화, 테마, 390px, 접근성, 데모 초기화 | 24/24 |
+| `npm test` | 단위 37 + 통합 73 (RLS·열 권한·멱등·충돌·사이클·백업/복원·코치·실증·검토 재발 방지) | 110/110 |
+| 통합 — 실제 Postgres 16 | `TEST_DATABASE_URL=postgres://…` (운영 드라이버 · 비 슈퍼유저 소유자) | 73/73 |
+| `npm run e2e` | Playwright 24 (운영 빌드 + 임시 DB): 실제 화면 폐쇄 루프, 격리, BLOCK 우회 불가, 첨부 보안, PC+Mobile 동기화, 테마, 390px, 접근성(색 대비 포함), 데모 초기화 | 24/24 (PGlite · Postgres) |
+| `npm run e2e:live` | 운영 모드 빈 DB 최초 설정 → 첫 견적 (데모 기능 없음 확인) | 1/1 (PGlite · Postgres) |
 | `npm run build` | 운영 빌드 | 통과 |
 | `node scripts/smoke.mjs <URL>` | 배포 후 연기 시험 (읽기 위주) | 로컬 18/18 |
 

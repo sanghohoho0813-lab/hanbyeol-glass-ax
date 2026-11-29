@@ -96,20 +96,23 @@ test("공개·로그인 화면: 가로 넘침 없음 (390px)", async ({ browser 
   await ctx.close();
 });
 
-test("접근성: 치명(critical) 위반 0", async ({ page, context }) => {
+test("접근성: 심각(serious)·치명(critical) 위반 0 (색 대비 포함)", async ({ page, context }) => {
   await prefs(context);
   for (const [who, p] of [
     [null, "/login"],
     [null, "/"],
     ["ceo", "/ax"],
     ["ceo", "/ax/quotes"],
+    ["ceo", "/ax/production"],
+    ["ceo", "/ax/evidence"],
     ["customer:0", "/portal"],
+    ["customer:0", "/portal/request"],
   ] as const) {
     if (who) await loginAs(page, who);
     await page.goto(p);
     await page.waitForLoadState("networkidle");
-    const r = await new AxeBuilder({ page }).disableRules(["color-contrast"]).analyze();
-    const critical = r.violations.filter((v) => v.impact === "critical");
+    const r = await new AxeBuilder({ page }).analyze();
+    const critical = r.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
     expect(critical.map((v) => `${p} ${v.id}: ${v.nodes.length}`), p).toEqual([]);
   }
 });

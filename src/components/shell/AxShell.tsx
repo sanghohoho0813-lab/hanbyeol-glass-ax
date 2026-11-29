@@ -67,7 +67,7 @@ export function AxShell({ children }: { children: ReactNode }) {
         aria-label="주 메뉴"
         data-testid="sidebar"
       >
-        <Link href="/ax" className={cx("hov flex h-16 shrink-0 items-center border-b border-[var(--t-shell-line)]", compact ? "justify-center px-2" : "px-5")} aria-label="오늘의 업무로">
+        <Link href="/ax" className={cx("hov flex h-16 shrink-0 items-center border-b border-[var(--t-shell-line)]", compact ? "justify-center px-2" : "px-5")} aria-label={compact ? "HANBYEOL GLASS AX 오늘의 업무" : undefined}>
           <Brand compact={compact} />
         </Link>
         <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3">

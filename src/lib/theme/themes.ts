@@ -52,12 +52,14 @@ export function ensureContrast(fg: string, bg: string, min = 4.6): string {
 export function themeTokens(t: ThemeDef) {
   const c = t.core;
   const active = c[t.active];
+  const activeSoft = mix(active, "#FFFFFF", 0.12);
   return {
     cta: ensureContrast(c[t.cta], "#FFFFFF"),
     activeSolid: ensureContrast(active, "#FFFFFF"),
-    activeSoft: mix(active, "#FFFFFF", 0.12),
-    ink: ensureContrast(c[t.active === "highlight" && t.shellLight ? "highlight" : t.active], "#FFFFFF"),
-    wordmark: ensureContrast(c[t.wordmark], c.shell, 3.2),
+    activeSoft,
+    // 강조 글자는 흰 배경이 아니라 옅은 강조 배경(배지·선택 탭) 위에서도 4.5:1 이상
+    ink: ensureContrast(c[t.active === "highlight" && t.shellLight ? "highlight" : t.active], activeSoft, 4.6),
+    wordmark: ensureContrast(c[t.wordmark], c.shell, 4.6),
     chart1: c.primary === "#171B20" ? "#2B3138" : c.primary,
     chart2: c.highlight,
     chart3: c.secondary,

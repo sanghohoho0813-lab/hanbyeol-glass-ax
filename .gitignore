@@ -18,3 +18,4 @@ backups/
 .next-e2e/
 test-results/
 playwright-report/
+.next-e2e-live/
