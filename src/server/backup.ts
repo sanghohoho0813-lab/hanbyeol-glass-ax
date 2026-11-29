@@ -55,6 +55,7 @@ export const BACKUP_TABLES = [
   "proof_events",
   "coach_missions",
   "kpi_baselines",
+  "import_batches",
   "audit_log",
 ] as const;
 

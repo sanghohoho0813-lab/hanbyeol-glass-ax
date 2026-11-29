@@ -66,7 +66,7 @@ export async function reservedFor(tx: Tx, skuId: string, refId: string): Promise
 export async function consumeSheets(cx: Cx, skuId: string, count: number, refType: string, refId: string, fromReserved: number) {
   if (count <= 0) return [];
   const lots = await cx.tx.query<{ id: string; lot_no: string; unit_cost: number; remaining: number }>(
-    `select l.id, l.lot_no, l.unit_cost, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind = 'CONSUME'),0))::int as remaining
+    `select l.id, l.lot_no, l.unit_cost, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining
      from sheet_lots l where l.sku_id = $1 order by l.received_on, l.created_at`,
     [skuId],
   );

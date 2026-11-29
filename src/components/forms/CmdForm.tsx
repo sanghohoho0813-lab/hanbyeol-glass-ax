@@ -26,8 +26,8 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [v, setV] = useState(() => initOf(fields));
-  async function go() {
-    const args: Record<string, unknown> = { ...fixed };
+  async function go(extra: Record<string, unknown> = {}) {
+    const args: Record<string, unknown> = { ...fixed, ...extra };
     for (const f of fields) {
       const x = v[f.k];
       if (f.type === "toggle") args[f.k] = !!x;
@@ -44,6 +44,8 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
     }
   }
   const fe = cmd.error?.fieldErrors ?? {};
+  // 서버가 '확인하면 진행 가능'한 중복 경고를 보낸 경우 (예: 비슷한 거래처) — 목록을 보여주고 확인 후 다시 실행
+  const dup = cmd.error?.code === "DUPLICATE" ? (cmd.error.details as { matches?: { name: string; reason: string; hard?: boolean }[]; confirmArg?: string }) : null;
   return (
     <>
       <Button variant={variant} size={size} onClick={() => setOpen(true)} data-testid={testid}>
@@ -54,7 +56,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
         onClose={() => setOpen(false)}
         title={title}
         footer={
-          <Button busy={cmd.busy} onClick={go} data-testid={testid ? `${testid}-ok` : undefined}>
+          <Button busy={cmd.busy} onClick={() => go()} data-testid={testid ? `${testid}-ok` : undefined}>
             {okLabel}
           </Button>
         }
@@ -83,7 +85,25 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
               </Field>
             );
           })}
-          <ErrorBox error={cmd.error} />
+          {dup?.matches?.length ? (
+            <div className="rounded-xl border border-warn/30 bg-warn-soft/60 p-3 text-[0.84rem]" role="alert" data-testid="dup-warning">
+              <p className="font-bold text-ink">{cmd.error?.message}</p>
+              <ul className="mt-1.5 space-y-0.5">
+                {dup.matches.map((m, i) => (
+                  <li key={i}>
+                    · {m.name} <span className="text-ink-3">({m.reason})</span>
+                  </li>
+                ))}
+              </ul>
+              {dup.confirmArg && (
+                <Button className="mt-2" size="sm" variant="secondary" busy={cmd.busy} onClick={() => go({ [dup.confirmArg!]: true })} data-testid={testid ? `${testid}-confirm-dup` : undefined}>
+                  다른 거래처가 맞습니다 · 그래도 등록
+                </Button>
+              )}
+            </div>
+          ) : (
+            <ErrorBox error={cmd.error} />
+          )}
         </div>
       </Modal>
     </>

@@ -1,7 +1,8 @@
 /** 거래처 · 상담/후속 활동 · 문의(고객지원) */
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
-import { command, insertRow, newId, nextNumber, one, updateVersioned } from "../kernel";
+import { command, insertRow, newId, nextNumber, one, updateVersioned, type Cx } from "../kernel";
+import { DUP_REASON_LABEL, customerDuplicates } from "@/lib/shared/importer";
 import { routeRequest } from "./intake";
 
 const SEGMENTS = ["WINDOW", "CONSTRUCTION", "INTERIOR", "INSTALLER", "DISTRIBUTOR", "ETC"] as const;
@@ -21,9 +22,20 @@ const customerFields = {
   note: v.dflt(v.str({ max: 1000 }), ""),
 };
 
-export const createCustomer = command({ name: "customer.create", roles: ["office", "ceo"], args: v.obj(customerFields) }).run(async (cx, a) => {
-  const dup = await cx.tx.query(`select id from customers where name = $1`, [a.name]);
-  if (dup.length) throw new AppError("DUPLICATE", "같은 이름의 거래처가 이미 있습니다.");
+/**
+ * 거래처 중복 확인: 같은 사업자번호는 같은 회사 → 등록 거부.
+ * 이름(㈜·공백 무시)·전화가 같으면 경고 — 확인(confirmDuplicate)하면 등록 (지점·동명이인 업체가 있을 수 있음)
+ */
+async function assertNoDuplicate(cx: Cx, c: { id?: string; name: string; bizNo: string; phone: string }, confirmed: boolean) {
+  const existing = (await cx.tx.query<{ id: string; name: string; biz_no: string; phone: string }>(`select id, name, biz_no, phone from customers`)).map((e) => ({ id: e.id, name: e.name, bizNo: e.biz_no, phone: e.phone }));
+  const hits = customerDuplicates(c, existing);
+  const matches = hits.map((h) => ({ id: h.id, name: h.name, reason: DUP_REASON_LABEL[h.reason], hard: h.hard }));
+  if (hits.some((h) => h.hard)) throw new AppError("DUPLICATE", `같은 사업자번호의 거래처가 이미 있습니다: ${hits.find((h) => h.hard)!.name}`, { matches, fieldErrors: { bizNo: "이미 등록된 사업자번호입니다." } });
+  if (hits.length && !confirmed) throw new AppError("DUPLICATE", "비슷한 거래처가 이미 있습니다. 같은 곳인지 확인해주세요.", { matches, confirmArg: "confirmDuplicate" });
+}
+
+export const createCustomer = command({ name: "customer.create", roles: ["office", "ceo"], args: v.obj({ ...customerFields, confirmDuplicate: v.dflt(v.bool(), false) }) }).run(async (cx, a) => {
+  await assertNoDuplicate(cx, { name: a.name, bizNo: a.bizNo, phone: a.phone }, a.confirmDuplicate);
   const n = await nextNumber(cx.tx, cx.actor.companyId, "customer");
   const id = newId("cus");
   const code = `C${String(n).padStart(4, "0")}`;
@@ -35,6 +47,10 @@ export const createCustomer = command({ name: "customer.create", roles: ["office
 
 export const updateCustomer = command({ name: "customer.update", roles: ["office", "ceo"], args: v.obj({ customerId: v.id("cus_"), expectedVersion: v.int({ min: 1 }), ...customerFields }) }).run(async (cx, a) => {
   const before = await one(cx.tx, `select name, segment, grade, status, payment_terms_days, phone, email from customers where id = $1`, [a.customerId], "거래처");
+  // 수정 시에는 사업자번호 중복만 막는다 (이름·전화 경고는 등록 때)
+  const existing = (await cx.tx.query<{ id: string; name: string; biz_no: string; phone: string }>(`select id, name, biz_no, phone from customers where id <> $1`, [a.customerId])).map((e) => ({ id: e.id, name: e.name, bizNo: e.biz_no, phone: e.phone }));
+  const hard = customerDuplicates({ id: a.customerId, name: a.name, bizNo: a.bizNo, phone: "" }, existing).find((h) => h.hard);
+  if (hard) throw new AppError("DUPLICATE", `같은 사업자번호의 거래처가 이미 있습니다: ${hard.name}`, { fieldErrors: { bizNo: "이미 등록된 사업자번호입니다." } });
   await updateVersioned(cx.tx, "customers", a.customerId, a.expectedVersion, { name: a.name, segment: a.segment, biz_no: a.bizNo, phone: a.phone, email: a.email, address: a.address, region: a.region, grade: a.grade, status: a.status, payment_terms_days: a.paymentTermsDays, note: a.note });
   await cx.audit("customer", a.customerId, before, a);
   await cx.emit({ type: "CUSTOMER_UPDATED", entityType: "customer", entityId: a.customerId, customerId: a.customerId });

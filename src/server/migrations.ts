@@ -44,6 +44,7 @@ export const INTERNAL_ONLY = [
   "proof_events",
   "coach_missions",
   "kpi_baselines",
+  "import_batches",
   "audit_log",
   "domain_events",
 ];
@@ -827,6 +828,32 @@ create index if not exists rfqs_assignee on rfqs(company_id, assignee_member_id,
 create index if not exists inquiries_assignee on inquiries(company_id, assignee_member_id, status)
 `,
   },
+  {
+    // v5.0 운영 자료 이관: 묶음 기록(무엇을 언제 누가 넣었는지 · 되돌리기)
+    name: "004_import_batches",
+    sql: `
+create table if not exists import_batches (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  kind text not null check (kind in ('CUSTOMERS','SHEET_STOCK','REMNANTS')),
+  file_name text not null default '',
+  status text not null default 'DONE' check (status in ('DONE','REVERTED')),
+  rows_total integer not null check (rows_total >= 0),
+  rows_created integer not null check (rows_created >= 0),
+  rows_skipped integer not null check (rows_skipped >= 0),
+  entity_ids jsonb not null default '[]'::jsonb,
+  report jsonb not null default '{}'::jsonb,
+  ${DC},
+  created_by text,
+  created_at timestamptz not null default now(),
+  reverted_by text,
+  reverted_at timestamptz,
+  revert_reason text not null default '',
+  version integer not null default 1
+);
+create index if not exists import_batches_company on import_batches(company_id, created_at)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -996,13 +1023,14 @@ export const APP_TABLES = [
   "proof_events",
   "coach_missions",
   "kpi_baselines",
+  "import_batches",
   "audit_log",
   "command_log",
   "error_log",
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v4";
+export const SECURITY_VERSION = "security_v5";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

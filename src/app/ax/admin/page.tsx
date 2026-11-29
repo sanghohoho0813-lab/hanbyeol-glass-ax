@@ -1,5 +1,5 @@
 "use client";
-/** 운영 관리 — 사용자·권한 · 운영 상태(배포 모드·DB·마이그레이션·오류) · 백업 · 감사 기록 · 데이터 내보내기 */
+/** 운영 관리 — 사용자·권한 · 운영 상태(배포 모드·DB·마이그레이션·오류) · 백업 · 감사 기록 · 자료 이관 · 데이터 내보내기 */
 import { useEffect, useState } from "react";
 import { Database, Download, FileDown, Search, ShieldCheck } from "lucide-react";
 import { call } from "@/lib/client/api";
@@ -12,6 +12,7 @@ import { Q, Section } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { CreateMemberButton, ResetPasswordButton } from "@/components/forms/AccountForms";
 import { Badge, Button, ErrorBox, Input, LoadingBlock, Notice, PageHead, Tabs, cx } from "@/components/ui/ui";
+import { ImportPanel } from "@/components/import/ImportPanel";
 
 interface AD {
   company: { id: string; name: string; data_class: string; created_at: string };
@@ -37,15 +38,20 @@ interface Ops {
 export default function AdminPage() {
   const { me } = useSession();
   const isCeo = me?.role === "ceo";
-  const [tab, setTab] = useState<"users" | "ops" | "audit" | "export">("users");
+  const [tab, setTab] = useState<"users" | "ops" | "audit" | "export" | "import">("users");
+  // 주소로 바로 열기 (?tab=import) — 서버 렌더와 첫 화면을 같게 하려고 마운트 후 반영
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "import") setTab("import");
+  }, []);
   const q = useQuery<AD>("admin.overview", {});
   return (
     <div>
       <PageHead title="운영 관리" sub="사용자·권한, 시스템 상태, 백업과 감사 기록을 관리합니다." />
-      <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ id: "users", label: "사용자" }, { id: "ops", label: "운영 상태·백업" }, ...(isCeo ? [{ id: "audit" as const, label: "감사 기록" }] : []), { id: "export", label: "데이터 내보내기" }]} />
+      <Tabs className="mb-4" value={tab} onChange={setTab} items={[{ id: "users", label: "사용자" }, { id: "ops", label: "운영 상태·백업" }, ...(isCeo ? [{ id: "audit" as const, label: "감사 기록" }] : []), { id: "import", label: "자료 이관" }, { id: "export", label: "데이터 내보내기" }]} />
       {tab === "users" && <Q q={q} rows={5}>{(d) => <Users d={d} isCeo={isCeo} />}</Q>}
       {tab === "ops" && <OpsPanel isCeo={isCeo} counts={q.data?.counts} />}
       {tab === "audit" && isCeo && <Audit />}
+      {tab === "import" && <ImportPanel />}
       {tab === "export" && <Exports />}
     </div>
   );

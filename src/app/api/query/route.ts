@@ -17,7 +17,9 @@ export async function POST(req: NextRequest) {
     const actor = await requireActor(req, (d) => (renewed = d));
     companyId = actor.companyId;
     limit(RULES.queries, `q:${actor.memberId}`);
-    const body = await readJson(req, 200_000);
+    // 자료 이관 미리보기(최대 1,000행)만 큰 본문 허용 — 그 밖의 조회는 200KB
+    const body = await readJson(req, 1_500_000);
+    if (body.name !== "import.preview" && JSON.stringify(body).length > 200_000) throw new AppError("VALIDATION", "요청이 너무 큽니다.");
     const def = queryByName(body.name);
     if (!def) throw new AppError("NOT_FOUND", "알 수 없는 조회입니다.");
     // 내부 직원의 거래처 화면 미리보기: 같은 조회를 그 거래처 권한(RLS 포함)으로 실행 — 읽기 전용

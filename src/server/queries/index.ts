@@ -5,13 +5,14 @@ import * as production from "./production";
 import * as ops from "./ops";
 import * as evidence from "./evidence";
 import * as portal from "./portal";
+import * as importer from "./importer";
 
 function isQuery(x: unknown): x is QueryDef {
   return !!x && typeof x === "object" && "name" in x && "roles" in x && "run" in x && "args" in x;
 }
 
 export const QUERIES: Record<string, QueryDef> = {};
-for (const m of [sales, production, ops, evidence, portal])
+for (const m of [sales, production, ops, evidence, portal, importer])
   for (const q of Object.values(m)) {
     if (!isQuery(q)) continue;
     if (QUERIES[q.name]) throw new Error(`중복 조회 이름: ${q.name}`);
