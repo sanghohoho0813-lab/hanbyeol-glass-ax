@@ -1,0 +1,158 @@
+"use client";
+/**
+ * AX 코치 — 오늘 할 일 최대 3개. 화면을 열거나 버튼을 눌렀다고 '완료'가 아니라,
+ * 같은 사용자의 실제 업무 이벤트(예: 견적 발송·생산계획 수립)가 기록될 때만 '검증 완료'가 된다.
+ */
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, RefreshCw, Sparkles } from "lucide-react";
+import { runCommand, useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { EVENT_LABEL, MISSION_STATUS } from "@/lib/client/labels";
+import { day, dt, pct } from "@/lib/client/format";
+import { Q, SB, Section } from "@/components/common";
+import { CmdButton, ReasonButton } from "@/components/actions";
+import { Badge, Card, Empty, PageHead, Tabs, cx } from "@/components/ui/ui";
+
+interface Mission {
+  id: string;
+  kind: string;
+  case_no: string | null;
+  title: string;
+  reason: string;
+  expected_effect: string;
+  route: string;
+  verify_event: string;
+  status: string;
+  shown_at: string;
+  adopted_at: string | null;
+  verified_at: string | null;
+  dismissed_reason: string | null;
+}
+interface Report {
+  from: string;
+  to: string;
+  members: { id: string; name: string; shown: number; adopted: number; verified: number; expired: number; dismissed: number; adoptRate: number; verifyRate: number }[];
+  list: { id: string; day: string; kind: string; title: string; status: string; reason: string; verified_at: string | null; dismissed_reason: string | null; member_name: string; verify_type: string | null }[];
+}
+
+export default function CoachPage() {
+  const { me } = useSession();
+  const today = useQuery<{ missions: Mission[] }>("coach.today", {});
+  const [days, setDays] = useState<"7" | "14" | "30">("14");
+  const report = useQuery<Report>("coach.report", { days: Number(days) });
+  const auto = useRef(false);
+  // 오늘 미션이 없으면 한 번 만든다 (업무 데이터에서 후보 계산 — 저장되는 것은 '제안' 기록뿐)
+  useEffect(() => {
+    if (auto.current || !today.data || today.data.missions.length > 0) return;
+    auto.current = true;
+    void runCommand("coach.refresh", {}).catch(() => {});
+  }, [today.data]);
+  return (
+    <div>
+      <PageHead
+        title="AX 코치"
+        sub="오늘 처리하면 매출·원가·납기에 영향이 큰 일을 최대 3개 고릅니다. 실제 업무 기록(본인 계정)이 남아야 '검증 완료'가 됩니다."
+        right={
+          <CmdButton name="coach.refresh" args={{}} icon={<RefreshCw size={16} />} done="오늘의 미션을 다시 골랐습니다.">
+            다시 고르기
+          </CmdButton>
+        }
+      />
+      <div className="space-y-5">
+        <Card className="p-5" data-tour="coach-missions" data-testid="coach-missions">
+          <div className="mb-3 flex items-center gap-2">
+            <Sparkles size={18} className="text-[var(--t-chart-2)]" aria-hidden />
+            <h2 className="text-[1.02rem] font-bold">{me?.name}님의 오늘 미션</h2>
+          </div>
+          <Q q={today} rows={3}>
+            {(d) =>
+              d.missions.length === 0 ? (
+                <Empty title="오늘 추천할 일이 없습니다." sub="급한 견적·계획·재작업·청구가 없으면 미션이 만들어지지 않습니다." />
+              ) : (
+                <ul className="grid gap-3 @4xl/main:grid-cols-3">
+                  {d.missions.map((m, i) => (
+                    <li key={m.id} className={cx("rise flex flex-col rounded-2xl border p-4", `rise-${i + 1}`, m.status === "VERIFIED" ? "border-ok/30 bg-ok-soft/50" : m.status === "ADOPTED" ? "border-active/40 bg-active-soft/40" : "border-line bg-surface-2")} data-testid="mission">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-[0.95rem] font-bold leading-snug">{m.title}</p>
+                        <SB map={MISSION_STATUS} v={m.status} />
+                      </div>
+                      <p className="mt-1.5 text-[0.82rem] text-ink-2">{m.reason}</p>
+                      <p className="mt-1 text-[0.76rem] text-ink-3">기대 효과: {m.expected_effect}</p>
+                      <p className="mt-1 text-[0.72rem] text-ink-3">완료 조건: {m.verify_event.split("|").map((t) => EVENT_LABEL[t] ?? t).join(" 또는 ")} (본인 기록)</p>
+                      {m.status === "VERIFIED" && <p className="mt-1 text-[0.76rem] font-semibold text-ok">검증 {dt(m.verified_at)}</p>}
+                      {m.status === "EXPIRED" && <p className="mt-1 text-[0.74rem] text-ink-3">{m.dismissed_reason}</p>}
+                      <div className="mt-auto flex flex-wrap gap-2 pt-3">
+                        {["SHOWN", "ADOPTED"].includes(m.status) && (
+                          <Link href={m.route} onClick={() => m.status === "SHOWN" && void runCommand("coach.adopt", { missionId: m.id }).catch(() => {})} className="hov press inline-flex h-9 items-center gap-1 rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white" data-testid="mission-go">
+                            처리하러 가기 <ArrowRight size={15} />
+                          </Link>
+                        )}
+                        {m.status === "SHOWN" && (
+                          <ReasonButton name="coach.dismiss" args={{ missionId: m.id }} title="오늘은 보류" label="보류 사유" size="sm" variant="ghost" min={1} done="보류했습니다.">
+                            보류
+                          </ReasonButton>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
+          </Q>
+        </Card>
+        <Section title="코치 실행 기록" sub="제안 → 시작 → 검증(실제 업무 이벤트) 비율. 다른 사람이 처리했거나 대상이 사라지면 '만료'." right={<Tabs value={days} onChange={setDays} items={[{ id: "7", label: "7일" }, { id: "14", label: "14일" }, { id: "30", label: "30일" }]} />}>
+          <Q q={report} rows={4}>
+            {(r) => (
+              <>
+                {r.members.length === 0 ? (
+                  <Empty title="기록이 없습니다." />
+                ) : (
+                  <div className="-mx-5 overflow-x-auto border-y border-line">
+                    <table className="tbl min-w-[560px]">
+                      <thead>
+                        <tr>
+                          <th>사용자</th>
+                          <th className="text-right">제안</th>
+                          <th className="text-right">시작</th>
+                          <th className="text-right">검증 완료</th>
+                          <th className="text-right">만료</th>
+                          <th className="text-right">보류</th>
+                          <th className="text-right">검증률</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {r.members.map((m) => (
+                          <tr key={m.id}>
+                            <td className="font-semibold">{m.name}</td>
+                            <td className="num text-right">{m.shown}</td>
+                            <td className="num text-right">{m.adopted}</td>
+                            <td className="num text-right font-bold text-ok">{m.verified}</td>
+                            <td className="num text-right text-ink-3">{m.expired}</td>
+                            <td className="num text-right text-ink-3">{m.dismissed}</td>
+                            <td className="num text-right font-semibold">{pct(m.verifyRate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <ul className="mt-4 divide-y divide-line">
+                  {r.list.slice(0, 30).map((x) => (
+                    <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.82rem]">
+                      <span className="min-w-0">
+                        <span className="num text-ink-3">{day(x.day)}</span> · {x.member_name} · {x.title}
+                        {x.verify_type && <Badge tone="ok" className="ml-1">{EVENT_LABEL[x.verify_type] ?? x.verify_type}</Badge>}
+                      </span>
+                      <SB map={MISSION_STATUS} v={x.status} />
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Q>
+        </Section>
+      </div>
+    </div>
+  );
+}

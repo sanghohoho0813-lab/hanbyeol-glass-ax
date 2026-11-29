@@ -106,8 +106,8 @@ export default function SetupPage() {
                 </form>
               ) : (
                 <form onSubmit={restore} className="mt-4 space-y-3">
-                  <p className="text-[0.82rem] text-ink-3">운영 관리 화면에서 내려받은 백업 파일(.json)을 올리면 표별 무결성(sha256)을 확인한 뒤 빈 DB에 복원합니다. 같은 배포 종류(운영)의 백업만 받습니다.</p>
-                  <input type="file" accept="application/json,.json" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-[0.86rem]" aria-label="백업 파일" />
+                  <p className="text-[0.82rem] text-ink-3">운영 관리 화면에서 내려받은 백업 파일(.json.gz)을 올리면 표별 무결성(sha256)을 확인한 뒤 빈 DB에 복원합니다. 같은 배포 종류(운영)의 백업만 받습니다.</p>
+                  <input type="file" accept=".gz,.json,application/gzip,application/json" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-[0.86rem]" aria-label="백업 파일" />
                   {info.codeRequired && (
                     <Field label="설정 코드" required htmlFor="r-code">
                       <Input id="r-code" value={f.setupCode} onChange={set("setupCode")} />

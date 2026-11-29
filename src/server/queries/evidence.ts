@@ -158,7 +158,7 @@ export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo"
     { key: "BASELINE", label: "KPI 3종 Baseline 기록", ok: KPI_CONTRACTS.filter((c) => c.key !== "KPI3B_ON_TIME").every((c) => kp.find((k) => k.key === c.key)?.baseline), note: `${kp.filter((k) => k.baseline).length}/4 기록 · 없으면 개선율을 표시하지 않음` },
     { key: "SAMPLE", label: "KPI 최소 표본 확보", ok: kp.every((k) => k.sufficient), note: kp.map((k) => `${k.key.split("_")[0]} ${k.sample}/${KPI_CONTRACTS.find((c) => c.key === k.key)!.minSample}`).join(" · ") },
     { key: "CONFIG", label: "제조조건 공장 확인", ok: configStatus?.status === "CONFIRMED", note: `제조조건 v${configStatus?.version_no ?? "-"} ${configStatus?.status === "CONFIRMED" ? "확인됨" : "가설(데모 설정값)"}` },
-    { key: "COST", label: "원가 설정 실제 원가표 반영", ok: costSource?.source !== "DEMO_DEFAULT", note: `원가설정 v${costSource?.version_no ?? "-"} (${costSource?.source ?? "-"})` },
+    { key: "COST", label: "원가 설정 실제 원가표 반영", ok: costSource?.source === "COST_TABLE" || costSource?.source === "CALIBRATION", note: `원가설정 v${costSource?.version_no ?? "-"} (${({ DEMO_DEFAULT: "데모 기본값", MANUAL: "수기 수정 · 원가표 확인 전", COST_TABLE: "실제 원가표 확인", CALIBRATION: "정산 기반 보정" } as Record<string, string>)[costSource?.source ?? ""] ?? costSource?.source ?? "-"})` },
     { key: "CLOSEOUT", label: `원가 정산 표본 ${CALIBRATION_MIN_N}건 이상 (보정 가능)`, ok: closeouts >= CALIBRATION_MIN_N, note: `${closeouts}건` },
     { key: "DELIVERY_COST", label: "실제 운송비 기록", ok: missingDelivery === 0, note: missingDelivery ? `미기록 출하 ${missingDelivery}건` : "모두 기록" },
     { key: "INSPECTION", label: "출하 주문 검사 기록", ok: cutWithoutInspect === 0, note: cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },

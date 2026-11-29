@@ -539,7 +539,9 @@ export const updateRework = command({
     await updateVersioned(cx.tx, "rework_orders", a.reworkId, a.expectedVersion, { decision: a.decision, status: a.status, actual_cost: a.actualCost, closed_at: a.status === "DONE" || a.status === "CANCELLED" ? cx.now : undefined }, { touch: false });
     await recomputeOrder(cx.tx, r.order_id);
     await cx.audit("rework", a.reworkId, { status: r.status, decision: r.decision }, a);
-    await cx.emit({ type: a.status === "DONE" ? "REWORK_CLOSED" : "REWORK_UPDATED", entityType: "rework", entityId: a.reworkId, payload: { orderId: r.order_id, status: a.status, decision: a.decision } });
+    const o = await one<{ case_no: string; customer_id: string }>(cx.tx, `select case_no, customer_id from orders where id = $1`, [r.order_id], "주문");
+    const closing = a.status === "DONE" || a.status === "CANCELLED";
+    await cx.emit({ type: closing ? "REWORK_CLOSED" : "REWORK_UPDATED", entityType: "rework", entityId: a.reworkId, caseNo: o.case_no, customerId: o.customer_id, payload: { orderId: r.order_id, status: a.status ?? r.status, decision: a.decision ?? r.decision, qty: r.qty, actualCost: a.actualCost ?? null } });
     return { ok: true };
 });
 

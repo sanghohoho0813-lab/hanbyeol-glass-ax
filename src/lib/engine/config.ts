@@ -112,7 +112,7 @@ export interface FactoryConfig {
 
 export interface CostParams {
   version: number;
-  source: "DEMO_DEFAULT" | "MANUAL" | "CALIBRATION";
+  source: "DEMO_DEFAULT" | "MANUAL" | "COST_TABLE" | "CALIBRATION";
   /** 원판 m² 단가 덮어쓰기 (재질 id → 원/m²). 비어 있으면 원판 매입단가 ÷ 원판 면적 */
   sheetPricePerM2: Record<string, number>;
   cutPerPiece: number;

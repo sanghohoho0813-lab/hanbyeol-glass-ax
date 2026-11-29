@@ -125,3 +125,6 @@ export const EVENT_LABEL: Record<string, string> = {
 export function lab(map: L, k: string | null | undefined): [string, Tone] {
   return (k && map[k]) || [k ?? "—", "neutral"];
 }
+
+export const SEGMENT_LABEL: Record<string, string> = { WINDOW: "창호업체", CONSTRUCTION: "건설사", INTERIOR: "인테리어", INSTALLER: "유리 시공", DISTRIBUTOR: "유통", ETC: "기타" };
+export const CUSTOMER_STATUS: Record<string, [string, Tone]> = { ACTIVE: ["거래 중", "ok"], PROSPECT: ["잠재", "info"], INACTIVE: ["중단", "neutral"] };

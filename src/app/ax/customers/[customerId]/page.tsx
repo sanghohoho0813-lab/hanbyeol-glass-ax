@@ -1,0 +1,272 @@
+"use client";
+/** 거래처 상세 — 요청·주문·마진·미수 · 영업 활동(후속 연락) · 문의 · 포털 계정 · 고객 화면 미리보기 */
+import Link from "next/link";
+import { use, useState } from "react";
+import { Eye, PhoneCall } from "lucide-react";
+import { useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { CRM_KIND, CUSTOMER_STATUS, INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, QUOTE_STATUS, RFQ_STATUS, SEGMENT_LABEL, VERDICT } from "@/lib/client/labels";
+import { ago, day, dt, man, pct, won } from "@/lib/client/format";
+import { CaseNo, Q, SB, Section } from "@/components/common";
+import { CmdButton } from "@/components/actions";
+import { CmdForm } from "@/components/forms/CmdForm";
+import { CUSTOMER_FIELDS } from "@/components/forms/customerFields";
+import { CreateMemberButton, ResetPasswordButton } from "@/components/forms/AccountForms";
+import { InquiryStatus, InquiryThread } from "@/components/inquiry/Inquiry";
+import { Drawer } from "@/components/ui/overlay";
+import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
+
+interface CD {
+  customer: Record<string, unknown> & { id: string; code: string; name: string; segment: string; grade: string; status: string; region: string; phone: string; email: string; address: string; biz_no: string; payment_terms_days: number; note: string; version: number };
+  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; quote_status: string | null; supply_amount: number | null; verdict: string | null; est_margin_rate: number | null }[];
+  orders: { id: string; case_no: string; status: string; supply_amount: number; promised_date: string | null; confirmed_at: string; est_cost: number; est_margin_rate: number; actual_cost: number | null }[];
+  activities: { id: string; kind: string; summary: string; due_on: string | null; done_at: string | null; case_no: string | null; created_at: string; version: number; owner_name: string | null }[];
+  inquiries: { id: string; subject: string; status: string; case_no: string | null; updated_at: string }[];
+  accounts: { id: string; email: string; name: string; title: string; active: boolean; last_login_at: string | null; version: number; must_change_password: boolean }[];
+  invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; outstanding: number }[];
+  reorder: { orders: number; avgDays: number; lastDate: string; nextDate: string; avgAmount: number; due: boolean; hasOpen: boolean } | null;
+}
+
+export default function CustomerPage({ params }: { params: Promise<{ customerId: string }> }) {
+  const { customerId } = use(params);
+  const q = useQuery<CD>("customer.detail", { customerId });
+  const { me } = useSession();
+  const [tab, setTab] = useState<"deals" | "crm" | "accounts">("deals");
+  const [thread, setThread] = useState<string | null>(null);
+  return (
+    <Q q={q} rows={8}>
+      {(d) => {
+        const c = d.customer;
+        const revenue = d.orders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + o.supply_amount, 0);
+        const closed = d.orders.filter((o) => o.actual_cost !== null);
+        const cRev = closed.reduce((s, o) => s + o.supply_amount, 0);
+        const cCost = closed.reduce((s, o) => s + (o.actual_cost ?? 0), 0);
+        const receivable = d.invoices.filter((i) => ["ISSUED", "PARTIALLY_PAID"].includes(i.status)).reduce((s, i) => s + i.outstanding, 0);
+        const sent = d.rfqs.filter((r) => r.quote_status && r.quote_status !== "DRAFT").length;
+        const wonN = d.rfqs.filter((r) => r.status === "CONVERTED").length;
+        const fixed = { customerId: c.id, expectedVersion: c.version };
+        return (
+          <div>
+            <PageHead
+              kicker={
+                <span className="inline-flex items-center gap-2">
+                  <Link href="/ax/customers" className="hover:underline">
+                    거래처
+                  </Link>
+                  <span aria-hidden>›</span> {c.code} <SB map={CUSTOMER_STATUS} v={c.status} />
+                </span>
+              }
+              title={c.name}
+              sub={`${SEGMENT_LABEL[c.segment] ?? c.segment} · ${c.grade}등급 · 결제 ${c.payment_terms_days}일${c.region ? ` · ${c.region}` : ""}`}
+              right={
+                <>
+                  <LinkButton href={`/portal?as=${c.id}`} icon={<Eye size={16} />}>
+                    고객 화면 미리보기
+                  </LinkButton>
+                  <CmdForm
+                    name="customer.update"
+                    title="거래처 정보 수정"
+                    button="정보 수정"
+                    size="md"
+                    fixed={fixed}
+                    fields={CUSTOMER_FIELDS.map((f) => ({ ...f, initial: (c as Record<string, unknown>)[f.k.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)] as string | number | undefined ?? f.initial }))}
+                    done="거래처 정보를 수정했습니다."
+                  />
+                  <CmdForm
+                    name="crm.log"
+                    title="영업 활동 기록"
+                    button={<><PhoneCall size={16} /> 활동 기록</>}
+                    size="md"
+                    variant="primary"
+                    fixed={{ customerId: c.id }}
+                    fields={[
+                      { k: "kind", label: "종류", type: "select", options: Object.entries(CRM_KIND) },
+                      { k: "summary", label: "내용", type: "textarea" },
+                      { k: "dueOn", label: "후속 연락 예정일 (선택)", type: "date", optional: true },
+                      { k: "caseNo", label: "관련 사건번호 (선택)", type: "text", optional: true },
+                      { k: "done", label: "이미 완료한 활동", type: "toggle", initial: true },
+                    ]}
+                    done="활동을 기록했습니다."
+                  />
+                </>
+              }
+            />
+            {d.reorder?.due && (
+              <Notice tone="warn" title="재주문 연락 시점">
+                평균 {d.reorder.avgDays}일마다 발주 (최근 {d.reorder.orders}회 · 평균 {man(d.reorder.avgAmount)}) — 마지막 {day(d.reorder.lastDate)}, 예상 {day(d.reorder.nextDate)}. 통계 기반 추정이며 실제 수요와 다를 수 있습니다.
+              </Notice>
+            )}
+            <div className="mt-4 grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
+              <Stat label="발주 매출" value={man(revenue)} sub={`주문 ${d.orders.length}건`} />
+              <Stat label="견적 전환" value={`${wonN}/${sent}`} sub={sent ? pct(wonN / sent, 0) : "발송 견적 없음"} />
+              <Stat label="실제 마진 (정산 주문)" value={cRev ? pct((cRev - cCost) / cRev) : "—"} sub={`정산 ${closed.length}건`} />
+              <Stat label="미수금" value={receivable ? won(receivable) : "없음"} tone={receivable ? "warn" : undefined} />
+            </div>
+            <Tabs className="mt-5" value={tab} onChange={setTab} items={[{ id: "deals", label: "견적·주문·청구" }, { id: "crm", label: "영업 활동·문의", count: d.activities.filter((a) => !a.done_at).length + d.inquiries.filter((i) => i.status === "OPEN").length }, { id: "accounts", label: "포털 계정", count: d.accounts.length }]} />
+            <div className="mt-4 space-y-5">
+              {tab === "deals" && (
+                <>
+                  <Section title="견적 요청" right={<LinkButton href="/ax/quotes/new" size="sm">요청 입력</LinkButton>}>
+                    <ul className="divide-y divide-line">
+                      {d.rfqs.map((r) => (
+                        <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">
+                          <span className="min-w-0 truncate">
+                            <CaseNo v={r.case_no} href={`/ax/quotes/${r.id}`} /> {r.site_name || "—"} <span className="text-ink-3">· {ago(r.created_at)}</span>
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            {r.verdict && <SB map={VERDICT} v={r.verdict} />}
+                            {r.quote_status && <SB map={QUOTE_STATUS} v={r.quote_status} />}
+                            <SB map={RFQ_STATUS} v={r.status} />
+                            <span className="num w-24 text-right">{won(r.supply_amount)}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                  <Section title="주문">
+                    <ul className="divide-y divide-line">
+                      {d.orders.map((o) => (
+                        <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">
+                          <span>
+                            <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> <span className="text-ink-3">발주 {day(o.confirmed_at)} · 약속 {day(o.promised_date)}</span>
+                          </span>
+                          <span className="flex items-center gap-2">
+                            <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
+                            <span className="num">{won(o.supply_amount)}</span>
+                            <span className={cx("num w-28 text-right text-[0.78rem]", o.actual_cost !== null && (o.supply_amount - o.actual_cost) / o.supply_amount < 0.08 ? "text-bad" : "text-ink-3")}>
+                              마진 {o.actual_cost === null ? `예상 ${pct(o.est_margin_rate)}` : pct((o.supply_amount - o.actual_cost) / o.supply_amount)}
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                  <Section title="청구·미수">
+                    {d.invoices.length === 0 ? (
+                      <p className="text-[0.84rem] text-ink-3">청구 기록이 없습니다.</p>
+                    ) : (
+                      <ul className="divide-y divide-line">
+                        {d.invoices.map((i) => (
+                          <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">
+                            <span className="num">
+                              {i.invoice_no} · 발행 {day(i.issued_on)} · 기한 {day(i.due_on)}
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <span className="num">
+                                {won(i.total)} {i.outstanding > 0 && <b className="text-warn">미수 {won(i.outstanding)}</b>}
+                              </span>
+                              <SB map={INVOICE_STATUS} v={i.status} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Section>
+                </>
+              )}
+              {tab === "crm" && (
+                <>
+                  <Section title="영업 활동" sub="후속 연락 예정이 있는 활동은 완료할 때까지 오늘의 업무·AX 코치에 나타납니다">
+                    {d.activities.length === 0 ? (
+                      <p className="text-[0.84rem] text-ink-3">기록이 없습니다.</p>
+                    ) : (
+                      <ul className="divide-y divide-line">
+                        {d.activities.map((a) => (
+                          <li key={a.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-[0.84rem]">
+                            <span className="min-w-0">
+                              <Badge>{CRM_KIND[a.kind] ?? a.kind}</Badge> {a.summary}
+                              <span className="block text-[0.72rem] text-ink-3">
+                                {dt(a.created_at)} · {a.owner_name ?? ""}
+                                {a.case_no && ` · ${a.case_no}`}
+                                {a.due_on && ` · 예정 ${day(a.due_on)}`}
+                              </span>
+                            </span>
+                            {a.done_at ? (
+                              <Badge tone="ok">완료</Badge>
+                            ) : (
+                              <CmdButton name="crm.complete" args={{ activityId: a.id, expectedVersion: a.version }} size="sm" done="완료로 표시했습니다.">
+                                완료
+                              </CmdButton>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Section>
+                  <Section
+                    title="문의"
+                    right={
+                      <CmdForm
+                        name="inquiry.create"
+                        title="문의 등록 (거래처에 보이는 대화)"
+                        button="새 대화"
+                        fixed={{ customerId: c.id }}
+                        fields={[
+                          { k: "subject", label: "제목", type: "text" },
+                          { k: "body", label: "내용", type: "textarea" },
+                          { k: "caseNo", label: "관련 사건번호 (선택)", type: "text", optional: true },
+                        ]}
+                        done="거래처 포털에 대화를 열었습니다."
+                      />
+                    }
+                  >
+                    {d.inquiries.length === 0 ? (
+                      <p className="text-[0.84rem] text-ink-3">문의가 없습니다.</p>
+                    ) : (
+                      <ul className="divide-y divide-line">
+                        {d.inquiries.map((i) => (
+                          <li key={i.id}>
+                            <button type="button" onClick={() => setThread(i.id)} className="hov hov-row flex w-full items-center justify-between gap-2 py-2.5 text-left text-[0.84rem]">
+                              <span className="truncate font-semibold">{i.subject}</span>
+                              <InquiryStatus s={i.status} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Section>
+                  <Section title="거래처 정보">
+                    <KV cols={2} items={[["전화", c.phone || "—"], ["이메일", c.email || "—"], ["사업자번호", c.biz_no || "—"], ["주소", c.address || "—"], ["내부 메모", c.note || "—"]]} />
+                  </Section>
+                </>
+              )}
+              {tab === "accounts" && (
+                <Section title="포털 계정" sub="이 거래처 직원이 견적 요청·발주·진행 확인을 직접 하도록 계정을 발급합니다" right={(me?.role === "ceo" || me?.role === "office") && <CreateMemberButton customerId={c.id} customerName={c.name} label="계정 발급" />}>
+                  {d.accounts.length === 0 ? (
+                    <p className="text-[0.84rem] text-ink-3">발급된 계정이 없습니다.</p>
+                  ) : (
+                    <ul className="divide-y divide-line">
+                      {d.accounts.map((a) => (
+                        <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.84rem]">
+                          <span className="min-w-0">
+                            <b>{a.name}</b> {a.title} <span className="text-ink-3">· {a.email}</span>
+                            <span className="block text-[0.72rem] text-ink-3">
+                              최근 로그인 {a.last_login_at ? dt(a.last_login_at) : "없음"}
+                              {a.must_change_password && " · 임시 비밀번호 사용 중"}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            {!a.active && <Badge>비활성</Badge>}
+                            <ResetPasswordButton memberId={a.id} name={a.name} />
+                            <CmdButton name="member.update" args={{ memberId: a.id, expectedVersion: a.version, active: !a.active }} size="sm" variant="ghost" done={a.active ? "계정을 비활성화했습니다 (로그인 해제)." : "계정을 다시 활성화했습니다."}>
+                              {a.active ? "비활성화" : "활성화"}
+                            </CmdButton>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Section>
+              )}
+            </div>
+            {thread && (
+              <Drawer open onClose={() => setThread(null)} title="문의">
+                <InquiryThread id={thread} side="STAFF" />
+              </Drawer>
+            )}
+          </div>
+        );
+      }}
+    </Q>
+  );
+}

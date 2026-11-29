@@ -1,0 +1,91 @@
+"use client";
+/** 간단한 입력 명령용 대화상자 폼 (필드 정의 → 입력 → 명령 실행). 서버가 값을 다시 검증한다. */
+import { useState, type ReactNode } from "react";
+import { useCommand } from "@/lib/client/data";
+import { todayStr } from "@/lib/client/format";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { Button, ErrorBox, Field, Input, Select, Textarea, Toggle } from "@/components/ui/ui";
+
+export interface FieldDef {
+  k: string;
+  label: string;
+  type: "text" | "number" | "date" | "select" | "textarea" | "toggle" | "email";
+  options?: [string, string][];
+  optional?: boolean;
+  hint?: string;
+  today?: boolean;
+  initial?: string | number | boolean;
+}
+
+function initOf(fields: FieldDef[]): Record<string, string | boolean> {
+  return Object.fromEntries(fields.map((f) => [f.k, f.initial !== undefined ? (typeof f.initial === "boolean" ? f.initial : String(f.initial)) : f.type === "toggle" ? false : f.today ? todayStr() : f.type === "select" ? (f.options?.[0]?.[0] ?? "") : ""]));
+}
+
+export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string; onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState(() => initOf(fields));
+  async function go() {
+    const args: Record<string, unknown> = { ...fixed };
+    for (const f of fields) {
+      const x = v[f.k];
+      if (f.type === "toggle") args[f.k] = !!x;
+      else if (x === "" || x === undefined) {
+        if (!f.optional) args[f.k] = f.type === "number" ? undefined : "";
+      } else args[f.k] = f.type === "number" ? Number(x) : x;
+    }
+    const r = await cmd.run(name, args);
+    if (r !== null) {
+      setOpen(false);
+      setV(initOf(fields));
+      if (done) toast("ok", done);
+      onDone?.(r);
+    }
+  }
+  const fe = cmd.error?.fieldErrors ?? {};
+  return (
+    <>
+      <Button variant={variant} size={size} onClick={() => setOpen(true)} data-testid={testid}>
+        {button}
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={title}
+        footer={
+          <Button busy={cmd.busy} onClick={go} data-testid={testid ? `${testid}-ok` : undefined}>
+            {okLabel}
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {intro && <div className="text-[0.84rem] text-ink-2">{intro}</div>}
+          {fields.map((f) => {
+            const id = `cf-${name}-${f.k}`;
+            const val = v[f.k];
+            if (f.type === "toggle") return <Toggle key={f.k} id={id} checked={!!val} onChange={(x) => setV({ ...v, [f.k]: x })} label={f.label} />;
+            return (
+              <Field key={f.k} label={f.label} required={!f.optional} hint={f.hint} error={fe[f.k]} htmlFor={id}>
+                {f.type === "select" ? (
+                  <Select id={id} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })}>
+                    {f.options?.map(([k, t]) => (
+                      <option key={k} value={k}>
+                        {t}
+                      </option>
+                    ))}
+                  </Select>
+                ) : f.type === "textarea" ? (
+                  <Textarea id={id} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })} />
+                ) : (
+                  <Input id={id} type={f.type} inputMode={f.type === "number" ? "numeric" : undefined} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })} data-testid={testid ? `${testid}-${f.k}` : undefined} />
+                )}
+              </Field>
+            );
+          })}
+          <ErrorBox error={cmd.error} />
+        </div>
+      </Modal>
+    </>
+  );
+}

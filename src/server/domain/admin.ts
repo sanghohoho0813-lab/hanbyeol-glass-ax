@@ -67,11 +67,11 @@ export const resetPassword = command({ name: "member.resetPassword", roles: ["ce
 export const updateSettings = command({
   name: "settings.update",
   roles: ["ceo"],
-  args: v.obj({ companyName: v.opt(v.str({ min: 1, max: 80 })), quoteValidityDays: v.opt(v.int({ min: 3, max: 90, label: "견적 유효기간" })), followUpDays: v.opt(v.int({ min: 1, max: 30, label: "회신 독촉 기준일" })), practiceMode: v.opt(v.bool()), mergeWindowDays: v.opt(v.int({ min: 0, max: 30 })) }),
+  args: v.obj({ companyName: v.opt(v.str({ min: 1, max: 80 })), quoteValidityDays: v.opt(v.int({ min: 3, max: 90, label: "견적 유효기간" })), followUpDays: v.opt(v.int({ min: 1, max: 30, label: "회신 독촉 기준일" })), practiceMode: v.opt(v.bool()), mergeWindowDays: v.opt(v.int({ min: 0, max: 30 })), axOwner: v.opt(v.str({ max: 40, label: "AX Owner" })) }),
 }).run(async (cx, a) => {
   const c = await one<{ name: string; settings: Record<string, unknown> }>(cx.tx, `select name, settings from companies where id = $1 for update`, [cx.actor.companyId]);
   const next = { ...c.settings };
-  for (const k of ["quoteValidityDays", "followUpDays", "practiceMode", "mergeWindowDays"] as const) if (a[k] !== undefined) next[k] = a[k];
+  for (const k of ["quoteValidityDays", "followUpDays", "practiceMode", "mergeWindowDays", "axOwner"] as const) if (a[k] !== undefined) next[k] = a[k];
   await cx.tx.query(`update companies set name = $2, settings = $3, updated_at = now() where id = $1`, [cx.actor.companyId, a.companyName ?? c.name, JSON.stringify(next)]);
   await cx.audit("company", cx.actor.companyId, { name: c.name, settings: c.settings }, { name: a.companyName ?? c.name, settings: next });
   await cx.emit({ type: "SETTINGS_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: next });
@@ -89,10 +89,20 @@ export const updateFactoryConfig = command({
   for (const [group, vals] of Object.entries(a.patch)) {
     const g = merged[group];
     if (!g || typeof g !== "object" || Array.isArray(g)) throw new AppError("VALIDATION", `알 수 없는 설정 묶음: ${group}`);
+    const next: Record<string, unknown> = { ...(g as Record<string, unknown>) };
     for (const [k, val] of Object.entries(vals)) {
-      if (!(k in (g as Record<string, unknown>)) || typeof (g as Record<string, unknown>)[k] !== "number") throw new AppError("VALIDATION", `알 수 없는 설정: ${group}.${k}`);
+      // "하위.항목" 형식은 한 단계 아래 묶음(예: capacity.CUT.hoursPerDay, sizeLimits.TEMPER.maxLongMm)
+      const [sub, item] = k.includes(".") ? k.split(".", 2) : [null, k];
+      if (sub) {
+        const sg = next[sub];
+        if (!sg || typeof sg !== "object" || Array.isArray(sg) || typeof (sg as Record<string, unknown>)[item] !== "number") throw new AppError("VALIDATION", `알 수 없는 설정: ${group}.${k}`);
+        next[sub] = { ...(sg as Record<string, unknown>), [item]: val };
+      } else {
+        if (!(k in next) || typeof next[k] !== "number") throw new AppError("VALIDATION", `알 수 없는 설정: ${group}.${k}`);
+        next[k] = val;
+      }
     }
-    merged[group] = { ...(g as Record<string, unknown>), ...vals };
+    merged[group] = next;
   }
   const version = cur.version_no + 1;
   await cx.tx.query(`update factory_configs set active = false where active`);
@@ -105,7 +115,7 @@ export const updateFactoryConfig = command({
 export const updateCostParams = command({
   name: "config.cost",
   roles: ["ceo"],
-  args: v.obj({ patch: v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 40 }), groups: v.dflt(v.record(v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 20 }), { maxKeys: 10 }), {}), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
+  args: v.obj({ patch: v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 40 }), groups: v.dflt(v.record(v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 20 }), { maxKeys: 10 }), {}), costTableConfirmed: v.dflt(v.bool(), false), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
 }).run(async (cx, a) => {
   const cur = await one<{ params: Record<string, unknown>; version_no: number }>(cx.tx, `select params, version_no from cost_params where active order by version_no desc limit 1`, []);
   const merged: Record<string, unknown> = { ...(DEMO_COST_PARAMS as unknown as Record<string, unknown>), ...cur.params };
@@ -120,7 +130,7 @@ export const updateCostParams = command({
   }
   const version = cur.version_no + 1;
   await cx.tx.query(`update cost_params set active = false where active`);
-  await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: "MANUAL", params: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
+  await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: a.costTableConfirmed ? "COST_TABLE" : "MANUAL", params: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("cost_params", String(version), { version: cur.version_no }, { version, patch: a.patch, groups: a.groups, note: a.note });
   await cx.emit({ type: "COST_PARAMS_CHANGED", entityType: "cost_params", entityId: String(version), payload: { version } });
   return { version };

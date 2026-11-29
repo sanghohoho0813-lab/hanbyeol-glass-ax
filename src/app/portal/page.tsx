@@ -1,0 +1,146 @@
+"use client";
+/** 거래처 포털 홈 — 결정할 견적 · 진행 중 주문(단계) · 출하 · 진행 중 요청 */
+import { ArrowRight, Plus, Truck } from "lucide-react";
+import { useQuery } from "@/lib/client/data";
+import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
+import { ago, day, won } from "@/lib/client/format";
+import type { CustomerStage } from "@/lib/engine/progress";
+import { Q } from "@/components/common";
+import { Steps } from "@/components/portal/Steps";
+import { PortalLink, usePortal } from "@/components/shell/PortalShell";
+import { Badge, Card, Empty, cx } from "@/components/ui/ui";
+
+interface Home {
+  customer: { id: string; name: string };
+  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string }[];
+  quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; revision: number }[];
+  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
+  shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
+  openInquiries: number;
+  today: string;
+}
+
+export default function PortalHome() {
+  const q = useQuery<Home>("portal.home", {});
+  const { readOnly } = usePortal();
+  return (
+    <Q q={q} rows={8}>
+      {(d) => {
+        const toDecide = d.quotes.filter((x) => x.status === "SENT" && !x.expired);
+        const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status));
+        const pending = d.rfqs.filter((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status));
+        const declined = d.rfqs.filter((r) => r.status === "DECLINED");
+        return (
+          <div className="space-y-5">
+            <div className="rise flex flex-wrap items-end justify-between gap-3">
+              <h1 className="text-[1.6rem] font-extrabold tracking-tight">안녕하세요</h1>
+              {!readOnly && (
+                <PortalLink href="/portal/request" className="hov press inline-flex h-12 items-center gap-2 rounded-2xl bg-cta px-5 text-[0.95rem] font-bold text-white shadow-sm" testid="portal-new-request">
+                  <Plus size={18} aria-hidden /> 견적 요청하기
+                </PortalLink>
+              )}
+            </div>
+
+            {toDecide.length > 0 && (
+              <section aria-label="결정할 견적">
+                <h2 className="mb-2 text-[1rem] font-bold">견적이 도착했습니다 · {toDecide.length}건</h2>
+                <div className="grid gap-3 @2xl/main:grid-cols-2">
+                  {toDecide.map((x) => (
+                    <PortalLink key={x.id} href={`/portal/rfq/${x.rfq_id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border-2 border-[var(--t-active)]/40 bg-surface p-4" testid="portal-quote-card">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="num text-[0.78rem] font-bold text-ink-3">{x.case_no}</span>
+                        <Badge tone="theme">견적 확인 필요</Badge>
+                      </div>
+                      <p className="num mt-2 text-[1.5rem] font-extrabold">{won(x.total)}</p>
+                      <p className="text-[0.78rem] text-ink-3">
+                        부가세 포함 · 출하 가능 {day(x.ship_date)} · 유효 {day(x.valid_until)}까지
+                      </p>
+                      <span className="mt-2 inline-flex items-center gap-1 text-[0.84rem] font-semibold text-tink">
+                        확인하고 발주하기 <ArrowRight size={15} aria-hidden />
+                      </span>
+                    </PortalLink>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <section aria-label="진행 중 주문">
+              <h2 className="mb-2 text-[1rem] font-bold">진행 중 주문 · {active.length}건</h2>
+              {active.length === 0 ? (
+                <Card>
+                  <Empty title="진행 중인 주문이 없습니다." />
+                </Card>
+              ) : (
+                <div className="space-y-3">
+                  {active.map((o) => (
+                    <PortalLink key={o.id} href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="num text-[0.76rem] font-bold text-ink-3">{o.case_no}</p>
+                          <p className="truncate text-[0.98rem] font-bold">{o.site_name || "현장 미기재"}</p>
+                        </div>
+                        <div className="text-right">
+                          <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
+                          <p className="mt-1 text-[0.74rem] text-ink-3">출하 예정 {day(o.planned_ship_date ?? o.promised_date)}</p>
+                        </div>
+                      </div>
+                      <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />
+                    </PortalLink>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {d.shipments.length > 0 && (
+              <section aria-label="출하">
+                <h2 className="mb-2 text-[1rem] font-bold">출하 예정 · 운송 중</h2>
+                <Card>
+                  <ul className="divide-y divide-line">
+                    {d.shipments.map((s) => (
+                      <li key={s.id} className="flex items-center justify-between gap-2 px-4 py-3 text-[0.86rem]">
+                        <span className="inline-flex items-center gap-2">
+                          <Truck size={17} className="text-ink-3" aria-hidden />
+                          <span>
+                            <b>{s.case_no}</b> · {s.shipment_no}
+                            <span className="block text-[0.74rem] text-ink-3">{s.dispatched_at ? `출발 ${ago(s.dispatched_at)}${s.vehicle ? ` · ${s.vehicle}` : ""}` : `예정 ${day(s.planned_date)}`}</span>
+                          </span>
+                        </span>
+                        <Badge tone={s.status === "DISPATCHED" ? "warn" : "info"}>{s.status === "DISPATCHED" ? "운송 중" : "출하 예정"}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </section>
+            )}
+
+            {(pending.length > 0 || declined.length > 0) && (
+              <section aria-label="견적 요청">
+                <h2 className="mb-2 text-[1rem] font-bold">보낸 견적 요청</h2>
+                <Card>
+                  <ul className="divide-y divide-line">
+                    {[...pending, ...declined].map((r) => (
+                      <li key={r.id}>
+                        <PortalLink href={`/portal/rfq/${r.id}`} className="hov hov-row flex items-center justify-between gap-2 px-4 py-3 text-[0.86rem]">
+                          <span className="min-w-0">
+                            <span className="num font-bold">{r.case_no}</span> · {r.site_name || "현장 미기재"}
+                            <span className="block text-[0.74rem] text-ink-3">{ago(r.created_at)} 요청</span>
+                          </span>
+                          <Badge tone={r.status === "DECLINED" ? "bad" : "info"}>{r.label}</Badge>
+                        </PortalLink>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </section>
+            )}
+            {d.openInquiries > 0 && (
+              <PortalLink href="/portal/inquiries" className={cx("hov block rounded-2xl border border-line bg-surface px-4 py-3 text-[0.86rem] font-semibold")}>
+                진행 중인 문의 {d.openInquiries}건 →
+              </PortalLink>
+            )}
+          </div>
+        );
+      }}
+    </Q>
+  );
+}

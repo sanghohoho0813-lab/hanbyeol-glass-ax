@@ -150,6 +150,21 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       });
       return;
     }
+    case "REWORK_CLOSED": {
+      // 같은 주문의 재작업이 모두 끝났을 때 품질·재작업 증거에 결과를 기록 (예상 vs 실제 비용)
+      const orderId = String(p.orderId ?? "");
+      const left = (await tx.query<{ n: number }>(`select count(*)::int as n from rework_orders where order_id = $1 and status in ('OPEN','IN_PROGRESS')`, [orderId]))[0]?.n ?? 0;
+      if (left > 0) return;
+      const rows = await tx.query<{ qty: number; status: string; decision: string; est_cost: number; actual_cost: number | null }>(`select qty, status, decision, est_cost, actual_cost from rework_orders where order_id = $1`, [orderId]);
+      const done = rows.filter((x) => x.status === "DONE");
+      const est = rows.reduce((s, x) => s + x.est_cost, 0);
+      const act = done.reduce((s, x) => s + (x.actual_cost ?? x.est_cost), 0);
+      const result = `재작업 종료 · 완료 ${done.reduce((s, x) => s + x.qty, 0)}장${rows.length > done.length ? ` · 취소 ${rows.length - done.length}건` : ""} · 비용 ${act.toLocaleString()}원 (예상 ${est.toLocaleString()}원${done.some((x) => x.actual_cost === null) ? ", 일부 실제 비용 미기록" : ""})`;
+      const open = await tx.query<{ id: string }>(`select id from proof_events where event_type = 'QUALITY_REWORK' and case_no is not distinct from $1 and status = 'OPEN'`, [e.case_no]);
+      for (const pr of open)
+        await tx.query(`update proof_events set result = $2, status = 'RESULT_CONFIRMED', result_confirmed_at = $3, kpi = kpi || $4::jsonb, evidence_class = $5 where id = $1`, [pr.id, result, new Date(e.created_at).toISOString(), JSON.stringify({ reworkEstCost: est, reworkActualCost: act }), evidenceClassOf(e.data_class, true)]);
+      return;
+    }
     case "ORDER_CLOSED":
     case "CLOSEOUT_RECOMPUTED": {
       const est = Number(p.estCost ?? 0);

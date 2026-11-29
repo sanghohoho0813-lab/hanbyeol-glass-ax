@@ -808,6 +808,14 @@ create table if not exists error_log (
 )
 `,
   },
+  {
+    // 원가 설정 출처에 '실제 원가표 확인(COST_TABLE)' 추가 — 수기 수정(MANUAL)과 구분
+    name: "002_cost_source",
+    sql: `
+alter table cost_params drop constraint if exists cost_params_source_check;
+alter table cost_params add constraint cost_params_source_check check (source in ('DEMO_DEFAULT','MANUAL','COST_TABLE','CALIBRATION'))
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */

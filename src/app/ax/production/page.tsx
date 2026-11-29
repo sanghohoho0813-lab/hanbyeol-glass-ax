@@ -1,0 +1,377 @@
+"use client";
+/** 생산계획 — 계획 전 주문 묶기(통합 생산) · 원판·잔재 배치 계획 · 작업 지시 · 강화로 대기 · 공정 부하 · 긴급 주문 영향 미리보기 */
+import Link from "next/link";
+import { Suspense, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { CalendarClock, Flame, Layers, RefreshCw, Zap } from "lucide-react";
+import { useCommand, useQuery } from "@/lib/client/data";
+import { useSession } from "@/lib/client/session";
+import { ORDER_STATUS_LABEL, ORDER_TONE, PLAN_STATUS, STAGE_LABEL } from "@/lib/client/labels";
+import { day, pct } from "@/lib/client/format";
+import { CaseNo, Q, SB, Section } from "@/components/common";
+import { CmdButton, ReasonButton } from "@/components/actions";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
+
+interface Board {
+  today: string;
+  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
+  plans: { id: string; plan_no: string; material_id: string; status: string; metrics: { newSheets: number; remnantsUsed: number; utilization: number; pieces: number; shortageSheets: number }; baseline_metrics: { newSheets: number; utilization: number } | null; order_ids: string[]; planned_date: string | null; version: number; cut_at: string | null }[];
+  loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; utilization: number; cycle_sec: number; version: number; plan_status: string; plan_no: string }[];
+  rework: { id: string; case_no: string; qty: number; status: string }[];
+  capacity: Record<string, number>;
+  loadByStage: Record<string, { day: string; sec: number }[]>;
+  mergeGroups: { materialId: string; orderIds: string[]; pieces: number }[];
+  configStatus: string;
+}
+
+export default function ProductionPage() {
+  return (
+    <Suspense>
+      <Production />
+    </Suspense>
+  );
+}
+
+function Production() {
+  const q = useQuery<Board>("prod.board", {});
+  const sp = useSearchParams();
+  const router = useRouter();
+  const { me } = useSession();
+  const canPlan = me?.role === "ceo" || me?.role === "production";
+  const rush = sp.get("rush");
+  return (
+    <div>
+      <PageHead
+        title="생산계획"
+        sub="발주 확정 주문을 재질별로 묶어 원판·잔재 배치와 강화로 적재를 계산하고, 유한용량 일정으로 출하일을 다시 계산합니다."
+        right={
+          <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done="전체 일정을 다시 계산했습니다.">
+            일정 다시 계산
+          </CmdButton>
+        }
+      />
+      <Q q={q} rows={8}>
+        {(d) => (
+          <div className="space-y-5">
+            <PlanBuilder d={d} canPlan={canPlan} />
+            <div className="grid gap-5 @5xl/main:grid-cols-2">
+              <PlansCard d={d} canPlan={canPlan} />
+              <FurnaceQueue d={d} canPlan={canPlan} />
+            </div>
+            <LoadChart d={d} />
+            <OrdersCard d={d} onRush={(id) => router.replace(`/ax/production?rush=${id}`)} />
+          </div>
+        )}
+      </Q>
+      {rush && <RushModal orderId={rush} onClose={() => router.replace("/ax/production")} order={q.data?.orders.find((o) => o.id === rush)} />}
+    </div>
+  );
+}
+
+function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const router = useRouter();
+  const pending = d.orders.filter((o) => o.toPlan > 0 && o.status !== "ON_HOLD");
+  const [sel, setSel] = useState<string[]>([]);
+  const [useRem, setUseRem] = useState(true);
+  async function build(ids: string[]) {
+    const r = await cmd.run<{ plans: { planId: string; planNo: string; materialId: string; sheets: number; baselineSheets: number; remnantsUsed: number; utilization: number; baselineUtilization: number; shortage: number }[] }>("plan.build", { orderIds: ids, useRemnants: useRem });
+    if (r) {
+      setSel([]);
+      toast("ok", `생산계획 ${r.plans.length}건: ${r.plans.map((p) => `${p.materialId} 원판 ${p.sheets}장(일반 방식 ${p.baselineSheets}장)`).join(", ")}`);
+      if (r.plans.length === 1) router.push(`/ax/production/plans/${r.plans[0].planId}`);
+    }
+  }
+  const matsOf = (o: Board["orders"][number]) => [...new Set(o.lines.flatMap((l) => l.spec.plies.map((p) => p.materialId)))];
+  return (
+    <Section title="계획 전 주문" sub={`재단할 조각이 남은 주문 ${pending.length}건 · 같은 재질을 함께 선택하면 한 번에 배치합니다`} tour="prod-merge" testid="plan-builder">
+      {d.mergeGroups.length > 0 && (
+        <div className="mb-4 grid gap-2 @3xl/main:grid-cols-2">
+          {d.mergeGroups.map((g) => (
+            <div key={g.materialId} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--t-chart-2)]/40 bg-[color-mix(in_srgb,var(--t-chart-2)_8%,white)] p-3">
+              <div className="min-w-0">
+                <p className="text-[0.88rem] font-bold">
+                  <Layers size={15} className="mr-1 inline" aria-hidden />
+                  {g.materialId} 통합 생산 후보 · 주문 {g.orderIds.length}건 · {g.pieces}조각
+                </p>
+                <p className="truncate text-[0.74rem] text-ink-3">{g.orderIds.map((id) => d.orders.find((o) => o.id === id)?.case_no).join(", ")}</p>
+              </div>
+              {canPlan && (
+                <Button size="sm" busy={cmd.busy} onClick={() => build(g.orderIds)} data-testid={`merge-build-${g.materialId}`}>
+                  함께 계획
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {pending.length === 0 ? (
+        <Empty title="계획할 주문이 없습니다." />
+      ) : (
+        <>
+          <ul className="divide-y divide-line rounded-2xl border border-line">
+            {pending.map((o) => (
+              <li key={o.id} className="flex items-center gap-3 px-3 py-2.5">
+                {canPlan && <input type="checkbox" className="h-5 w-5 shrink-0" checked={sel.includes(o.id)} onChange={(e) => setSel(e.target.checked ? [...sel, o.id] : sel.filter((x) => x !== o.id))} aria-label={`${o.case_no} 선택`} />}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[0.88rem] font-semibold">
+                    <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
+                  </p>
+                  <p className="text-[0.74rem] text-ink-3">
+                    {matsOf(o).join(" · ")} · 재단 남음 {o.toPlan}조각 · 약속 {day(o.promised_date)}
+                  </p>
+                </div>
+                {o.late && <Badge tone="bad">지연 위험</Badge>}
+                {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
+              </li>
+            ))}
+          </ul>
+          {canPlan && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <Toggle checked={useRem} onChange={setUseRem} label="재고 잔재 먼저 사용" id="use-rem" />
+              <Button busy={cmd.busy} disabled={!sel.length} onClick={() => build(sel)} data-testid="plan-build">
+                선택 {sel.length}건으로 생산계획 만들기
+              </Button>
+            </div>
+          )}
+          <ErrorBox error={cmd.error} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
+  const [tab, setTab] = useState<"open" | "cut">("open");
+  const list = d.plans.filter((p) => (tab === "open" ? ["PLANNED", "RELEASED"].includes(p.status) : p.status === "CUT"));
+  return (
+    <Section title="재단 계획" sub="계획 → 작업 지시(원판 부족 확인) → 재단 완료(원판 소비·잔재 생성)" right={<Tabs value={tab} onChange={setTab} items={[{ id: "open", label: "진행", count: d.plans.filter((p) => ["PLANNED", "RELEASED"].includes(p.status)).length }, { id: "cut", label: "최근 완료" }]} />}>
+      {list.length === 0 ? (
+        <Empty title={tab === "open" ? "진행 중인 계획이 없습니다." : "최근 14일 완료 기록이 없습니다."} />
+      ) : (
+        <ul className="space-y-2">
+          {list.map((p) => (
+            <li key={p.id} className="rounded-2xl border border-line p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Link href={`/ax/production/plans/${p.id}`} className="font-bold hover:underline" data-testid="plan-link">
+                  {p.plan_no} <span className="font-normal text-ink-3">· {p.material_id}</span>
+                </Link>
+                <SB map={PLAN_STATUS} v={p.status} />
+              </div>
+              <p className="num mt-1 text-[0.8rem] text-ink-2">
+                원판 {p.metrics.newSheets}장{p.baseline_metrics && <span className="text-ink-3"> (일반 방식 {p.baseline_metrics.newSheets}장)</span>} · 잔재 {p.metrics.remnantsUsed}장 · 사용률 {pct(p.metrics.utilization)} · 주문 {p.order_ids.length}건
+                {p.metrics.shortageSheets > 0 && <b className="text-bad"> · 원판 부족 {p.metrics.shortageSheets}장</b>}
+              </p>
+              {canPlan && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {p.status === "PLANNED" && (
+                    <CmdButton name="plan.release" args={{ planId: p.id, expectedVersion: p.version }} size="sm" variant="primary" done="작업 지시했습니다." testid="plan-release">
+                      작업 지시
+                    </CmdButton>
+                  )}
+                  {p.status === "RELEASED" && (
+                    <Link href={`/ax/production/plans/${p.id}#cut`} className="hov press inline-flex h-9 items-center rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white">
+                      재단 완료 기록
+                    </Link>
+                  )}
+                  {["PLANNED", "RELEASED"].includes(p.status) && (
+                    <ReasonButton name="plan.cancel" args={{ planId: p.id, expectedVersion: p.version }} title="계획 취소" label="취소 사유" body="예약한 원판·잔재가 풀리고 주문은 다시 '계획 전'이 됩니다." size="sm" variant="ghost" done="계획을 취소했습니다.">
+                      취소
+                    </ReasonButton>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
+  const waiting = d.loads.filter((l) => l.status === "PLANNED");
+  const ready = waiting.filter((l) => l.plan_status === "CUT");
+  return (
+    <Section title="강화로 대기" sub={`재단이 끝난 로드 ${ready.length}회 · 재단 전 예약 ${waiting.length - ready.length}회`} tour="furnace-queue">
+      {waiting.length === 0 ? (
+        <Empty title="대기 중인 강화로 작업이 없습니다." />
+      ) : (
+        <ul className="space-y-2">
+          {waiting.slice(0, 12).map((l) => (
+            <li key={l.id} className={cx("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-line opacity-70")}>
+              <div className="min-w-0 text-[0.82rem]">
+                <p className="font-semibold">
+                  <Flame size={14} className="mr-1 inline text-[#c0622f]" aria-hidden />
+                  {l.load_no} · {l.process === "HS" ? "배강도" : "강화"} {l.thickness_mm}mm{l.coated ? " 코팅" : ""}
+                </p>
+                <p className="num text-[0.72rem] text-ink-3">
+                  {l.plan_no} · 바닥 {pct(l.utilization, 0)} · {Math.round(l.cycle_sec / 60)}분 · {day(l.planned_date)}
+                </p>
+              </div>
+              {canPlan && l.plan_status === "CUT" ? (
+                <CmdButton name="load.done" args={{ loadId: l.id, expectedVersion: l.version }} size="sm" variant="primary" done={`${l.load_no} 강화 완료`} testid="load-done">
+                  강화 완료
+                </CmdButton>
+              ) : (
+                <Badge>재단 대기</Badge>
+              )}
+            </li>
+          ))}
+          {waiting.length > 12 && <p className="text-[0.76rem] text-ink-3">외 {waiting.length - 12}회</p>}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function LoadChart({ d }: { d: Board }) {
+  const stages = Object.keys(d.loadByStage);
+  const days = d.loadByStage[stages[0]]?.map((x) => x.day) ?? [];
+  return (
+    <Card className="p-5">
+      <div className="mb-3">
+        <h2 className="text-[1.02rem] font-bold">공정별 부하 (앞으로 15근무일)</h2>
+        <p className="text-[0.78rem] text-ink-3">하루 가용시간 대비 계획 작업시간 · 100% 넘으면 병목 · 제조조건 {d.configStatus === "CONFIRMED" ? "공장 확인값" : "가설값"} 기준</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="min-w-[720px] border-separate border-spacing-1 text-[0.7rem]">
+          <thead>
+            <tr>
+              <th className="w-16 text-left font-semibold text-ink-3">공정</th>
+              {days.map((x) => (
+                <th key={x} className="num font-semibold text-ink-3">
+                  {x.slice(5).replace("-", "/")}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {stages.map((s) => (
+              <tr key={s}>
+                <td className="font-semibold text-ink-2">{STAGE_LABEL[s] ?? s}</td>
+                {d.loadByStage[s].map((x) => {
+                  const r = d.capacity[s] ? x.sec / d.capacity[s] : 0;
+                  return (
+                    <td key={x.day} title={`${STAGE_LABEL[s]} ${x.day}: ${Math.round(x.sec / 60)}분 / ${Math.round((d.capacity[s] ?? 0) / 60)}분`} className={cx("num h-8 min-w-9 rounded-md text-center font-semibold", r === 0 ? "bg-[#f1f3f5] text-ink-3" : r < 0.6 ? "bg-[#dfeee6] text-ok" : r < 1 ? "bg-warn-soft text-warn" : "bg-bad text-white")}>
+                      {r === 0 ? "" : `${Math.round(r * 100)}`}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
+  const rows = useMemo(() => [...d.orders].sort((a, b) => (a.promised_date ?? "9") < (b.promised_date ?? "9") ? -1 : 1), [d.orders]);
+  return (
+    <Section title="진행 주문 일정" sub="약속 출하일 순 · 계획 출하일은 유한용량 일정 계산 결과">
+      {rows.length === 0 ? (
+        <Empty title="진행 중인 주문이 없습니다." />
+      ) : (
+        <div className="-mx-5 overflow-x-auto border-t border-line">
+          <table className="tbl min-w-[720px]">
+            <thead>
+              <tr>
+                <th>사건</th>
+                <th>거래처</th>
+                <th>상태</th>
+                <th>약속</th>
+                <th>계획 출하</th>
+                <th className="text-right">우선</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((o) => (
+                <tr key={o.id} className="hov-row">
+                  <td>
+                    <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} />
+                  </td>
+                  <td className="max-w-[200px] truncate font-semibold">{o.customer_name}</td>
+                  <td>
+                    <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
+                  </td>
+                  <td className="num">{day(o.promised_date)}</td>
+                  <td className={cx("num", o.late && "font-bold text-bad")}>{day(o.planned_ship_date)}</td>
+                  <td className="num text-right">{o.priority}</td>
+                  <td className="text-right">
+                    {!["READY_TO_SHIP", "PARTIALLY_SHIPPED", "ON_HOLD"].includes(o.status) && (
+                      <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => onRush(o.id)} data-testid="rush-preview">
+                        긴급 처리 영향
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () => void; order?: Board["orders"][number] }) {
+  const q = useQuery<{ before?: { shipDate: string; lateDays: number }; after?: { shipDate: string; lateDays: number }; impacts: { id: string; caseNo: string; label: string; due?: string; before: string; after: string; slipDays: number; becameLate: boolean }[] }>("schedule.rushPreview", { orderId });
+  const slipped = (q.data?.impacts ?? []).filter((i) => i.slipDays > 0);
+  return (
+    <Modal open onClose={onClose} title={`긴급 처리 미리보기 ${order ? `· ${order.case_no}` : ""}`} wide testid="rush-modal">
+      {q.loading ? (
+        <LoadingBlock rows={4} />
+      ) : q.error ? (
+        <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      ) : (
+        <div className="space-y-4">
+          <p className="text-[0.84rem] text-ink-3">저장하지 않고 계산만 합니다. 이 주문을 우선순위 0(최우선)으로 올리면:</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-2xl border border-line p-3">
+              <p className="text-[0.74rem] text-ink-3">현재 계획</p>
+              <p className="num text-[1.2rem] font-extrabold">{day(q.data?.before?.shipDate ?? null)}</p>
+            </div>
+            <div className="rounded-2xl border border-ok/30 bg-ok-soft p-3">
+              <p className="text-[0.74rem] text-ink-3">최우선 처리 시</p>
+              <p className="num text-[1.2rem] font-extrabold text-ok">{day(q.data?.after?.shipDate ?? null)}</p>
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-[0.86rem] font-bold">
+              <CalendarClock size={16} className="mr-1 inline" aria-hidden />
+              다른 주문 영향 ({slipped.length}건 늦어짐)
+            </p>
+            {slipped.length === 0 ? (
+              <Notice tone="ok">다른 주문의 출하일 변화가 없습니다.</Notice>
+            ) : (
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {slipped.map((i) => (
+                  <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.82rem]">
+                    <span>
+                      <b>{i.caseNo}</b> {i.label}
+                    </span>
+                    <span className="num">
+                      {day(i.before)} → <b className={i.becameLate ? "text-bad" : "text-warn"}>{day(i.after)}</b> ({i.slipDays}일){i.becameLate && <Badge tone="bad" className="ml-1">약속일 초과</Badge>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {order && (
+            <div className="flex justify-end">
+              <ReasonButton name="order.setPriority" args={{ orderId, expectedVersion: order.version, priority: 0 }} title="최우선으로 변경" label="사유 (거래처 요청 등)" variant="primary" done="최우선으로 바꾸고 일정을 다시 계산했습니다." onDone={onClose} testid="rush-apply">
+                최우선으로 적용
+              </ReasonButton>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
