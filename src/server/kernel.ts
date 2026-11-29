@@ -188,6 +188,8 @@ export async function updateVersioned<T = Record<string, unknown>>(tx: Tx, table
 export function toParam(v: unknown): unknown {
   if (v === undefined) return null;
   if (v instanceof Date) return v.toISOString();
+  // 파일 내용(bytea)은 그대로 — Buffer도 Uint8Array (JSON 문자열로 바꾸면 저장 실패)
+  if (v instanceof Uint8Array) return v;
   if (v !== null && typeof v === "object") return JSON.stringify(v);
   return v;
 }

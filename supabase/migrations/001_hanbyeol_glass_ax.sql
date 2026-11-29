@@ -1,0 +1,1395 @@
+-- HANBYEOL GLASS AX — 전체 스키마 · 행 보안(RLS) · 역할(hb_app)
+-- 생성: npm run db:sql (src/server/migrations.ts 기준, 직접 수정 금지)
+-- 멱등: 여러 번 실행해도 안전 (create if not exists · drop policy if exists)
+
+-- 001_core
+create table if not exists system_meta (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists companies (
+  id text primary key,
+  company_id text generated always as (id) stored,
+  name text not null,
+  biz_no text not null default '',
+  info jsonb not null default '{}'::jsonb,
+  settings jsonb not null default '{}'::jsonb,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists customers (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text generated always as (id) stored,
+  code text not null,
+  name text not null,
+  segment text not null default 'ETC' check (segment in ('WINDOW','CONSTRUCTION','INTERIOR','INSTALLER','DISTRIBUTOR','ETC')),
+  biz_no text not null default '',
+  phone text not null default '',
+  email text not null default '',
+  address text not null default '',
+  region text not null default '',
+  grade text not null default 'B',
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','PROSPECT','INACTIVE')),
+  payment_terms_days integer not null default 30,
+  owner_member_id text,
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, code)
+);
+
+create table if not exists customer_contacts (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id) on delete cascade,
+  name text not null,
+  phone text not null default '',
+  email text not null default '',
+  position text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists members (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  email text not null unique,
+  name text not null,
+  title text not null default '',
+  role text not null check (role in ('ceo','office','production','customer')),
+  customer_id text references customers(id),
+  password_hash text not null,
+  active boolean not null default true,
+  must_change_password boolean not null default false,
+  failed_logins integer not null default 0,
+  locked_until timestamptz,
+  last_login_at timestamptz,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((role = 'customer') = (customer_id is not null))
+);
+
+create index if not exists members_company on members(company_id);
+
+create table if not exists sessions (
+  token_hash text primary key,
+  member_id text not null references members(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  last_seen_at timestamptz not null default now(),
+  user_agent text not null default ''
+);
+
+create index if not exists sessions_member on sessions(member_id);
+
+create table if not exists counters (
+  company_id text not null references companies(id) on delete cascade,
+  key text not null,
+  value integer not null default 0,
+  primary key (company_id, key)
+);
+
+create table if not exists materials (
+  id text not null,
+  company_id text not null references companies(id) on delete cascade,
+  code text not null,
+  name text not null,
+  base text not null,
+  thickness_mm integer not null check (thickness_mm > 0),
+  coated boolean not null default false,
+  active boolean not null default true,
+  primary key (company_id, id)
+);
+
+create table if not exists sheet_skus (
+  id text not null,
+  company_id text not null references companies(id) on delete cascade,
+  material_id text not null,
+  width_mm integer not null check (width_mm > 0),
+  height_mm integer not null check (height_mm > 0),
+  unit_cost integer not null check (unit_cost >= 0),
+  active boolean not null default true,
+  primary key (company_id, id),
+  foreign key (company_id, material_id) references materials(company_id, id)
+);
+
+create table if not exists factory_configs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  version_no integer not null,
+  status text not null check (status in ('HYPOTHESIS','CONFIRMED')),
+  config jsonb not null,
+  active boolean not null default false,
+  note text not null default '',
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, version_no)
+);
+
+create table if not exists cost_params (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  version_no integer not null,
+  source text not null check (source in ('DEMO_DEFAULT','MANUAL','CALIBRATION')),
+  params jsonb not null,
+  active boolean not null default false,
+  note text not null default '',
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, version_no)
+);
+
+create table if not exists equipment (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  code text not null,
+  name text not null,
+  stage text not null,
+  spec jsonb not null default '{}'::jsonb,
+  status text not null default 'ACTIVE',
+  config_status text not null default 'HYPOTHESIS' check (config_status in ('HYPOTHESIS','CONFIRMED')),
+  external_ref text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists equipment_events (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  equipment_id text not null references equipment(id) on delete cascade,
+  at timestamptz not null,
+  kind text not null,
+  payload jsonb not null default '{}'::jsonb,
+  source text not null default 'MANUAL'
+);
+
+create table if not exists sheet_lots (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  lot_no text not null,
+  supplier text not null default '',
+  received_on text not null check (received_on is null or received_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  qty_received integer not null check (qty_received > 0),
+  unit_cost integer not null check (unit_cost >= 0),
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now(),
+  unique (company_id, lot_no),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+
+create table if not exists inventory_moves (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  lot_id text references sheet_lots(id),
+  kind text not null check (kind in ('RECEIPT','RESERVE','RELEASE','CONSUME','ADJUST')),
+  d_on_hand integer not null,
+  d_reserved integer not null,
+  ref_type text not null default '',
+  ref_id text not null default '',
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now(),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+
+create index if not exists inventory_moves_sku on inventory_moves(company_id, sku_id);
+
+create table if not exists remnants (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  material_id text not null,
+  width_mm integer not null check (width_mm > 0),
+  height_mm integer not null check (height_mm > 0),
+  status text not null default 'AVAILABLE' check (status in ('AVAILABLE','RESERVED','CONSUMED','SCRAPPED')),
+  source_plan_id text,
+  reserved_plan_id text,
+  location text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (status <> 'RESERVED' or reserved_plan_id is not null),
+  check (status <> 'AVAILABLE' or reserved_plan_id is null)
+);
+
+create index if not exists remnants_mat on remnants(company_id, material_id, status);
+
+create table if not exists rfqs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  case_no text not null,
+  customer_id text not null references customers(id),
+  channel text not null check (channel in ('PORTAL','PHONE','EMAIL','KAKAO','VISIT','FAX')),
+  status text not null check (status in ('SUBMITTED','IN_REVIEW','QUOTED','CHANGE_REQUESTED','CONVERTED','DECLINED','WITHDRAWN','EXPIRED')),
+  site_name text not null default '',
+  ship_to text not null default '',
+  requested_date text check (requested_date is null or requested_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  target_price integer check (target_price is null or target_price > 0),
+  raw_price jsonb not null default '{}'::jsonb,
+  include_delivery boolean not null default true,
+  note text not null default '',
+  decline_reason text not null default '',
+  submitted_by text references members(id),
+  client_key text,
+  source_order_id text,
+  assignee_member_id text,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, case_no),
+  unique (company_id, client_key)
+);
+
+create index if not exists rfqs_customer on rfqs(company_id, customer_id);
+
+create table if not exists rfq_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  rfq_id text not null references rfqs(id) on delete cascade,
+  customer_id text not null references customers(id),
+  line_no integer not null,
+  label text not null default '',
+  kind text not null check (kind in ('TEMPERED','HEAT_STRENGTHENED','LAMINATED')),
+  plies jsonb not null,
+  interlayer text,
+  width_mm integer not null,
+  height_mm integer not null,
+  qty integer not null,
+  edge text not null check (edge in ('SEAMED','FLAT_POLISH','PENCIL_POLISH')),
+  holes jsonb not null default '[]'::jsonb,
+  notches integer not null default 0,
+  cutouts integer not null default 0,
+  rotation_allowed boolean not null default true,
+  note text not null default '',
+  unique (rfq_id, line_no)
+);
+
+create table if not exists quotes (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  rfq_id text not null references rfqs(id),
+  case_no text not null,
+  customer_id text not null references customers(id),
+  revision integer not null,
+  status text not null check (status in ('DRAFT','APPROVED','SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED','SUPERSEDED','VOID')),
+  valid_until text check (valid_until is null or valid_until ~ '^\d{4}-\d{2}-\d{2}$'),
+  ship_date text check (ship_date is null or ship_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  supply_amount integer not null default 0,
+  vat integer not null default 0,
+  total integer not null default 0,
+  terms text not null default '',
+  customer_note text not null default '',
+  basis text not null default 'STANDALONE',
+  created_by text,
+  approved_by text,
+  approved_at timestamptz,
+  sent_at timestamptz,
+  decided_at timestamptz,
+  decided_by text,
+  decision_note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (rfq_id, revision)
+);
+
+create index if not exists quotes_customer on quotes(company_id, customer_id);
+
+create table if not exists quote_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  quote_id text not null references quotes(id) on delete cascade,
+  customer_id text not null references customers(id),
+  rfq_line_id text not null references rfq_lines(id),
+  line_no integer not null,
+  description text not null,
+  qty integer not null,
+  area_m2 double precision not null,
+  unit_price integer not null,
+  amount integer not null
+);
+
+create table if not exists quote_costings (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  quote_id text not null unique references quotes(id) on delete cascade,
+  engine_version text not null,
+  input_digest text not null,
+  factory_config_version integer not null,
+  cost_params_version integer not null,
+  input jsonb not null,
+  result jsonb not null,
+  verdict text not null check (verdict in ('RECOMMEND','CONDITIONAL','REVIEW','BLOCKED')),
+  est_cost integer not null,
+  est_margin_rate double precision not null,
+  recommended_price integer not null,
+  floor_price integer not null,
+  override jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  case_no text not null,
+  quote_id text not null unique references quotes(id),
+  rfq_id text not null references rfqs(id),
+  customer_id text not null references customers(id),
+  po_no text not null default '',
+  status text not null check (status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP','PARTIALLY_SHIPPED','SHIPPED','CLOSED','ON_HOLD','CANCELLED')),
+  customer_stage text not null default 'ORDER_CONFIRMED',
+  priority integer not null default 5,
+  promised_date text check (promised_date is null or promised_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  planned_ship_date text check (planned_ship_date is null or planned_ship_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  site_name text not null default '',
+  ship_to text not null default '',
+  supply_amount integer not null,
+  vat integer not null,
+  total integer not null,
+  note text not null default '',
+  confirmed_at timestamptz not null default now(),
+  confirmed_by text,
+  hold_reason text not null default '',
+  status_before_hold text,
+  cancel_reason text not null default '',
+  cancelled_at timestamptz,
+  cancelled_by text,
+  status_before_cancel text,
+  cancel_requested boolean not null default false,
+  amend_count integer not null default 0,
+  closed_at timestamptz,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, case_no)
+);
+
+create index if not exists orders_customer on orders(company_id, customer_id);
+
+create index if not exists orders_status on orders(company_id, status);
+
+create table if not exists order_lines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id) on delete cascade,
+  customer_id text not null references customers(id),
+  quote_line_id text not null references quote_lines(id),
+  rfq_line_id text not null references rfq_lines(id),
+  line_no integer not null,
+  description text not null,
+  spec jsonb not null,
+  qty integer not null check (qty > 0),
+  unit_price integer not null,
+  amount integer not null,
+  cut_qty integer not null default 0,
+  tempered_qty integer not null default 0,
+  laminated_qty integer not null default 0,
+  passed_qty integer not null default 0,
+  failed_qty integer not null default 0,
+  shipped_qty integer not null default 0,
+  unique (order_id, line_no),
+  check (shipped_qty <= passed_qty)
+);
+
+create table if not exists cut_plans (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  plan_no text not null,
+  material_id text not null,
+  status text not null check (status in ('PLANNED','RELEASED','CUT','CANCELLED')),
+  algorithm text not null,
+  engine_version text not null,
+  layout jsonb not null,
+  metrics jsonb not null,
+  baseline_metrics jsonb,
+  order_ids jsonb not null default '[]'::jsonb,
+  planned_date text check (planned_date is null or planned_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now(),
+  released_at timestamptz,
+  cut_at timestamptz,
+  cancelled_at timestamptz,
+  version integer not null default 1,
+  unique (company_id, plan_no)
+);
+
+create table if not exists cut_plan_items (
+  cut_plan_id text not null references cut_plans(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  order_line_id text not null references order_lines(id),
+  pieces integer not null,
+  primary key (cut_plan_id, order_line_id)
+);
+
+create table if not exists furnace_loads (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  load_no text not null,
+  cut_plan_id text references cut_plans(id),
+  process text not null check (process in ('TEMPER','HS')),
+  thickness_mm integer not null,
+  coated boolean not null,
+  status text not null check (status in ('PLANNED','DONE','CANCELLED')),
+  planned_date text check (planned_date is null or planned_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  layout jsonb not null,
+  utilization double precision not null,
+  cycle_sec integer not null,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_at timestamptz not null default now(),
+  done_at timestamptz,
+  version integer not null default 1,
+  unique (company_id, load_no)
+);
+
+create table if not exists furnace_load_items (
+  load_id text not null references furnace_loads(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  order_line_id text not null references order_lines(id),
+  pieces integer not null,
+  primary key (load_id, order_line_id)
+);
+
+create table if not exists production_jobs (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id) on delete cascade,
+  stage text not null,
+  seq integer not null,
+  planned_start text check (planned_start is null or planned_start ~ '^\d{4}-\d{2}-\d{2}$'),
+  planned_end text check (planned_end is null or planned_end ~ '^\d{4}-\d{2}-\d{2}$'),
+  work_sec integer not null,
+  status text not null default 'PLANNED' check (status in ('PLANNED','IN_PROGRESS','DONE','CANCELLED')),
+  updated_at timestamptz not null default now(),
+  unique (order_id, stage)
+);
+
+create table if not exists production_results (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  stage text not null,
+  lines jsonb not null,
+  sheets_used jsonb not null default '[]'::jsonb,
+  remnants_used jsonb not null default '[]'::jsonb,
+  remnants_created jsonb not null default '[]'::jsonb,
+  work_minutes integer not null default 0,
+  cut_plan_id text,
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUPERSEDED','VOID')),
+  corrects_id text references production_results(id),
+  correction_reason text not null default '',
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  recorded_by text,
+  recorded_at timestamptz not null default now()
+);
+
+create index if not exists production_results_order on production_results(company_id, order_id);
+
+create table if not exists inspections (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  lines jsonb not null,
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUPERSEDED','VOID')),
+  corrects_id text references inspections(id),
+  correction_reason text not null default '',
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  inspector text,
+  inspected_at timestamptz not null default now()
+);
+
+create table if not exists rework_orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  order_line_id text not null references order_lines(id),
+  inspection_id text references inspections(id),
+  qty integer not null check (qty > 0),
+  defect_type text not null,
+  cause text not null,
+  decision text not null default 'REMAKE' check (decision in ('REMAKE','REPAIR','SCRAP')),
+  est_cost integer not null default 0,
+  actual_cost integer,
+  due_impact_days integer not null default 0,
+  status text not null default 'OPEN' check (status in ('OPEN','IN_PROGRESS','DONE','CANCELLED')),
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now(),
+  closed_at timestamptz,
+  version integer not null default 1
+);
+
+create table if not exists shipments (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  customer_id text not null references customers(id),
+  shipment_no text not null,
+  status text not null check (status in ('PLANNED','DISPATCHED','DELIVERED','CANCELLED')),
+  planned_date text check (planned_date is null or planned_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  dispatched_at timestamptz,
+  delivered_at timestamptz,
+  vehicle text not null default '',
+  driver text not null default '',
+  lines jsonb not null,
+  delivery_cost integer,
+  received_by text not null default '',
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  unique (company_id, shipment_no)
+);
+
+create table if not exists invoices (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  order_id text not null references orders(id),
+  customer_id text not null references customers(id),
+  shipment_id text references shipments(id),
+  invoice_no text not null,
+  issued_on text not null check (issued_on is null or issued_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  due_on text not null check (due_on is null or due_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  supply_amount integer not null,
+  vat integer not null,
+  total integer not null,
+  status text not null check (status in ('ISSUED','PARTIALLY_PAID','PAID','VOID')),
+  void_reason text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  unique (company_id, invoice_no)
+);
+
+create table if not exists payments (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  invoice_id text not null references invoices(id),
+  customer_id text not null references customers(id),
+  amount integer not null check (amount > 0),
+  paid_on text not null check (paid_on is null or paid_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  method text not null default 'TRANSFER',
+  note text not null default '',
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','VOID')),
+  void_reason text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists order_closeouts (
+  order_id text primary key references orders(id) on delete cascade,
+  company_id text not null references companies(id) on delete cascade,
+  est jsonb not null,
+  actual jsonb not null,
+  variance jsonb not null,
+  est_cost integer not null,
+  actual_cost integer not null,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  computed_at timestamptz not null default now(),
+  recomputed integer not null default 0
+);
+
+create table if not exists calibration_proposals (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  factor text not null,
+  sample_n integer not null,
+  ratio_mean double precision not null,
+  ratio_sd double precision not null,
+  current_value double precision not null,
+  proposed_value double precision not null,
+  status text not null default 'PROPOSED' check (status in ('PROPOSED','APPLIED','DISMISSED')),
+  applied_version integer,
+  decided_by text,
+  decided_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists inquiries (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id),
+  case_no text,
+  subject text not null,
+  status text not null default 'OPEN' check (status in ('OPEN','ANSWERED','CLOSED')),
+  created_by text,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists inquiry_messages (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  inquiry_id text not null references inquiries(id) on delete cascade,
+  customer_id text not null references customers(id),
+  author_member_id text,
+  author_side text not null check (author_side in ('CUSTOMER','STAFF')),
+  body text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists crm_activities (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text not null references customers(id),
+  kind text not null check (kind in ('CALL','VISIT','EMAIL','MEETING','NOTE','FOLLOWUP')),
+  summary text not null,
+  due_on text check (due_on is null or due_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  done_at timestamptz,
+  owner_member_id text,
+  case_no text,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  created_at timestamptz not null default now(),
+  version integer not null default 1
+);
+
+create table if not exists files (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  customer_id text references customers(id),
+  owner_type text not null check (owner_type in ('RFQ','ORDER','INSPECTION','INQUIRY','SHIPMENT')),
+  owner_id text not null,
+  name text not null,
+  mime text not null,
+  size integer not null check (size > 0),
+  sha256 text not null,
+  data bytea not null,
+  internal_only boolean not null default false,
+  uploaded_by text,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  deleted_by text
+);
+
+create index if not exists files_owner on files(company_id, owner_type, owner_id);
+
+create table if not exists domain_events (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  type text not null,
+  case_no text,
+  entity_type text not null,
+  entity_id text not null,
+  actor_member_id text,
+  actor_role text,
+  customer_id text,
+  payload jsonb not null default '{}'::jsonb,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists domain_events_type on domain_events(company_id, type, created_at);
+
+create index if not exists domain_events_case on domain_events(company_id, case_no);
+
+create table if not exists proof_events (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  event_type text not null,
+  case_no text,
+  trigger text not null,
+  decision text not null,
+  decision_method text not null,
+  why text not null,
+  human_approval text not null default '',
+  action text not null,
+  result text not null default '',
+  kpi jsonb not null default '{}'::jsonb,
+  data_source text not null,
+  user_id text,
+  evidence_class text not null check (evidence_class in ('LIVE_VERIFIED','LIVE','DEMO','TEST','PRACTICE','MIGRATED','SIMULATION','REPLAY_TEST','CANCELLED','UNKNOWN')),
+  status text not null default 'OPEN' check (status in ('OPEN','RESULT_CONFIRMED','CANCELLED')),
+  source_event_seq bigint,
+  created_at timestamptz not null default now(),
+  result_confirmed_at timestamptz
+);
+
+create table if not exists coach_missions (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  member_id text not null references members(id) on delete cascade,
+  day text not null check (day is null or day ~ '^\d{4}-\d{2}-\d{2}$'),
+  kind text not null,
+  target_type text not null,
+  target_id text not null,
+  case_no text,
+  title text not null,
+  reason text not null,
+  expected_effect text not null,
+  route text not null,
+  verify_event text not null,
+  status text not null default 'SHOWN' check (status in ('SHOWN','ADOPTED','VERIFIED','EXPIRED','DISMISSED')),
+  shown_at timestamptz not null default now(),
+  adopted_at timestamptz,
+  verified_at timestamptz,
+  verify_event_seq bigint,
+  dismissed_reason text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  unique (member_id, day, kind, target_id)
+);
+
+create table if not exists kpi_baselines (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  kpi_key text not null,
+  period_from text not null check (period_from is null or period_from ~ '^\d{4}-\d{2}-\d{2}$'),
+  period_to text not null check (period_to is null or period_to ~ '^\d{4}-\d{2}-\d{2}$'),
+  value double precision not null,
+  sample_n integer not null,
+  method text not null,
+  source text not null,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  recorded_by text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists audit_log (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  at timestamptz not null default now(),
+  actor_member_id text,
+  actor_role text,
+  command text not null,
+  entity_type text not null,
+  entity_id text not null,
+  case_no text,
+  before jsonb,
+  after jsonb,
+  request_id text,
+  idem_key text
+);
+
+create index if not exists audit_entity on audit_log(company_id, entity_type, entity_id);
+
+create table if not exists command_log (
+  company_id text not null references companies(id) on delete cascade,
+  idem_key text not null,
+  member_id text not null,
+  command text not null,
+  request_hash text not null,
+  response jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (company_id, idem_key)
+);
+
+create table if not exists error_log (
+  seq bigint generated always as identity primary key,
+  company_id text,
+  at timestamptz not null default now(),
+  source text not null,
+  message text not null,
+  detail jsonb not null default '{}'::jsonb
+);
+
+-- 002_cost_source
+alter table cost_params drop constraint if exists cost_params_source_check;
+
+alter table cost_params add constraint cost_params_source_check check (source in ('DEMO_DEFAULT','MANUAL','COST_TABLE','CALIBRATION'));
+
+-- security (RLS · hb_app role · 감사기록 추가 전용)
+do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
+grant usage on schema public to hb_app;
+alter table companies enable row level security;
+grant select, insert, update, delete on companies to hb_app;
+drop policy if exists hb_tenant on companies;
+create policy hb_tenant on companies as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on companies;
+drop policy if exists hb_internal_read on companies;
+drop policy if exists hb_internal_write on companies;
+drop policy if exists hb_internal_update on companies;
+drop policy if exists hb_internal_delete on companies;
+drop policy if exists hb_no_production on companies;
+alter table customers enable row level security;
+grant select, insert, update, delete on customers to hb_app;
+drop policy if exists hb_tenant on customers;
+create policy hb_tenant on customers as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on customers;
+drop policy if exists hb_internal_read on customers;
+drop policy if exists hb_internal_write on customers;
+drop policy if exists hb_internal_update on customers;
+drop policy if exists hb_internal_delete on customers;
+drop policy if exists hb_no_production on customers;
+create policy hb_customer_scope on customers as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table customer_contacts enable row level security;
+grant select, insert, update, delete on customer_contacts to hb_app;
+drop policy if exists hb_tenant on customer_contacts;
+create policy hb_tenant on customer_contacts as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on customer_contacts;
+drop policy if exists hb_internal_read on customer_contacts;
+drop policy if exists hb_internal_write on customer_contacts;
+drop policy if exists hb_internal_update on customer_contacts;
+drop policy if exists hb_internal_delete on customer_contacts;
+drop policy if exists hb_no_production on customer_contacts;
+create policy hb_customer_scope on customer_contacts as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table members enable row level security;
+grant select, insert, update, delete on members to hb_app;
+drop policy if exists hb_tenant on members;
+create policy hb_tenant on members as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on members;
+drop policy if exists hb_internal_read on members;
+drop policy if exists hb_internal_write on members;
+drop policy if exists hb_internal_update on members;
+drop policy if exists hb_internal_delete on members;
+drop policy if exists hb_no_production on members;
+alter table counters enable row level security;
+grant select, insert, update, delete on counters to hb_app;
+drop policy if exists hb_tenant on counters;
+create policy hb_tenant on counters as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on counters;
+drop policy if exists hb_internal_read on counters;
+drop policy if exists hb_internal_write on counters;
+drop policy if exists hb_internal_update on counters;
+drop policy if exists hb_internal_delete on counters;
+drop policy if exists hb_no_production on counters;
+alter table materials enable row level security;
+grant select, insert, update, delete on materials to hb_app;
+drop policy if exists hb_tenant on materials;
+create policy hb_tenant on materials as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on materials;
+drop policy if exists hb_internal_read on materials;
+drop policy if exists hb_internal_write on materials;
+drop policy if exists hb_internal_update on materials;
+drop policy if exists hb_internal_delete on materials;
+drop policy if exists hb_no_production on materials;
+alter table sheet_skus enable row level security;
+grant select, insert, update, delete on sheet_skus to hb_app;
+drop policy if exists hb_tenant on sheet_skus;
+create policy hb_tenant on sheet_skus as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on sheet_skus;
+drop policy if exists hb_internal_read on sheet_skus;
+drop policy if exists hb_internal_write on sheet_skus;
+drop policy if exists hb_internal_update on sheet_skus;
+drop policy if exists hb_internal_delete on sheet_skus;
+drop policy if exists hb_no_production on sheet_skus;
+create policy hb_internal_read on sheet_skus as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on sheet_skus as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on sheet_skus as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on sheet_skus as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table factory_configs enable row level security;
+grant select, insert, update, delete on factory_configs to hb_app;
+drop policy if exists hb_tenant on factory_configs;
+create policy hb_tenant on factory_configs as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on factory_configs;
+drop policy if exists hb_internal_read on factory_configs;
+drop policy if exists hb_internal_write on factory_configs;
+drop policy if exists hb_internal_update on factory_configs;
+drop policy if exists hb_internal_delete on factory_configs;
+drop policy if exists hb_no_production on factory_configs;
+create policy hb_internal_read on factory_configs as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on factory_configs as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on factory_configs as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on factory_configs as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table cost_params enable row level security;
+grant select, insert, update, delete on cost_params to hb_app;
+drop policy if exists hb_tenant on cost_params;
+create policy hb_tenant on cost_params as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on cost_params;
+drop policy if exists hb_internal_read on cost_params;
+drop policy if exists hb_internal_write on cost_params;
+drop policy if exists hb_internal_update on cost_params;
+drop policy if exists hb_internal_delete on cost_params;
+drop policy if exists hb_no_production on cost_params;
+create policy hb_internal_read on cost_params as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on cost_params as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on cost_params as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on cost_params as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+create policy hb_no_production on cost_params as restrictive for all to hb_app using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production');
+alter table equipment enable row level security;
+grant select, insert, update, delete on equipment to hb_app;
+drop policy if exists hb_tenant on equipment;
+create policy hb_tenant on equipment as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on equipment;
+drop policy if exists hb_internal_read on equipment;
+drop policy if exists hb_internal_write on equipment;
+drop policy if exists hb_internal_update on equipment;
+drop policy if exists hb_internal_delete on equipment;
+drop policy if exists hb_no_production on equipment;
+create policy hb_internal_read on equipment as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on equipment as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on equipment as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on equipment as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table equipment_events enable row level security;
+grant select, insert, update, delete on equipment_events to hb_app;
+drop policy if exists hb_tenant on equipment_events;
+create policy hb_tenant on equipment_events as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on equipment_events;
+drop policy if exists hb_internal_read on equipment_events;
+drop policy if exists hb_internal_write on equipment_events;
+drop policy if exists hb_internal_update on equipment_events;
+drop policy if exists hb_internal_delete on equipment_events;
+drop policy if exists hb_no_production on equipment_events;
+create policy hb_internal_read on equipment_events as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on equipment_events as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on equipment_events as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on equipment_events as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table sheet_lots enable row level security;
+grant select, insert, update, delete on sheet_lots to hb_app;
+drop policy if exists hb_tenant on sheet_lots;
+create policy hb_tenant on sheet_lots as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on sheet_lots;
+drop policy if exists hb_internal_read on sheet_lots;
+drop policy if exists hb_internal_write on sheet_lots;
+drop policy if exists hb_internal_update on sheet_lots;
+drop policy if exists hb_internal_delete on sheet_lots;
+drop policy if exists hb_no_production on sheet_lots;
+create policy hb_internal_read on sheet_lots as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on sheet_lots as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on sheet_lots as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on sheet_lots as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table inventory_moves enable row level security;
+grant select, insert, update, delete on inventory_moves to hb_app;
+drop policy if exists hb_tenant on inventory_moves;
+create policy hb_tenant on inventory_moves as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on inventory_moves;
+drop policy if exists hb_internal_read on inventory_moves;
+drop policy if exists hb_internal_write on inventory_moves;
+drop policy if exists hb_internal_update on inventory_moves;
+drop policy if exists hb_internal_delete on inventory_moves;
+drop policy if exists hb_no_production on inventory_moves;
+create policy hb_internal_read on inventory_moves as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on inventory_moves as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on inventory_moves as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on inventory_moves as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table remnants enable row level security;
+grant select, insert, update, delete on remnants to hb_app;
+drop policy if exists hb_tenant on remnants;
+create policy hb_tenant on remnants as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on remnants;
+drop policy if exists hb_internal_read on remnants;
+drop policy if exists hb_internal_write on remnants;
+drop policy if exists hb_internal_update on remnants;
+drop policy if exists hb_internal_delete on remnants;
+drop policy if exists hb_no_production on remnants;
+create policy hb_internal_read on remnants as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on remnants as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on remnants as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on remnants as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table rfqs enable row level security;
+grant select, insert, update, delete on rfqs to hb_app;
+drop policy if exists hb_tenant on rfqs;
+create policy hb_tenant on rfqs as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on rfqs;
+drop policy if exists hb_internal_read on rfqs;
+drop policy if exists hb_internal_write on rfqs;
+drop policy if exists hb_internal_update on rfqs;
+drop policy if exists hb_internal_delete on rfqs;
+drop policy if exists hb_no_production on rfqs;
+create policy hb_customer_scope on rfqs as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table rfq_lines enable row level security;
+grant select, insert, update, delete on rfq_lines to hb_app;
+drop policy if exists hb_tenant on rfq_lines;
+create policy hb_tenant on rfq_lines as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on rfq_lines;
+drop policy if exists hb_internal_read on rfq_lines;
+drop policy if exists hb_internal_write on rfq_lines;
+drop policy if exists hb_internal_update on rfq_lines;
+drop policy if exists hb_internal_delete on rfq_lines;
+drop policy if exists hb_no_production on rfq_lines;
+create policy hb_customer_scope on rfq_lines as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table quotes enable row level security;
+grant select, insert, update, delete on quotes to hb_app;
+drop policy if exists hb_tenant on quotes;
+create policy hb_tenant on quotes as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on quotes;
+drop policy if exists hb_internal_read on quotes;
+drop policy if exists hb_internal_write on quotes;
+drop policy if exists hb_internal_update on quotes;
+drop policy if exists hb_internal_delete on quotes;
+drop policy if exists hb_no_production on quotes;
+create policy hb_customer_scope on quotes as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table quote_lines enable row level security;
+grant select, insert, update, delete on quote_lines to hb_app;
+drop policy if exists hb_tenant on quote_lines;
+create policy hb_tenant on quote_lines as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on quote_lines;
+drop policy if exists hb_internal_read on quote_lines;
+drop policy if exists hb_internal_write on quote_lines;
+drop policy if exists hb_internal_update on quote_lines;
+drop policy if exists hb_internal_delete on quote_lines;
+drop policy if exists hb_no_production on quote_lines;
+create policy hb_customer_scope on quote_lines as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table quote_costings enable row level security;
+grant select, insert, update, delete on quote_costings to hb_app;
+drop policy if exists hb_tenant on quote_costings;
+create policy hb_tenant on quote_costings as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on quote_costings;
+drop policy if exists hb_internal_read on quote_costings;
+drop policy if exists hb_internal_write on quote_costings;
+drop policy if exists hb_internal_update on quote_costings;
+drop policy if exists hb_internal_delete on quote_costings;
+drop policy if exists hb_no_production on quote_costings;
+create policy hb_internal_read on quote_costings as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on quote_costings as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on quote_costings as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on quote_costings as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+create policy hb_no_production on quote_costings as restrictive for all to hb_app using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production');
+alter table orders enable row level security;
+grant select, insert, update, delete on orders to hb_app;
+drop policy if exists hb_tenant on orders;
+create policy hb_tenant on orders as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on orders;
+drop policy if exists hb_internal_read on orders;
+drop policy if exists hb_internal_write on orders;
+drop policy if exists hb_internal_update on orders;
+drop policy if exists hb_internal_delete on orders;
+drop policy if exists hb_no_production on orders;
+create policy hb_customer_scope on orders as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table order_lines enable row level security;
+grant select, insert, update, delete on order_lines to hb_app;
+drop policy if exists hb_tenant on order_lines;
+create policy hb_tenant on order_lines as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on order_lines;
+drop policy if exists hb_internal_read on order_lines;
+drop policy if exists hb_internal_write on order_lines;
+drop policy if exists hb_internal_update on order_lines;
+drop policy if exists hb_internal_delete on order_lines;
+drop policy if exists hb_no_production on order_lines;
+create policy hb_customer_scope on order_lines as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table cut_plans enable row level security;
+grant select, insert, update, delete on cut_plans to hb_app;
+drop policy if exists hb_tenant on cut_plans;
+create policy hb_tenant on cut_plans as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on cut_plans;
+drop policy if exists hb_internal_read on cut_plans;
+drop policy if exists hb_internal_write on cut_plans;
+drop policy if exists hb_internal_update on cut_plans;
+drop policy if exists hb_internal_delete on cut_plans;
+drop policy if exists hb_no_production on cut_plans;
+create policy hb_internal_read on cut_plans as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on cut_plans as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on cut_plans as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on cut_plans as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table cut_plan_items enable row level security;
+grant select, insert, update, delete on cut_plan_items to hb_app;
+drop policy if exists hb_tenant on cut_plan_items;
+create policy hb_tenant on cut_plan_items as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on cut_plan_items;
+drop policy if exists hb_internal_read on cut_plan_items;
+drop policy if exists hb_internal_write on cut_plan_items;
+drop policy if exists hb_internal_update on cut_plan_items;
+drop policy if exists hb_internal_delete on cut_plan_items;
+drop policy if exists hb_no_production on cut_plan_items;
+create policy hb_internal_read on cut_plan_items as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on cut_plan_items as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on cut_plan_items as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on cut_plan_items as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table furnace_loads enable row level security;
+grant select, insert, update, delete on furnace_loads to hb_app;
+drop policy if exists hb_tenant on furnace_loads;
+create policy hb_tenant on furnace_loads as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on furnace_loads;
+drop policy if exists hb_internal_read on furnace_loads;
+drop policy if exists hb_internal_write on furnace_loads;
+drop policy if exists hb_internal_update on furnace_loads;
+drop policy if exists hb_internal_delete on furnace_loads;
+drop policy if exists hb_no_production on furnace_loads;
+create policy hb_internal_read on furnace_loads as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on furnace_loads as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on furnace_loads as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on furnace_loads as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table furnace_load_items enable row level security;
+grant select, insert, update, delete on furnace_load_items to hb_app;
+drop policy if exists hb_tenant on furnace_load_items;
+create policy hb_tenant on furnace_load_items as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on furnace_load_items;
+drop policy if exists hb_internal_read on furnace_load_items;
+drop policy if exists hb_internal_write on furnace_load_items;
+drop policy if exists hb_internal_update on furnace_load_items;
+drop policy if exists hb_internal_delete on furnace_load_items;
+drop policy if exists hb_no_production on furnace_load_items;
+create policy hb_internal_read on furnace_load_items as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on furnace_load_items as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on furnace_load_items as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on furnace_load_items as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table production_jobs enable row level security;
+grant select, insert, update, delete on production_jobs to hb_app;
+drop policy if exists hb_tenant on production_jobs;
+create policy hb_tenant on production_jobs as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on production_jobs;
+drop policy if exists hb_internal_read on production_jobs;
+drop policy if exists hb_internal_write on production_jobs;
+drop policy if exists hb_internal_update on production_jobs;
+drop policy if exists hb_internal_delete on production_jobs;
+drop policy if exists hb_no_production on production_jobs;
+create policy hb_internal_read on production_jobs as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on production_jobs as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on production_jobs as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on production_jobs as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table production_results enable row level security;
+grant select, insert, update, delete on production_results to hb_app;
+drop policy if exists hb_tenant on production_results;
+create policy hb_tenant on production_results as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on production_results;
+drop policy if exists hb_internal_read on production_results;
+drop policy if exists hb_internal_write on production_results;
+drop policy if exists hb_internal_update on production_results;
+drop policy if exists hb_internal_delete on production_results;
+drop policy if exists hb_no_production on production_results;
+create policy hb_internal_read on production_results as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on production_results as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on production_results as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on production_results as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table inspections enable row level security;
+grant select, insert, update, delete on inspections to hb_app;
+drop policy if exists hb_tenant on inspections;
+create policy hb_tenant on inspections as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on inspections;
+drop policy if exists hb_internal_read on inspections;
+drop policy if exists hb_internal_write on inspections;
+drop policy if exists hb_internal_update on inspections;
+drop policy if exists hb_internal_delete on inspections;
+drop policy if exists hb_no_production on inspections;
+create policy hb_internal_read on inspections as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on inspections as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on inspections as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on inspections as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table rework_orders enable row level security;
+grant select, insert, update, delete on rework_orders to hb_app;
+drop policy if exists hb_tenant on rework_orders;
+create policy hb_tenant on rework_orders as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on rework_orders;
+drop policy if exists hb_internal_read on rework_orders;
+drop policy if exists hb_internal_write on rework_orders;
+drop policy if exists hb_internal_update on rework_orders;
+drop policy if exists hb_internal_delete on rework_orders;
+drop policy if exists hb_no_production on rework_orders;
+create policy hb_internal_read on rework_orders as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on rework_orders as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on rework_orders as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on rework_orders as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table shipments enable row level security;
+grant select, insert, update, delete on shipments to hb_app;
+drop policy if exists hb_tenant on shipments;
+create policy hb_tenant on shipments as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on shipments;
+drop policy if exists hb_internal_read on shipments;
+drop policy if exists hb_internal_write on shipments;
+drop policy if exists hb_internal_update on shipments;
+drop policy if exists hb_internal_delete on shipments;
+drop policy if exists hb_no_production on shipments;
+create policy hb_customer_scope on shipments as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table invoices enable row level security;
+grant select, insert, update, delete on invoices to hb_app;
+drop policy if exists hb_tenant on invoices;
+create policy hb_tenant on invoices as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on invoices;
+drop policy if exists hb_internal_read on invoices;
+drop policy if exists hb_internal_write on invoices;
+drop policy if exists hb_internal_update on invoices;
+drop policy if exists hb_internal_delete on invoices;
+drop policy if exists hb_no_production on invoices;
+create policy hb_customer_scope on invoices as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+create policy hb_no_production on invoices as restrictive for all to hb_app using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production');
+alter table payments enable row level security;
+grant select, insert, update, delete on payments to hb_app;
+drop policy if exists hb_tenant on payments;
+create policy hb_tenant on payments as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on payments;
+drop policy if exists hb_internal_read on payments;
+drop policy if exists hb_internal_write on payments;
+drop policy if exists hb_internal_update on payments;
+drop policy if exists hb_internal_delete on payments;
+drop policy if exists hb_no_production on payments;
+create policy hb_customer_scope on payments as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+create policy hb_no_production on payments as restrictive for all to hb_app using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production');
+alter table order_closeouts enable row level security;
+grant select, insert, update, delete on order_closeouts to hb_app;
+drop policy if exists hb_tenant on order_closeouts;
+create policy hb_tenant on order_closeouts as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on order_closeouts;
+drop policy if exists hb_internal_read on order_closeouts;
+drop policy if exists hb_internal_write on order_closeouts;
+drop policy if exists hb_internal_update on order_closeouts;
+drop policy if exists hb_internal_delete on order_closeouts;
+drop policy if exists hb_no_production on order_closeouts;
+create policy hb_internal_read on order_closeouts as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on order_closeouts as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on order_closeouts as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on order_closeouts as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table calibration_proposals enable row level security;
+grant select, insert, update, delete on calibration_proposals to hb_app;
+drop policy if exists hb_tenant on calibration_proposals;
+create policy hb_tenant on calibration_proposals as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on calibration_proposals;
+drop policy if exists hb_internal_read on calibration_proposals;
+drop policy if exists hb_internal_write on calibration_proposals;
+drop policy if exists hb_internal_update on calibration_proposals;
+drop policy if exists hb_internal_delete on calibration_proposals;
+drop policy if exists hb_no_production on calibration_proposals;
+create policy hb_internal_read on calibration_proposals as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on calibration_proposals as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on calibration_proposals as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on calibration_proposals as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table inquiries enable row level security;
+grant select, insert, update, delete on inquiries to hb_app;
+drop policy if exists hb_tenant on inquiries;
+create policy hb_tenant on inquiries as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on inquiries;
+drop policy if exists hb_internal_read on inquiries;
+drop policy if exists hb_internal_write on inquiries;
+drop policy if exists hb_internal_update on inquiries;
+drop policy if exists hb_internal_delete on inquiries;
+drop policy if exists hb_no_production on inquiries;
+create policy hb_customer_scope on inquiries as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table inquiry_messages enable row level security;
+grant select, insert, update, delete on inquiry_messages to hb_app;
+drop policy if exists hb_tenant on inquiry_messages;
+create policy hb_tenant on inquiry_messages as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on inquiry_messages;
+drop policy if exists hb_internal_read on inquiry_messages;
+drop policy if exists hb_internal_write on inquiry_messages;
+drop policy if exists hb_internal_update on inquiry_messages;
+drop policy if exists hb_internal_delete on inquiry_messages;
+drop policy if exists hb_no_production on inquiry_messages;
+create policy hb_customer_scope on inquiry_messages as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table crm_activities enable row level security;
+grant select, insert, update, delete on crm_activities to hb_app;
+drop policy if exists hb_tenant on crm_activities;
+create policy hb_tenant on crm_activities as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on crm_activities;
+drop policy if exists hb_internal_read on crm_activities;
+drop policy if exists hb_internal_write on crm_activities;
+drop policy if exists hb_internal_update on crm_activities;
+drop policy if exists hb_internal_delete on crm_activities;
+drop policy if exists hb_no_production on crm_activities;
+create policy hb_internal_read on crm_activities as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on crm_activities as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on crm_activities as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on crm_activities as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table files enable row level security;
+grant select, insert, update, delete on files to hb_app;
+drop policy if exists hb_tenant on files;
+create policy hb_tenant on files as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on files;
+drop policy if exists hb_internal_read on files;
+drop policy if exists hb_internal_write on files;
+drop policy if exists hb_internal_update on files;
+drop policy if exists hb_internal_delete on files;
+drop policy if exists hb_no_production on files;
+create policy hb_customer_scope on files as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table domain_events enable row level security;
+grant select, insert, update, delete on domain_events to hb_app;
+drop policy if exists hb_tenant on domain_events;
+create policy hb_tenant on domain_events as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on domain_events;
+drop policy if exists hb_internal_read on domain_events;
+drop policy if exists hb_internal_write on domain_events;
+drop policy if exists hb_internal_update on domain_events;
+drop policy if exists hb_internal_delete on domain_events;
+drop policy if exists hb_no_production on domain_events;
+create policy hb_internal_read on domain_events as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on domain_events as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on domain_events as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+alter table proof_events enable row level security;
+grant select, insert, update, delete on proof_events to hb_app;
+drop policy if exists hb_tenant on proof_events;
+create policy hb_tenant on proof_events as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on proof_events;
+drop policy if exists hb_internal_read on proof_events;
+drop policy if exists hb_internal_write on proof_events;
+drop policy if exists hb_internal_update on proof_events;
+drop policy if exists hb_internal_delete on proof_events;
+drop policy if exists hb_no_production on proof_events;
+create policy hb_internal_read on proof_events as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on proof_events as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on proof_events as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on proof_events as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table coach_missions enable row level security;
+grant select, insert, update, delete on coach_missions to hb_app;
+drop policy if exists hb_tenant on coach_missions;
+create policy hb_tenant on coach_missions as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on coach_missions;
+drop policy if exists hb_internal_read on coach_missions;
+drop policy if exists hb_internal_write on coach_missions;
+drop policy if exists hb_internal_update on coach_missions;
+drop policy if exists hb_internal_delete on coach_missions;
+drop policy if exists hb_no_production on coach_missions;
+create policy hb_internal_read on coach_missions as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on coach_missions as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on coach_missions as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on coach_missions as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table kpi_baselines enable row level security;
+grant select, insert, update, delete on kpi_baselines to hb_app;
+drop policy if exists hb_tenant on kpi_baselines;
+create policy hb_tenant on kpi_baselines as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on kpi_baselines;
+drop policy if exists hb_internal_read on kpi_baselines;
+drop policy if exists hb_internal_write on kpi_baselines;
+drop policy if exists hb_internal_update on kpi_baselines;
+drop policy if exists hb_internal_delete on kpi_baselines;
+drop policy if exists hb_no_production on kpi_baselines;
+create policy hb_internal_read on kpi_baselines as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on kpi_baselines as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on kpi_baselines as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on kpi_baselines as restrictive for insert to hb_app with check (current_setting('app.role', true) <> 'customer');
+alter table audit_log enable row level security;
+grant select, insert, update, delete on audit_log to hb_app;
+drop policy if exists hb_tenant on audit_log;
+create policy hb_tenant on audit_log as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on audit_log;
+drop policy if exists hb_internal_read on audit_log;
+drop policy if exists hb_internal_write on audit_log;
+drop policy if exists hb_internal_update on audit_log;
+drop policy if exists hb_internal_delete on audit_log;
+drop policy if exists hb_no_production on audit_log;
+create policy hb_internal_read on audit_log as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on audit_log as restrictive for update to hb_app using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on audit_log as restrictive for delete to hb_app using (current_setting('app.role', true) <> 'customer');
+alter table command_log enable row level security;
+grant select, insert, update, delete on command_log to hb_app;
+drop policy if exists hb_tenant on command_log;
+create policy hb_tenant on command_log as permissive for all to hb_app using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on command_log;
+drop policy if exists hb_internal_read on command_log;
+drop policy if exists hb_internal_write on command_log;
+drop policy if exists hb_internal_update on command_log;
+drop policy if exists hb_internal_delete on command_log;
+drop policy if exists hb_no_production on command_log;
+revoke update, delete on audit_log from hb_app;
+revoke update, delete on domain_events from hb_app;
+grant usage, select on all sequences in schema public to hb_app;
+alter table system_meta enable row level security;
+revoke all on system_meta from hb_app;
+alter table sessions enable row level security;
+revoke all on sessions from hb_app;
+alter table schema_migrations enable row level security;
+revoke all on schema_migrations from hb_app;
+drop policy if exists hb_member_scope on members;
+create policy hb_member_scope on members as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+drop policy if exists hb_member_write on members;
+create policy hb_member_write on members as restrictive for insert to hb_app with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'));
+drop policy if exists hb_member_update on members;
+create policy hb_member_update on members as restrictive for update to hb_app using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true));
+drop policy if exists hb_cmd_scope on command_log;
+create policy hb_cmd_scope on command_log as restrictive for all to hb_app using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true));
+drop policy if exists hb_file_internal on files;
+create policy hb_file_internal on files as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or internal_only = false);
+drop policy if exists hb_quote_sent on quotes;
+create policy hb_quote_sent on quotes as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or status in ('SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED'));
+drop policy if exists hb_quote_line_sent on quote_lines;
+create policy hb_quote_line_sent on quote_lines as restrictive for select to hb_app using (current_setting('app.role', true) <> 'customer' or exists (select 1 from quotes q where q.id = quote_id and q.status in ('SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED')));
+alter table error_log enable row level security;
+grant insert on error_log to hb_app;
+drop policy if exists hb_error_insert on error_log;
+create policy hb_error_insert on error_log as permissive for insert to hb_app with check (true);

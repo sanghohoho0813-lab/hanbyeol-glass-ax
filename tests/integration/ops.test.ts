@@ -114,6 +114,9 @@ describe("백업 · 복원", () => {
     const B = await import("@/server/backup");
     const S = await import("@/server/sql");
     const M = await import("@/server/migrations");
+    // 첨부(bytea)도 백업·복원에서 바이트 그대로 유지되는지
+    const fileBytes = Buffer.from("%PDF-1.4\n테스트 도면\n%%EOF\n");
+    await sys((tx) => K.insertRow(tx, "files", { id: "fil_backup_test1", company_id: ids.companyId, customer_id: ids.members.custA.customerId, owner_type: "RFQ", owner_id: "backup-test-key", name: "도면.pdf", mime: "application/pdf", size: fileBytes.byteLength, sha256: "x", data: fileBytes, internal_only: false, uploaded_by: ids.members.custA.id }));
     const dump = await B.dumpCompany(ids.companyId);
     const buf = B.packBackup(dump);
     const back = B.unpackBackup(new Uint8Array(buf));
@@ -137,6 +140,8 @@ describe("백업 · 복원", () => {
     const by = Object.fromEntries(n.map((x) => [x.t, x.n]));
     expect(by.orders).toBe(back.counts.orders);
     expect(by.audit_log).toBe(back.counts.audit_log);
+    const f = (await sys((tx) => tx.query<{ data: Uint8Array }>(`select data from files where id = 'fil_backup_test1'`)))[0];
+    expect(Buffer.from(f.data).equals(fileBytes)).toBe(true);
     // 복원된 DB에서도 행 보안: 거래처는 자기 주문만
     const home = await q<{ orders: { id: string }[] }>("custA", "portal.home");
     const all = await sys((tx) => tx.query<{ n: number }>(`select count(*)::int as n from orders where customer_id = $1 and (status not in ('CLOSED','CANCELLED') or confirmed_at > now() - interval '30 days')`, [ids.members.custA.customerId]));
@@ -194,5 +199,60 @@ describe("거래처 단독 명령", () => {
     // 다른 거래처 주문은 재요청 불가
     const other = (await sys((tx) => tx.query<{ id: string }>(`select id from orders where customer_id <> $1 limit 1`, [o.customer_id])))[0];
     await expect(c(custKey, "order.reorder", { orderId: other.id, clientKey: "reorder-test-0002" })).rejects.toThrow(/찾을 수 없|권한/);
+  });
+});
+
+describe("AX 코치 — 실제 업무 이벤트로만 검증", () => {
+  it("하루 최대 3개 · 본인이 처리하면 검증 완료 · 다른 사람이 처리하면 만료", async () => {
+    await c("office", "coach.refresh", {});
+    const t = await q<{ missions: { id: string; kind: string; target_id: string; status: string; verify_event: string }[] }>("office", "coach.today");
+    expect(t.missions.length).toBeGreaterThan(0);
+    expect(t.missions.length).toBeLessThanOrEqual(3);
+    // 다시 불러도 3개를 넘지 않는다
+    await c("office", "coach.refresh", {});
+    expect((await q<{ missions: unknown[] }>("office", "coach.today")).missions.length).toBeLessThanOrEqual(3);
+
+    // 제조 불가 견적은 '발송' 미션이 아니라 '회신' 미션 (발송할 수 없는 일을 시키지 않는다)
+    for (const m of t.missions.filter((x) => x.kind === "QUOTE_BLOCKED_REPLY")) expect(m.verify_event).toBe("RFQ_DECLINED");
+    // 발송 가능한 견적 미션이 나올 때까지 다른 미션을 보류하고 다시 고른다 (동시 진행은 항상 3개 이하)
+    const sendable: { m: { id: string; target_id: string }; qt: { id: string; version: number } }[] = [];
+    for (let round = 0; round < 5 && sendable.length < 2; round++) {
+      const cur = await q<{ missions: { id: string; kind: string; target_id: string; status: string }[] }>("office", "coach.today");
+      expect(cur.missions.filter((x) => ["SHOWN", "ADOPTED"].includes(x.status)).length).toBeLessThanOrEqual(3);
+      for (const m of cur.missions.filter((x) => x.status === "SHOWN")) {
+        if (sendable.some((s) => s.m.id === m.id)) continue;
+        if (m.kind === "QUOTE_PENDING") {
+          const d = await q<{ quotes: { id: string; version: number; status: string }[] }>("office", "rfq.detail", { rfqId: m.target_id });
+          if (d.quotes[0]?.status === "DRAFT") {
+            sendable.push({ m, qt: d.quotes[0] });
+            continue;
+          }
+        }
+        await c("office", "coach.dismiss", { missionId: m.id, reason: "테스트: 다른 미션 확인" });
+      }
+      await c("office", "coach.refresh", {});
+    }
+    expect(sendable.length).toBeGreaterThanOrEqual(2);
+
+    // 본인(사무실)이 발송 → 검증 완료
+    const a = sendable[0];
+    await c("office", "quote.approve", { quoteId: a.qt.id, expectedVersion: a.qt.version, send: true });
+    const after = await q<{ missions: { id: string; status: string }[] }>("office", "coach.today");
+    expect(after.missions.find((x) => x.id === a.m.id)?.status).toBe("VERIFIED");
+
+    // 화면을 연 것·'시작'을 누른 것만으로는 검증되지 않는다
+    const other = after.missions.find((x) => x.status === "SHOWN" && x.id !== sendable[1]?.m.id);
+    if (other) {
+      await c("office", "coach.adopt", { missionId: other.id });
+      expect((await q<{ missions: { id: string; status: string }[] }>("office", "coach.today")).missions.find((x) => x.id === other.id)?.status).toBe("ADOPTED");
+    }
+
+    // 다른 사람(대표)이 처리 → 사무실 미션은 만료
+    {
+      const b = sendable[1];
+      await c("ceo", "quote.approve", { quoteId: b.qt.id, expectedVersion: b.qt.version, send: true });
+      const m = (await q<{ missions: { id: string; status: string }[] }>("office", "coach.today")).missions.find((x) => x.id === b.m.id);
+      expect(m?.status).toBe("EXPIRED");
+    }
   });
 });

@@ -12,9 +12,9 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:int": "vitest run tests/integration",
-    "e2e": "playwright test",
+    "e2e": "playwright test --trace off",
     "smoke": "node scripts/smoke.mjs",
-    "db:sql": "node scripts/print-migrations.mjs",
+    "db:sql": "node --experimental-strip-types --no-warnings scripts/print-migrations.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "engines": {

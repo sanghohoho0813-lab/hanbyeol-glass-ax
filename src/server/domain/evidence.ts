@@ -267,18 +267,20 @@ export async function missionCandidates(tx: Tx, role: string, today: string): Pr
     for (const r of pending) {
       const hours = Math.max(0, Math.round((Date.now() - new Date(r.created_at).getTime()) / 3_600_000));
       if (role === "ceo" && !r.below) continue;
+      const blocked = r.verdict === "BLOCKED";
       out.push({
-        kind: role === "ceo" ? "APPROVE_BELOW_FLOOR" : "QUOTE_PENDING",
+        kind: role === "ceo" ? "APPROVE_BELOW_FLOOR" : blocked ? "QUOTE_BLOCKED_REPLY" : "QUOTE_PENDING",
         targetType: "rfq",
         targetId: r.rfq_id,
         caseNo: r.case_no,
-        title: role === "ceo" ? `${r.case_no} 하한가 미만 견적 승인 판단` : `${r.case_no} ${r.customer} 견적 검토·발송`,
-        reason: `접수 ${hours}시간 경과 · 엔진 판정 ${r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
-        expectedEffect: "견적 처리시간(KPI-3) 단축 → 수주 가능성 상승",
+        title: role === "ceo" ? `${r.case_no} 하한가 미만 견적 승인 판단` : blocked ? `${r.case_no} ${r.customer} 제조 불가 — 사양 변경 안내 또는 회신` : `${r.case_no} ${r.customer} 견적 검토·발송`,
+        reason: blocked ? `접수 ${hours}시간 경과 · 안전·필수 제조조건 위반으로 승인할 수 없음 · 대안 사양과 함께 회신 필요` : `접수 ${hours}시간 경과 · 엔진 판정 ${r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
+        expectedEffect: blocked ? "거래처가 기다리지 않게 빠른 회신 → 재요청·수주 기회 유지" : "견적 처리시간(KPI-3) 단축 → 수주 가능성 상승",
         route: `/ax/quotes/${r.rfq_id}`,
-        verifyEvent: role === "ceo" ? "QUOTE_APPROVED|QUOTE_SENT" : "QUOTE_SENT",
-        score: r.supply / 1000 + hours * 50 + (r.verdict === "BLOCKED" ? 2000 : 0),
+        verifyEvent: role === "ceo" ? "QUOTE_APPROVED|QUOTE_SENT" : blocked ? "RFQ_DECLINED" : "QUOTE_SENT",
+        score: r.supply / 1000 + hours * 50 + (blocked ? 2000 : 0),
       });
+
     }
     if (role === "office") {
       const sent = await tx.query<{ quote_id: string; customer_id: string; case_no: string; customer: string; sent_at: Date | string; supply: number; valid_until: string }>(

@@ -95,3 +95,25 @@ test("같은 버전으로 두 번 저장하면 두 번째는 충돌(409)", async
   expect(b.status).toBe(409);
   expect(b.body.code).toBe("VERSION_CONFLICT");
 });
+
+test("첨부: 형식 위장 차단 · 다른 거래처·내부 전용 파일 접근 차단", async ({ page, browser }) => {
+  const up = (name: string, body: Buffer, ownerType = "RFQ", ownerId = `e2eupload${Date.now()}`) =>
+    page.request.post("/api/files", { headers: { origin: BASE }, multipart: { file: { name, mimeType: "application/octet-stream", buffer: body }, ownerType, ownerId } });
+  await loginAs(page, "customer:0");
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+  const ok = await up("도면.pdf", pdf);
+  expect(ok.status(), await ok.text()).toBe(200);
+  const fileId = (await ok.json()).file.id as string;
+  expect((await page.request.get(`/api/files/${fileId}`)).status()).toBe(200);
+  // 실행 파일을 pdf로 이름만 바꾼 경우
+  const fake = await up("도면.pdf", Buffer.concat([Buffer.from("MZ"), Buffer.alloc(200)]));
+  expect(fake.status()).toBe(400);
+  // 거래처는 내부 전용 대상(검사 사진)에 첨부 불가
+  expect((await up("검사.pdf", pdf, "INSPECTION", "ord_xxxxxxxx")).status()).toBe(403);
+  // 다른 거래처는 내려받을 수 없다
+  const ctxB = await browser.newContext({ baseURL: BASE });
+  const pB = await ctxB.newPage();
+  await loginAs(pB, "customer:1");
+  expect((await pB.request.get(`/api/files/${fileId}`)).status()).toBe(404);
+  await ctxB.close();
+});
