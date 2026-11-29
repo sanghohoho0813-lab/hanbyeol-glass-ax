@@ -13,7 +13,7 @@ import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, Notice } from "@/components/ui/ui";
 
 interface RD {
-  rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean };
+  rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean; replyBy: string | null };
   lines: { line_no: number; label: string; kind: string; plies: { materialId: string }[]; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number }[];
   files: { id: string; name: string; size: number }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean }[];
@@ -47,7 +47,11 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
               </Notice>
             )}
             {d.rfq.status === "DECLINED" && <Notice tone="bad" title="이 사양으로는 제작이 어렵습니다">{d.rfq.decline_reason}</Notice>}
-            {["SUBMITTED", "IN_REVIEW"].includes(d.rfq.status) && !qt && <Notice tone="info" title="담당자가 견적을 준비하고 있습니다">견적이 준비되면 이 화면과 포털 홈에 표시됩니다.</Notice>}
+            {["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(d.rfq.status) && (!qt || qt.status === "CHANGE_REQUESTED") && (
+              <Notice tone="info" title={d.rfq.status === "CHANGE_REQUESTED" ? "변경 요청을 반영한 견적을 준비하고 있습니다" : "담당자가 견적을 준비하고 있습니다"}>
+                <span data-testid="portal-reply-by">{d.rfq.replyBy ? <>회신 예정: <b>{dt(d.rfq.replyBy)}</b> (업무시간 기준) · </> : null}견적이 준비되면 이 화면과 포털 홈에 표시됩니다.</span>
+              </Notice>
+            )}
             {qt && (
               <Card className="overflow-hidden" data-testid="portal-quote">
                 <div className="flex flex-wrap items-end justify-between gap-3 bg-surface-2 px-5 py-4">

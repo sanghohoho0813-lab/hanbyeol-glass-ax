@@ -7,9 +7,10 @@ import * as finance from "./domain/finance";
 import * as crm from "./domain/crm";
 import * as admin from "./domain/admin";
 import * as evidence from "./domain/evidence";
+import * as intake from "./domain/intake";
 import { QUERIES } from "./queries";
 
-const modules = [sales, production, inventory, finance, crm, admin, evidence];
+const modules = [sales, production, inventory, finance, crm, admin, evidence, intake];
 
 function isCommand(x: unknown): x is CommandDef {
   return !!x && typeof x === "object" && "name" in x && "roles" in x && "args" in x && "run" in x && typeof (x as CommandDef).run === "function";

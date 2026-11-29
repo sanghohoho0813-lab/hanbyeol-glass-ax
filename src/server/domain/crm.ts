@@ -2,6 +2,7 @@
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned } from "../kernel";
+import { routeRequest } from "./intake";
 
 const SEGMENTS = ["WINDOW", "CONSTRUCTION", "INTERIOR", "INSTALLER", "DISTRIBUTOR", "ETC"] as const;
 export const SEGMENT_LABEL: Record<(typeof SEGMENTS)[number], string> = { WINDOW: "창호업체", CONSTRUCTION: "건설사", INTERIOR: "인테리어", INSTALLER: "유리 시공", DISTRIBUTOR: "유통", ETC: "기타" };
@@ -76,7 +77,8 @@ export const createInquiry = command({
   await insertRow(cx.tx, "inquiry_messages", { id: newId("iqm"), company_id: cx.actor.companyId, inquiry_id: id, customer_id: customerId, author_member_id: cx.actor.memberId, author_side: cx.actor.role === "customer" ? "CUSTOMER" : "STAFF", body: a.body, created_at: cx.now });
   if (a.fileIds.length) await cx.tx.query(`update files set owner_type = 'INQUIRY', owner_id = $1 where id = any($2) and customer_id = $3 and deleted_at is null`, [id, a.fileIds, customerId]);
   await cx.emit({ type: "INQUIRY_CREATED", entityType: "inquiry", entityId: id, caseNo: a.caseNo, customerId, payload: { side: cx.actor.role === "customer" ? "CUSTOMER" : "STAFF" } });
-  return { inquiryId: id };
+  const route = await routeRequest(cx, "INQUIRY", id, { reason: "NEW" });
+  return { inquiryId: id, replyDueAt: route.dueAt };
 });
 
 export const replyInquiry = command({ name: "inquiry.reply", roles: ["customer", "office", "ceo"], args: v.obj({ inquiryId: v.id("inq_"), body: v.str({ min: 1, max: 4000, label: "답변" }), close: v.dflt(v.bool(), false) }) }).run(async (cx, a) => {
@@ -87,5 +89,6 @@ export const replyInquiry = command({ name: "inquiry.reply", roles: ["customer",
   const status = a.close && side === "STAFF" ? "CLOSED" : side === "STAFF" ? "ANSWERED" : "OPEN";
   await cx.tx.query(`update inquiries set status = $2, version = version + 1, updated_at = now() where id = $1`, [a.inquiryId, status]);
   await cx.emit({ type: side === "STAFF" ? "INQUIRY_ANSWERED" : "INQUIRY_CREATED", entityType: "inquiry", entityId: a.inquiryId, caseNo: q.case_no, customerId: q.customer_id, payload: { side, status } });
+  if (side === "CUSTOMER") await routeRequest(cx, "INQUIRY", a.inquiryId, { reason: "CUSTOMER_FOLLOWUP" });
   return { status };
 });

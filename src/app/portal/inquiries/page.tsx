@@ -12,7 +12,7 @@ import { Drawer } from "@/components/ui/overlay";
 import { Card, Empty } from "@/components/ui/ui";
 
 export default function PortalInquiriesPage() {
-  const q = useQuery<{ id: string; subject: string; status: string; case_no: string | null; created_at: string; updated_at: string }[]>("portal.inquiries", {});
+  const q = useQuery<{ id: string; subject: string; status: string; case_no: string | null; created_at: string; updated_at: string; replyBy: string | null }[]>("portal.inquiries", {});
   const [open, setOpen] = useState<string | null>(null);
   return (
     <div>
@@ -50,6 +50,7 @@ export default function PortalInquiriesPage() {
                         <span className="block text-[0.74rem] text-ink-3">
                           {r.case_no && `${r.case_no} · `}
                           {dt(r.updated_at)}
+                          {r.replyBy && ` · 답변 예정 ${dt(r.replyBy)}`}
                         </span>
                       </span>
                       <InquiryStatus s={r.status} />

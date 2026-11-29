@@ -5,6 +5,7 @@ import { query } from "../kernel";
 import { redactEvents } from "./redact";
 import { reorderSignals } from "../domain/evidence";
 import { activeConfig, activeCost, materials } from "../domain/common";
+import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
 
@@ -29,7 +30,7 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
 
 export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
   const priceOk = qx.actor.role !== "production";
-  const rfq = (await qx.tx.query<Record<string, unknown>>(`select r.*, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by where r.id = $1`, [a.rfqId]))[0];
+  const rfq = (await qx.tx.query<Record<string, unknown>>(`select r.*, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name, ma.name as assignee_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by left join members ma on ma.id = r.assignee_member_id where r.id = $1`, [a.rfqId]))[0];
   if (!rfq) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
   const lines = await qx.tx.query(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
   const files = await qx.tx.query(`select id, name, mime, size, created_at from files where owner_type = 'RFQ' and owner_id = $1 and deleted_at is null order by created_at`, [a.rfqId]);
@@ -39,7 +40,16 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   const costing = latest && priceOk ? (await qx.tx.query(`select engine_version, input_digest, factory_config_version, cost_params_version, input, result, verdict, est_cost, est_margin_rate, recommended_price, floor_price, override, created_at from quote_costings where quote_id = $1`, [latest.id]))[0] : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
   const events = await qx.tx.query(`select de.seq, de.type, de.entity_type, de.actor_role, de.payload, de.created_at, m.name as actor_name from domain_events de left join members m on m.id = de.actor_member_id where de.case_no = $1 order by de.seq`, [rfq.case_no]);
-  return { rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
+  const status = rfq.status as RfqStatus;
+  const routing = {
+    assigneeId: (rfq.assignee_member_id as string | null) ?? null,
+    assigneeName: (rfq.assignee_name as string | null) ?? null,
+    replyDueAt: rfq.reply_due_at ? new Date(rfq.reply_due_at as string).toISOString() : null,
+    dueState: dueState((rfq.reply_due_at as string | null) ?? null, qx.now, awaitingReply(status)),
+    next: rfqNextAction(status, (latest?.status as QuoteStatus | undefined) ?? null, (costing as { verdict?: string } | null)?.verdict ?? null),
+  };
+  const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
+  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {

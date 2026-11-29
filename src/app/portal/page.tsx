@@ -3,7 +3,7 @@
 import { ArrowRight, Plus, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
-import { ago, day, won } from "@/lib/client/format";
+import { ago, day, dt, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
 import { Steps } from "@/components/portal/Steps";
@@ -12,7 +12,7 @@ import { Badge, Card, Empty, cx } from "@/components/ui/ui";
 
 interface Home {
   customer: { id: string; name: string };
-  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string }[];
+  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string; replyBy: string | null }[];
   quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; revision: number }[];
   orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
@@ -33,7 +33,12 @@ export default function PortalHome() {
         return (
           <div className="space-y-5">
             <div className="rise flex flex-wrap items-end justify-between gap-3">
-              <h1 className="text-[1.6rem] font-extrabold tracking-tight">안녕하세요</h1>
+              <div className="min-w-0">
+                <h1 className="text-[1.6rem] font-extrabold tracking-tight">안녕하세요</h1>
+                <p className="mt-0.5 text-[0.84rem] text-ink-3" data-testid="portal-benefit">
+                  도면을 올리면 제작 가능 여부·견적·출하일 회신 예정 시각을 바로 받고, 생산·출하 진행을 전화 없이 확인합니다.
+                </p>
+              </div>
               {!readOnly && (
                 <PortalLink href="/portal/request" className="hov press inline-flex h-12 items-center gap-2 rounded-2xl bg-cta px-5 text-[0.95rem] font-bold text-white shadow-sm" testid="portal-new-request">
                   <Plus size={18} aria-hidden /> 견적 요청하기
@@ -123,7 +128,9 @@ export default function PortalHome() {
                         <PortalLink href={`/portal/rfq/${r.id}`} className="hov hov-row flex items-center justify-between gap-2 px-4 py-3 text-[0.86rem]">
                           <span className="min-w-0">
                             <span className="num font-bold">{r.case_no}</span> · {r.site_name || "현장 미기재"}
-                            <span className="block text-[0.74rem] text-ink-3">{ago(r.created_at)} 요청</span>
+                            <span className="block text-[0.74rem] text-ink-3">
+                              {ago(r.created_at)} 요청{r.replyBy && <> · 회신 예정 <b className="text-ink-2">{dt(r.replyBy)}</b></>}
+                            </span>
                           </span>
                           <Badge tone={r.status === "DECLINED" ? "bad" : "info"}>{r.label}</Badge>
                         </PortalLink>

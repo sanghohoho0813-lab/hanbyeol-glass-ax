@@ -4,7 +4,7 @@ import { useState } from "react";
 import { MessageSquare, Send } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { dt } from "@/lib/client/format";
-import { Q } from "@/components/common";
+import { DueBadge, Q } from "@/components/common";
 import { Drawer } from "@/components/ui/overlay";
 import { Badge, Button, Card, Empty, ErrorBox, Tabs, Textarea, Toggle, cx } from "@/components/ui/ui";
 
@@ -15,10 +15,10 @@ export function InquiryStatus({ s }: { s: string }) {
   return <Badge tone={tone}>{t}</Badge>;
 }
 
-export function InquiryList() {
+export function InquiryList({ initialOpen }: { initialOpen?: string | null }) {
   const [st, setSt] = useState<"OPEN" | "all">("OPEN");
-  const q = useQuery<{ id: string; subject: string; status: string; case_no: string | null; created_at: string; updated_at: string; customer_name: string }[]>("inquiry.list", { status: st === "OPEN" ? "OPEN" : undefined });
-  const [open, setOpen] = useState<string | null>(null);
+  const q = useQuery<{ id: string; subject: string; status: string; case_no: string | null; created_at: string; updated_at: string; customer_name: string; assignee_name: string | null; reply_due_at: string | null; due_state: string }[]>("inquiry.list", { status: st === "OPEN" ? "OPEN" : undefined });
+  const [open, setOpen] = useState<string | null>(initialOpen ?? null);
   return (
     <Card>
       <div className="flex items-center justify-between gap-2 px-5 pt-4">
@@ -37,10 +37,13 @@ export function InquiryList() {
                     <span className="min-w-0">
                       <span className="block truncate text-[0.9rem] font-semibold">{r.subject}</span>
                       <span className="block text-[0.74rem] text-ink-3">
-                        {r.customer_name} {r.case_no && `· ${r.case_no}`} · {dt(r.updated_at)}
+                        {r.customer_name} {r.case_no && `· ${r.case_no}`} · {dt(r.updated_at)} · 담당 {r.assignee_name ?? "미지정"}
                       </span>
                     </span>
-                    <InquiryStatus s={r.status} />
+                    <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                      <DueBadge at={r.reply_due_at} state={r.due_state} />
+                      <InquiryStatus s={r.status} />
+                    </span>
                   </button>
                 </li>
               ))}

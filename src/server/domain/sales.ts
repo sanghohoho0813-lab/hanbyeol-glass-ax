@@ -12,6 +12,7 @@ import { materialMap } from "@/lib/engine/config";
 import { elevated } from "../context";
 import { activeConfig, engineContext, lineSpecOf, materials as loadMaterials, type RfqLineRow } from "./common";
 import type { Tx } from "../sql";
+import { routeRequest } from "./intake";
 
 export const lineArgs = v.obj({
   label: v.dflt(v.str({ max: 80 }), ""),
@@ -121,8 +122,10 @@ export const submitRfq = command({
       if (n2.length !== a.fileIds.length) throw new AppError("VALIDATION", "첨부 파일을 찾을 수 없습니다. 다시 첨부해주세요.");
     }
     await cx.audit("rfq", id, null, { caseNo, customerId, lines: a.lines.length, channel }, caseNo);
+    // 접수 즉시 담당자·회신 기한 (고객 행동 1회 → 직원 재입력 0회)
+    const route = await routeRequest(cx, "RFQ", id, { reason: "NEW" });
     await cx.emit({ type: "RFQ_SUBMITTED", entityType: "rfq", entityId: id, caseNo, customerId, payload: { channel, lines: a.lines.length, reorder: !!a.sourceOrderId } });
-    return { rfqId: id, caseNo, duplicate: false };
+    return { rfqId: id, caseNo, duplicate: false, replyDueAt: route.dueAt };
 });
 
 const updateRfqArgs = v.obj({ rfqId: v.id("rfq_"), expectedVersion: v.int({ min: 1 }), siteName: v.dflt(v.str({ max: 120 }), ""), shipTo: v.dflt(v.str({ max: 200 }), ""), requestedDate: v.opt(v.date("희망 출하일")), targetPrice: v.opt(v.int({ min: 1, max: 2_000_000_000 })), note: v.dflt(v.str({ max: 2000 }), ""), lines: v.arr(lineArgs, { min: 1, max: 60 }) });
@@ -146,6 +149,7 @@ export const updateRfq = command({
       await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','CHANGE_REQUESTED','EXPIRED')`, [a.rfqId]);
     });
     await cx.audit("rfq", a.rfqId, { lines: before.length }, { lines: a.lines.length }, r.case_no);
+    if (cx.actor.role === "customer") await routeRequest(cx, "RFQ", a.rfqId, { reason: "CUSTOMER_FOLLOWUP" });
     await cx.emit({ type: "RFQ_UPDATED", entityType: "rfq", entityId: a.rfqId, caseNo: r.case_no, customerId: r.customer_id, payload: { lines: a.lines.length } });
     return { rfqId: a.rfqId, caseNo: r.case_no };
 });
@@ -433,6 +437,7 @@ export const requestQuoteChange = command({
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { status: "CHANGE_REQUESTED", decided_at: cx.now, decided_by: cx.actor.memberId, decision_note: a.message });
     await cx.tx.query(`update rfqs set status = 'CHANGE_REQUESTED', version = version + 1, updated_at = now() where id = $1`, [q.rfq_id]);
     await cx.audit("quote", a.quoteId, { status: q.status }, { status: "CHANGE_REQUESTED", message: a.message }, q.case_no);
+    if (cx.actor.role === "customer") await routeRequest(cx, "RFQ", q.rfq_id, { reason: "CUSTOMER_FOLLOWUP" });
     await cx.emit({ type: "QUOTE_CHANGE_REQUESTED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { message: a.message.slice(0, 200) } });
     return { status: "CHANGE_REQUESTED" };
 });

@@ -67,7 +67,7 @@ function Customers() {
         )}
       </div>
       {tab === "inquiries" ? (
-        <InquiryList />
+        <InquiryList initialOpen={sp.get("i")} />
       ) : (
         <Card>
           <Q q={q} rows={6}>

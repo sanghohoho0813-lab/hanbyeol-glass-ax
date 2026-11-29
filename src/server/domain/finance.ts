@@ -13,6 +13,7 @@ import { areaM2 } from "@/lib/engine/types";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, yymmdd, type Cx } from "../kernel";
+import { routeRequest } from "./intake";
 import { activeConfig, activeCost, materials as loadMaterials, recomputeOrder, type OrderLineRow } from "./common";
 import { addMove, lockInventory, reservedFor } from "./inventory";
 import { rescheduleAll } from "./production";
@@ -466,6 +467,7 @@ export const requestCancel = command({
   await insertRow(cx.tx, "inquiries", { id: inq, company_id: cx.actor.companyId, customer_id: o.customer_id, case_no: o.case_no, subject: `[취소 요청] ${o.case_no}`, status: "OPEN", created_by: cx.actor.memberId, data_class: cx.dataClass, created_at: cx.now, updated_at: cx.now });
   await insertRow(cx.tx, "inquiry_messages", { id: newId("iqm"), company_id: cx.actor.companyId, inquiry_id: inq, customer_id: o.customer_id, author_member_id: cx.actor.memberId, author_side: "CUSTOMER", body: a.reason, created_at: cx.now });
   await cx.emit({ type: "ORDER_CANCEL_REQUESTED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { reason: a.reason.slice(0, 200) } });
+  await routeRequest(cx, "INQUIRY", inq, { reason: "NEW" });
   return { inquiryId: inq };
 });
 

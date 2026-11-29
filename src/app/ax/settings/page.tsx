@@ -16,7 +16,8 @@ import { useToast } from "@/components/ui/overlay";
 import { Badge, Button, ErrorBox, Field, Input, Notice, PageHead, Select, Tabs, Toggle, cx } from "@/components/ui/ui";
 
 interface SD {
-  company: { name: string; biz_no: string; settings: { quoteValidityDays?: number; followUpDays?: number; practiceMode?: boolean; mergeWindowDays?: number; axOwner?: string }; data_class: string };
+  company: { name: string; biz_no: string; settings: { quoteValidityDays?: number; followUpDays?: number; practiceMode?: boolean; mergeWindowDays?: number; axOwner?: string; replyHours?: number; intakeAssigneeId?: string | null }; data_class: string };
+  staff: { id: string; name: string; role: string }[];
   config: FactoryConfig & { status: string; version: number };
   cost: (CostParams & { version: number; source: string }) | null;
   mode: string;
@@ -131,7 +132,7 @@ function Company({ d, isCeo }: { d: SD; isCeo: boolean }) {
   const s = d.company.settings;
   const cmd = useCommand();
   const toast = useToast();
-  const [f, setF] = useState({ companyName: d.company.name, quoteValidityDays: s.quoteValidityDays ?? 14, followUpDays: s.followUpDays ?? 3, mergeWindowDays: s.mergeWindowDays ?? 5, practiceMode: !!s.practiceMode, axOwner: s.axOwner ?? "" });
+  const [f, setF] = useState({ companyName: d.company.name, quoteValidityDays: s.quoteValidityDays ?? 14, followUpDays: s.followUpDays ?? 3, mergeWindowDays: s.mergeWindowDays ?? 5, practiceMode: !!s.practiceMode, axOwner: s.axOwner ?? "", replyHours: s.replyHours ?? 4, intakeAssigneeId: s.intakeAssigneeId ?? "AUTO" });
   async function save() {
     const r = await cmd.run("settings.update", f);
     if (r) toast("ok", "저장했습니다.");
@@ -150,6 +151,19 @@ function Company({ d, isCeo }: { d: SD; isCeo: boolean }) {
         </Field>
         <Field label="회신 확인 기준 (발송 후 일)" hint="이 기간이 지나도 회신 없는 견적을 AX 코치가 알려줍니다" htmlFor="s-follow">
           <Input id="s-follow" type="number" min={1} max={30} value={f.followUpDays} disabled={!isCeo} onChange={(e) => setF({ ...f, followUpDays: Number(e.target.value) || 3 })} />
+        </Field>
+        <Field label="거래처 요청 회신 기한 (업무시간)" hint="견적 요청·문의가 들어오면 이 시간(근무일 09~18시 기준) 안에 회신하도록 기한을 정합니다 — 데모 설정값" htmlFor="s-reply">
+          <Input id="s-reply" type="number" min={1} max={72} value={f.replyHours} disabled={!isCeo} onChange={(e) => setF({ ...f, replyHours: Number(e.target.value) || 4 })} />
+        </Field>
+        <Field label="접수 담당자" hint="비우면: 거래처 담당자 → 열린 요청이 가장 적은 사무실 직원 → 대표 순으로 자동 배정" htmlFor="s-intake">
+          <Select id="s-intake" value={f.intakeAssigneeId} disabled={!isCeo} onChange={(e) => setF({ ...f, intakeAssigneeId: e.target.value })}>
+            <option value="AUTO">자동 배정</option>
+            {d.staff.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.role === "ceo" ? "대표" : "사무실"})
+              </option>
+            ))}
+          </Select>
         </Field>
         <Field label="통합 생산 납기 창 (근무일)" hint="약속일이 이 범위 안인 계획 전 주문끼리 함께 생산 후보로 봅니다" htmlFor="s-merge">
           <Input id="s-merge" type="number" min={0} max={30} value={f.mergeWindowDays} disabled={!isCeo} onChange={(e) => setF({ ...f, mergeWindowDays: Number(e.target.value) || 0 })} />

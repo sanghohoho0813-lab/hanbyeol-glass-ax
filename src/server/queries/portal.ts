@@ -7,14 +7,18 @@ import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
 import { CUSTOMER_STEPS, stepIndex, type CustomerStage } from "@/lib/engine/progress";
 import { query } from "../kernel";
+import { awaitingReply, type RfqStatus } from "@/lib/engine/intake";
+
+/** 거래처에 보여줄 회신 예정 시각: 회신을 기다리는 상태일 때만 */
+const replyBy = (status: string, at: Date | string | null) => (awaitingReply(status as RfqStatus) && at ? new Date(at).toISOString() : null);
 
 const RFQ_STAGE: Record<string, string> = { SUBMITTED: "접수됨", IN_REVIEW: "견적 검토 중", QUOTED: "견적 도착", CHANGE_REQUESTED: "변경 요청 검토 중", CONVERTED: "발주 확정", DECLINED: "회신: 제작 불가", WITHDRAWN: "종료", EXPIRED: "견적 만료" };
 
 export const portalHome = query({ name: "portal.home", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
   const tx = qx.tx;
   const customer = (await tx.query(`select id, name, segment, payment_terms_days from customers where id = $1`, [qx.actor.customerId]))[0];
-  const rfqs = await tx.query<{ id: string; case_no: string; status: string; site_name: string; created_at: Date | string; requested_date: string | null; decline_reason: string; version: number }>(
-    `select id, case_no, status, site_name, created_at, requested_date, decline_reason, version from rfqs where status in ('SUBMITTED','IN_REVIEW','QUOTED','CHANGE_REQUESTED','DECLINED','EXPIRED') and created_at > now() - interval '60 days' order by created_at desc`,
+  const rfqs = await tx.query<{ id: string; case_no: string; status: string; site_name: string; created_at: Date | string; requested_date: string | null; decline_reason: string; version: number; reply_due_at: Date | string | null }>(
+    `select id, case_no, status, site_name, created_at, requested_date, decline_reason, version, reply_due_at from rfqs where status in ('SUBMITTED','IN_REVIEW','QUOTED','CHANGE_REQUESTED','DECLINED','EXPIRED') and created_at > now() - interval '60 days' order by created_at desc`,
   );
   const quotes = await tx.query<{ id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; sent_at: Date | string; version: number; revision: number }>(
     `select id, rfq_id, case_no, status, supply_amount, vat, total, valid_until, ship_date, sent_at, version, revision from quotes where status in ('SENT','ACCEPTED','CHANGE_REQUESTED','EXPIRED') order by sent_at desc`,
@@ -27,7 +31,7 @@ export const portalHome = query({ name: "portal.home", roles: ["customer"], args
   const today = qx.today;
   return {
     customer,
-    rfqs: rfqs.map((r) => ({ ...r, label: RFQ_STAGE[r.status] ?? r.status })),
+    rfqs: rfqs.map(({ reply_due_at, ...r }) => ({ ...r, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) })),
     quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.valid_until < today && q.status === "SENT") })),
     orders: orders.map((o) => ({ ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) })),
     shipments,
@@ -38,8 +42,8 @@ export const portalHome = query({ name: "portal.home", roles: ["customer"], args
 
 export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
   const tx = qx.tx;
-  const r = (await tx.query<{ id: string; case_no: string; status: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: Date | string; version: number; target_price: number | null; include_delivery: boolean }>(
-    `select id, case_no, status, site_name, ship_to, requested_date, note, decline_reason, created_at, version, target_price, include_delivery from rfqs where id = $1`,
+  const r = (await tx.query<{ id: string; case_no: string; status: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: Date | string; version: number; target_price: number | null; include_delivery: boolean; reply_due_at: Date | string | null }>(
+    `select id, case_no, status, site_name, ship_to, requested_date, note, decline_reason, created_at, version, target_price, include_delivery, reply_due_at from rfqs where id = $1`,
     [a.rfqId],
   ))[0];
   if (!r) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
@@ -51,7 +55,8 @@ export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: 
   );
   const qlines = quotes[0] ? await tx.query(`select line_no, description, qty, area_m2, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [quotes[0].id]) : [];
   const order = (await tx.query(`select id, case_no, customer_stage, status from orders where rfq_id = $1`, [a.rfqId]))[0] ?? null;
-  return { rfq: { ...r, label: RFQ_STAGE[r.status] ?? r.status }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today) })), quoteLines: qlines, order, today: qx.today };
+  const { reply_due_at, ...rest } = r;
+  return { rfq: { ...rest, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today) })), quoteLines: qlines, order, today: qx.today };
 });
 
 export const portalOrder = query({ name: "portal.order", roles: ["customer"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
@@ -85,7 +90,8 @@ export const portalHistory = query({ name: "portal.history", roles: ["customer"]
 });
 
 export const portalInquiries = query({ name: "portal.inquiries", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
-  return qx.tx.query(`select id, subject, status, case_no, created_at, updated_at from inquiries order by updated_at desc limit 100`);
+  const rows = await qx.tx.query<{ id: string; status: string; reply_due_at: Date | string | null }>(`select id, subject, status, case_no, created_at, updated_at, reply_due_at from inquiries order by updated_at desc limit 100`);
+  return rows.map(({ reply_due_at, ...r }) => ({ ...r, replyBy: r.status === "OPEN" && reply_due_at ? new Date(reply_due_at).toISOString() : null }));
 });
 
 export const portalAccount = query({ name: "portal.account", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {

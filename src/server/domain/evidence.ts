@@ -253,20 +253,30 @@ async function verifyMissions(tx: Tx, e: EventRow, now: Date) {
   void now;
 }
 
+/** 서울 시각 HH:mm (오늘이 아니면 MM-DD HH:mm) */
+function kstHm(t: Date | string): string {
+  const k = new Date(new Date(t).getTime() + 9 * 3600_000).toISOString();
+  return `${k.slice(5, 10)} ${k.slice(11, 16)}`;
+}
+
 /** 현재 데이터에서 사용자별 미션 후보 계산 (점수 = 걸린 금액·긴급도) */
-export async function missionCandidates(tx: Tx, role: string, today: string): Promise<MissionDraft[]> {
+export async function missionCandidates(tx: Tx, role: string, today: string, memberId?: string, now: Date = new Date()): Promise<MissionDraft[]> {
   const out: MissionDraft[] = [];
   const settings = (await tx.query<{ settings: { followUpDays?: number } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
   const follow = settings.followUpDays ?? 3;
   if (role === "office" || role === "ceo") {
-    const pending = await tx.query<{ rfq_id: string; case_no: string; customer: string; created_at: Date | string; supply: number; verdict: string; below: boolean }>(
-      `select r.id as rfq_id, r.case_no, c.name as customer, r.created_at, q.supply_amount as supply, qc.verdict, coalesce((qc.override->>'belowFloor')::boolean, false) as below
+    // 사무실: 내가 담당이거나 담당이 없는 요청만 (다른 담당자의 요청은 그 사람의 미션) · 대표: 하한가 미만 승인 판단
+    const pending = await tx.query<{ rfq_id: string; case_no: string; customer: string; created_at: Date | string; supply: number; verdict: string; below: boolean; reply_due_at: Date | string | null; assignee_member_id: string | null }>(
+      `select r.id as rfq_id, r.case_no, c.name as customer, r.created_at, q.supply_amount as supply, qc.verdict, coalesce((qc.override->>'belowFloor')::boolean, false) as below, r.reply_due_at, r.assignee_member_id
        from rfqs r join customers c on c.id = r.customer_id join quotes q on q.rfq_id = r.id and q.status = 'DRAFT' join quote_costings qc on qc.quote_id = q.id
-       where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') order by r.created_at limit 10`,
+       where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') order by r.reply_due_at nulls last, r.created_at limit 20`,
     );
     for (const r of pending) {
-      const hours = Math.max(0, Math.round((Date.now() - new Date(r.created_at).getTime()) / 3_600_000));
+      const hours = Math.max(0, Math.round((now.getTime() - new Date(r.created_at).getTime()) / 3_600_000));
       if (role === "ceo" && !r.below) continue;
+      if (role === "office" && memberId && r.assignee_member_id && r.assignee_member_id !== memberId) continue;
+      const overdue = !!r.reply_due_at && new Date(r.reply_due_at).getTime() < now.getTime();
+      const dueNote = r.reply_due_at ? (overdue ? " · 회신 기한 지남" : ` · 회신 기한 ${kstHm(r.reply_due_at)}`) : "";
       const blocked = r.verdict === "BLOCKED";
       out.push({
         kind: role === "ceo" ? "APPROVE_BELOW_FLOOR" : blocked ? "QUOTE_BLOCKED_REPLY" : "QUOTE_PENDING",
@@ -274,15 +284,24 @@ export async function missionCandidates(tx: Tx, role: string, today: string): Pr
         targetId: r.rfq_id,
         caseNo: r.case_no,
         title: role === "ceo" ? `${r.case_no} 하한가 미만 견적 승인 판단` : blocked ? `${r.case_no} ${r.customer} 제조 불가 — 사양 변경 안내 또는 회신` : `${r.case_no} ${r.customer} 견적 검토·발송`,
-        reason: blocked ? `접수 ${hours}시간 경과 · 안전·필수 제조조건 위반으로 승인할 수 없음 · 대안 사양과 함께 회신 필요` : `접수 ${hours}시간 경과 · 엔진 판정 ${r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
+        reason: blocked ? `접수 ${hours}시간 경과${dueNote} · 안전·필수 제조조건 위반으로 승인할 수 없음 · 대안 사양과 함께 회신 필요` : `접수 ${hours}시간 경과${dueNote} · 엔진 판정 ${r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
         expectedEffect: blocked ? "거래처가 기다리지 않게 빠른 회신 → 재요청·수주 기회 유지" : "견적 처리시간(KPI-3) 단축 → 수주 가능성 상승",
         route: `/ax/quotes/${r.rfq_id}`,
         verifyEvent: role === "ceo" ? "QUOTE_APPROVED|QUOTE_SENT" : blocked ? "RFQ_DECLINED" : "QUOTE_SENT",
-        score: r.supply / 1000 + hours * 50 + (blocked ? 2000 : 0),
+        score: r.supply / 1000 + hours * 50 + (blocked ? 2000 : 0) + (overdue ? 5000 : 0),
       });
 
     }
     if (role === "office") {
+      // 거래처 문의: 내 담당(또는 담당 없음) · 답변 이벤트로 검증
+      const inq = await tx.query<{ id: string; subject: string; customer: string; case_no: string | null; reply_due_at: Date | string | null; assignee_member_id: string | null }>(
+        `select i.id, i.subject, c.name as customer, i.case_no, i.reply_due_at, i.assignee_member_id from inquiries i join customers c on c.id = i.customer_id where i.status = 'OPEN' order by i.reply_due_at nulls last limit 10`,
+      );
+      for (const i of inq) {
+        if (memberId && i.assignee_member_id && i.assignee_member_id !== memberId) continue;
+        const overdue = !!i.reply_due_at && new Date(i.reply_due_at).getTime() < now.getTime();
+        out.push({ kind: "INQUIRY_REPLY", targetType: "inquiry", targetId: i.id, caseNo: i.case_no, title: `${i.customer} 문의 답변 — ${i.subject.slice(0, 30)}`, reason: i.reply_due_at ? (overdue ? "회신 기한 지남 · 거래처가 답변을 기다리는 중" : `회신 기한 ${kstHm(i.reply_due_at)}`) : "답변 대기", expectedEffect: "거래처 응답 속도 → 재주문·신뢰", route: `/ax/customers?tab=inquiries&i=${i.id}`, verifyEvent: "INQUIRY_ANSWERED", score: 1200 + (overdue ? 5000 : 0) });
+      }
       const sent = await tx.query<{ quote_id: string; customer_id: string; case_no: string; customer: string; sent_at: Date | string; supply: number; valid_until: string }>(
         `select q.id as quote_id, q.customer_id, q.case_no, c.name as customer, q.sent_at, q.supply_amount as supply, q.valid_until from quotes q join customers c on c.id = q.customer_id where q.status = 'SENT' order by q.sent_at limit 20`,
       );
@@ -349,7 +368,7 @@ export async function reorderSignals(tx: Tx, today: string) {
 /** 오늘의 미션 갱신 (최대 3개) — 이미 만든 미션은 유지, 대상이 사라진 미션은 만료 */
 export const refreshCoach = command({ name: "coach.refresh", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => {
   await syncEvidence(cx.tx, cx.actor.companyId, cx.now);
-  const cands = await missionCandidates(cx.tx, cx.actor.role, cx.today);
+  const cands = await missionCandidates(cx.tx, cx.actor.role, cx.today, cx.actor.memberId, cx.now);
   const todays = await cx.tx.query<{ id: string; kind: string; target_id: string; status: string }>(`select id, kind, target_id, status from coach_missions where member_id = $1 and day = $2`, [cx.actor.memberId, cx.today]);
   const live = new Set(cands.map((c) => `${c.kind}|${c.targetId}`));
   for (const m of todays.filter((t) => ["SHOWN", "ADOPTED"].includes(t.status) && !live.has(`${t.kind}|${t.target_id}`)))

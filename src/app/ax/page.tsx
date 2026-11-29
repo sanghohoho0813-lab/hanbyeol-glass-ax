@@ -1,17 +1,34 @@
 "use client";
 /** 오늘의 업무 — 처리할 일 · 근거가 붙은 제안 · 견적 판단 대기 · 납기 위험 · 공정 부하 · 매출·기회 · KPI */
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Info, Siren } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ArrowRight, Inbox, Info, Siren, Target } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { ORDER_STATUS_LABEL, ORDER_TONE, STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, man, pct, won } from "@/lib/client/format";
 import type { KpiValue } from "@/lib/engine/kpi";
-import { CaseNo, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
+import { CaseNo, DueBadge, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
 import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
 
+interface InboxRow {
+  kind: "RFQ" | "INQUIRY";
+  id: string;
+  case_no: string | null;
+  title: string;
+  customer_name: string;
+  status: string;
+  assignee_name: string | null;
+  reply_due_at: string | null;
+  dueState: string;
+  mine: boolean;
+  next: { key: string; label: string; side: string };
+  route: string;
+}
 interface Dash {
   today: string;
+  inbox: InboxRow[];
+  topActions: { kind: string; title: string; reason: string; expectedEffect: string; route: string }[];
   role: string;
   queue: Record<string, number>;
   pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; est_margin_rate: number | null }[];
@@ -39,6 +56,7 @@ export default function TodayPage() {
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">
+            <TopActions rows={d.topActions} />
             <section data-tour="today-queue" aria-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
               {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
               {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub="발송 후 거래처 결정 대기" href="/ax/quotes?status=QUOTED" />}
@@ -47,6 +65,8 @@ export default function TodayPage() {
               <Stat label="재작업" value={d.queue.reworkOpen} sub="검사 불합격 처리 대기" tone={d.queue.reworkOpen ? "bad" : undefined} href="/ax/quality" />
               <Stat label="출하 대기" value={d.queue.readyToShip} sub={priceOk ? `미청구 ${d.queue.unbilled} · 연체 ${d.queue.overdue}` : "검사 합격 · 출하 가능"} tone={d.queue.overdue ? "bad" : undefined} href="/ax/finance" />
             </section>
+
+            {priceOk && <InboxSection rows={d.inbox} overdue={d.queue.overdueReplies ?? 0} />}
 
             {d.insights.length > 0 && (
               <Section title="확인이 필요한 신호" sub="규칙·통계·최적화 계산 결과입니다 (학습된 AI 모델이 아닙니다). 근거를 함께 표시합니다." tour="today-insights">
@@ -259,6 +279,79 @@ function DueSoonCard({ rows }: { rows: Dash["dueSoon"] }) {
   return (
     <Section title="다가오는 납기 (7일)" sub="약속 출하일 기준">
       <DueList rows={rows} />
+    </Section>
+  );
+}
+
+/** 지금 먼저 할 일 (최대 3) — AX 코치와 같은 후보 계산 · 실제 처리 이벤트가 있어야 코치에서 완료로 기록 */
+function TopActions({ rows }: { rows: Dash["topActions"] }) {
+  if (!rows.length) return null;
+  return (
+    <section aria-label="지금 먼저 할 일" className="rise rounded-[var(--radius-card)] border border-active/25 bg-active-soft/40 p-3.5" data-testid="top-actions">
+      <div className="mb-2 flex items-center gap-2 text-[0.82rem] font-bold text-tink">
+        <Target size={16} aria-hidden /> 지금 먼저 할 일
+        <Link href="/ax/coach" className="hov ml-auto text-[0.76rem] font-semibold text-tink hover:underline">
+          AX 코치에서 시작
+        </Link>
+      </div>
+      <ol className="grid gap-2 @3xl/main:grid-cols-3">
+        {rows.map((a, i) => (
+          <li key={i}>
+            <Link href={a.route} className="hov hov-lift press flex h-full min-h-[48px] gap-2.5 rounded-xl border border-line bg-surface p-3">
+              <span className="num grid size-6 shrink-0 place-items-center rounded-full bg-cta text-[0.74rem] font-bold text-white">{i + 1}</span>
+              <span className="min-w-0">
+                <span className="block text-[0.86rem] font-bold leading-snug text-ink">{a.title}</span>
+                <span className="mt-0.5 block text-[0.74rem] text-ink-3">{a.reason}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** 거래처 요청 접수함 — 회신 기다리는 요청·문의 (담당자·회신 기한·다음 행동) */
+function InboxSection({ rows, overdue }: { rows: InboxRow[]; overdue: number }) {
+  const [mine, setMine] = useState(false);
+  const list = mine ? rows.filter((r) => r.mine) : rows;
+  return (
+    <Section
+      title="거래처 요청 접수함"
+      sub="거래처가 보낸 요청은 접수 즉시 담당자와 회신 기한(업무시간)이 정해집니다."
+      right={
+        <div className="flex items-center gap-2">
+          {overdue > 0 && <Badge tone="bad">기한 지남 {overdue}</Badge>}
+          <button type="button" onClick={() => setMine(!mine)} aria-pressed={mine} className={cx("hov press min-h-[36px] rounded-lg border px-2.5 text-[0.78rem] font-semibold", mine ? "border-active bg-active-soft text-tink" : "border-line text-ink-2")} data-testid="inbox-mine">
+            내 담당만
+          </button>
+        </div>
+      }
+    >
+      {list.length === 0 ? (
+        <Empty title={mine ? "내가 담당한 대기 요청이 없습니다." : "회신을 기다리는 요청이 없습니다."} icon={<Inbox size={26} />} />
+      ) : (
+        <ul className="divide-y divide-line" data-testid="inbox">
+          {list.slice(0, 8).map((r) => (
+            <li key={`${r.kind}-${r.id}`}>
+              <Link href={r.route} className="hov hov-row flex min-h-[48px] flex-wrap items-center gap-x-3 gap-y-1 py-2.5" data-testid="inbox-row">
+                <Badge tone={r.kind === "RFQ" ? "info" : "neutral"}>{r.kind === "RFQ" ? "견적 요청" : "문의"}</Badge>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[0.88rem] font-semibold">
+                    {r.case_no && <span className="num mr-1 text-ink-3">{r.case_no}</span>}
+                    {r.customer_name} · {r.title}
+                  </span>
+                  <span className="block text-[0.74rem] text-ink-3">
+                    다음: <b className="text-ink-2">{r.next.label}</b> · 담당 {r.assignee_name ?? "미지정"}
+                  </span>
+                </span>
+                <DueBadge at={r.reply_due_at} state={r.dueState} />
+                <ArrowRight size={15} className="text-ink-3" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
   );
 }

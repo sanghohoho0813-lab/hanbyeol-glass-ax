@@ -816,6 +816,17 @@ alter table cost_params drop constraint if exists cost_params_source_check;
 alter table cost_params add constraint cost_params_source_check check (source in ('DEMO_DEFAULT','MANUAL','COST_TABLE','CALIBRATION'))
 `,
   },
+  {
+    // v5.0 고객 요청 자동 배정: 담당자·회신 기한 (요청·문의)
+    name: "003_request_routing",
+    sql: `
+alter table rfqs add column if not exists reply_due_at timestamptz;
+alter table inquiries add column if not exists assignee_member_id text;
+alter table inquiries add column if not exists reply_due_at timestamptz;
+create index if not exists rfqs_assignee on rfqs(company_id, assignee_member_id, status);
+create index if not exists inquiries_assignee on inquiries(company_id, assignee_member_id, status)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -876,6 +887,7 @@ export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
   orders: ["priority", "note", "hold_reason", "status_before_hold", "status_before_cancel", "confirmed_by", "cancelled_by"],
   quotes: ["basis", "created_by", "approved_by"],
   rfqs: ["raw_price", "assignee_member_id"],
+  inquiries: ["assignee_member_id"],
   shipments: ["delivery_cost"],
   payments: ["note", "created_by"],
   members: ["password_hash", "failed_logins", "locked_until"],
@@ -887,7 +899,8 @@ const TABLE_COLUMNS: Record<string, string[]> = {
   customers: ["id", "company_id", "customer_id", "code", "name", "segment", "biz_no", "phone", "email", "address", "region", "grade", "status", "payment_terms_days", "owner_member_id", "note", "data_class", "version", "created_at", "updated_at"],
   orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at"],
   quotes: ["id", "company_id", "rfq_id", "case_no", "customer_id", "revision", "status", "valid_until", "ship_date", "supply_amount", "vat", "total", "terms", "customer_note", "basis", "created_by", "approved_by", "approved_at", "sent_at", "decided_at", "decided_by", "decision_note", "data_class", "version", "created_at", "updated_at"],
-  rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "assignee_member_id", "data_class", "version", "created_at", "updated_at"],
+  rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
+  inquiries: ["id", "company_id", "customer_id", "case_no", "subject", "status", "created_by", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
   shipments: ["id", "company_id", "order_id", "customer_id", "shipment_no", "status", "planned_date", "dispatched_at", "delivered_at", "vehicle", "driver", "lines", "delivery_cost", "received_by", "note", "data_class", "version", "created_at"],
   payments: ["id", "company_id", "invoice_id", "customer_id", "amount", "paid_on", "method", "note", "status", "void_reason", "data_class", "created_by", "created_at"],
   members: ["id", "company_id", "email", "name", "title", "role", "customer_id", "password_hash", "active", "must_change_password", "failed_logins", "locked_until", "last_login_at", "data_class", "version", "created_at", "updated_at"],
@@ -989,7 +1002,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v3";
+export const SECURITY_VERSION = "security_v4";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

@@ -6,8 +6,9 @@ import { KPI_CONTRACTS } from "@/lib/engine/kpi";
 import { query } from "../kernel";
 import { appMode } from "../mode";
 import { activeConfig, activeCost, availableRemnants } from "../domain/common";
-import { reorderSignals } from "../domain/evidence";
+import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
+import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
 
@@ -54,6 +55,22 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
     `select r.id as rfq_id, r.case_no, r.created_at, r.requested_date, c.name as customer_name, q.id as quote_id, q.supply_amount, q.ship_date, qc.verdict, qc.est_margin_rate, qc.est_cost, qc.floor_price
      from rfqs r join customers c on c.id = r.customer_id join quotes q on q.rfq_id = r.id and q.status = 'DRAFT' join quote_costings qc on qc.quote_id = q.id where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') order by r.created_at limit 8`,
   );
+  // 접수함: 회신을 기다리는 거래처 요청·문의 (담당자·기한·다음 행동) — 기한 지난 것부터
+  const inboxRows = role === "production" ? [] : await tx.query<{ kind: string; id: string; case_no: string | null; title: string; customer_name: string; status: string; quote_status: string | null; verdict: string | null; assignee_member_id: string | null; assignee_name: string | null; reply_due_at: string | null; created_at: string; version: number }>(
+    `select 'RFQ' as kind, r.id, r.case_no, coalesce(nullif(r.site_name,''), '견적 요청') as title, c.name as customer_name, r.status, lq.status as quote_status, qc.verdict, r.assignee_member_id, m.name as assignee_name, r.reply_due_at, r.created_at, r.version
+       from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.assignee_member_id
+       left join lateral (select q.id, q.status from quotes q where q.rfq_id = r.id order by q.revision desc limit 1) lq on true left join quote_costings qc on qc.quote_id = lq.id
+      where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED')
+     union all
+     select 'INQUIRY', i.id, i.case_no, i.subject, c.name, i.status, null, null, i.assignee_member_id, m.name, i.reply_due_at, i.created_at, i.version
+       from inquiries i join customers c on c.id = i.customer_id left join members m on m.id = i.assignee_member_id where i.status = 'OPEN'
+     order by reply_due_at nulls last, created_at limit 30`,
+  );
+  const inbox = inboxRows.map((r) => {
+    const waiting = r.kind === "RFQ" ? awaitingReply(r.status as RfqStatus) : r.status === "OPEN";
+    const next = r.kind === "RFQ" ? rfqNextAction(r.status as RfqStatus, r.quote_status as QuoteStatus | null, r.verdict) : { key: "ANSWER", label: "문의 답변", side: "STAFF" as const };
+    return { ...r, mine: r.assignee_member_id === qx.actor.memberId, dueState: dueState(r.reply_due_at, qx.now, waiting), next, route: r.kind === "RFQ" ? `/ax/quotes/${r.id}` : `/ax/customers?tab=inquiries&i=${r.id}` };
+  });
   const lateRisk = await tx.query(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, c.name as customer_name ${priceOk ? ", o.supply_amount" : ""} from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') and o.promised_date is not null and o.planned_ship_date is not null and o.planned_ship_date > o.promised_date order by o.promised_date limit 8`);
   const dueSoon = await tx.query(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, o.customer_stage, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP') and o.promised_date <= $1 order by o.promised_date limit 10`, [addDays(today, 7)]);
   const remnants = await availableRemnants(tx);
@@ -95,7 +112,11 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
     if (usable.length) insights.push({ level: "info", title: `계획 전 주문과 같은 재질의 재사용 잔재 ${usable.reduce((s, [, g]) => s + g.n, 0)}장`, detail: `${usable.map(([m, g]) => `${m} ${g.n}장(${g.area.toFixed(1)}㎡)`).join(" · ")} — 생산계획을 만들 때 잔재부터 배치합니다.`, route: "/ax/optimize", basis: "RULE: 계획 전 주문 재질 = 재고 잔재 재질" });
   }
   if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "STATISTICAL: 검사 기록 합계" });
-  return { today, role, queue, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, est_margin_rate: null, est_cost: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
+  // 지금 먼저 할 일 (최대 3): AX 코치와 같은 후보 계산 — 화면마다 따로 우선순위를 만들지 않는다
+  const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
+  const overdueReplies = inbox.filter((i) => i.dueState === "OVERDUE").length;
+  if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "RULE: 회신 기한(업무시간) < 현재 · 회신 전 상태" });
+  return { today, role, queue: { ...queue, overdueReplies }, inbox, topActions, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, est_margin_rate: null, est_cost: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
 });
 
 export const financeOverview = query({ name: "finance.overview", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
@@ -144,12 +165,13 @@ export const settingsGet = query({ name: "settings.get", roles: [...INTERNAL], a
   const cfg = await activeConfig(qx.tx);
   const priceOk = qx.actor.role !== "production";
   const cost = priceOk ? await activeCost(qx.tx) : null;
-  return { company, config: cfg, cost: priceOk ? cost : null, mode: appMode() };
+  const staff = await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`);
+  return { company, config: cfg, cost: priceOk ? cost : null, mode: appMode(), staff };
 });
 
 export const inquiriesInternal = query({ name: "inquiry.list", roles: ["ceo", "office"], args: v.obj({ status: v.opt(v.str({ max: 10 })) }) }).run(async (qx, a) => {
-  const list = await qx.tx.query(`select i.id, i.subject, i.status, i.case_no, i.created_at, i.updated_at, i.version, c.name as customer_name, c.id as customer_id from inquiries i join customers c on c.id = i.customer_id where ($1::text is null or i.status = $1) order by i.updated_at desc limit 100`, [a.status ?? null]);
-  return list;
+  const list = await qx.tx.query<Record<string, unknown> & { status: string; reply_due_at: string | null }>(`select i.id, i.subject, i.status, i.case_no, i.created_at, i.updated_at, i.version, i.assignee_member_id, i.reply_due_at, m.name as assignee_name, c.name as customer_name, c.id as customer_id from inquiries i join customers c on c.id = i.customer_id left join members m on m.id = i.assignee_member_id where ($1::text is null or i.status = $1) order by i.updated_at desc limit 100`, [a.status ?? null]);
+  return list.map((r) => ({ ...r, due_state: dueState(r.reply_due_at, qx.now, r.status === "OPEN") }));
 });
 
 export const inquiryThread = query({ name: "inquiry.thread", roles: ["ceo", "office", "customer"], args: v.obj({ inquiryId: v.id("inq_") }) }).run(async (qx, a) => {

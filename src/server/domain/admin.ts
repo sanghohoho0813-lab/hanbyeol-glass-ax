@@ -67,11 +67,18 @@ export const resetPassword = command({ name: "member.resetPassword", roles: ["ce
 export const updateSettings = command({
   name: "settings.update",
   roles: ["ceo"],
-  args: v.obj({ companyName: v.opt(v.str({ min: 1, max: 80 })), quoteValidityDays: v.opt(v.int({ min: 3, max: 90, label: "견적 유효기간" })), followUpDays: v.opt(v.int({ min: 1, max: 30, label: "회신 독촉 기준일" })), practiceMode: v.opt(v.bool()), mergeWindowDays: v.opt(v.int({ min: 0, max: 30 })), axOwner: v.opt(v.str({ max: 40, label: "AX Owner" })) }),
+  args: v.obj({ companyName: v.opt(v.str({ min: 1, max: 80 })), quoteValidityDays: v.opt(v.int({ min: 3, max: 90, label: "견적 유효기간" })), followUpDays: v.opt(v.int({ min: 1, max: 30, label: "회신 독촉 기준일" })), practiceMode: v.opt(v.bool()), mergeWindowDays: v.opt(v.int({ min: 0, max: 30 })), axOwner: v.opt(v.str({ max: 40, label: "AX Owner" })), replyHours: v.opt(v.int({ min: 1, max: 72, label: "회신 기한(업무시간)" })), intakeAssigneeId: v.opt(v.str({ max: 60, label: "접수 담당자" })) }),
 }).run(async (cx, a) => {
   const c = await one<{ name: string; settings: Record<string, unknown> }>(cx.tx, `select name, settings from companies where id = $1 for update`, [cx.actor.companyId]);
   const next = { ...c.settings };
-  for (const k of ["quoteValidityDays", "followUpDays", "practiceMode", "mergeWindowDays", "axOwner"] as const) if (a[k] !== undefined) next[k] = a[k];
+  // "AUTO" = 접수 담당자 지정 해제 (빈 값은 입력 검증에서 '바꾸지 않음'으로 처리되므로 명시 값 사용)
+  if (a.intakeAssigneeId && a.intakeAssigneeId !== "AUTO") {
+    const m = (await cx.tx.query<{ role: string; active: boolean }>(`select role, active from members where id = $1`, [a.intakeAssigneeId]))[0];
+    if (!m || !m.active || !["office", "ceo"].includes(m.role)) throw new AppError("VALIDATION", "접수 담당자는 사용 중인 사무실 직원 또는 대표여야 합니다.");
+  }
+  for (const k of ["quoteValidityDays", "followUpDays", "practiceMode", "mergeWindowDays", "axOwner", "replyHours"] as const) if (a[k] !== undefined) next[k] = a[k];
+  // 자동 배정: 거래처 담당자 → 열린 요청이 적은 사무실 직원 → 대표 순
+  if (a.intakeAssigneeId !== undefined) next.intakeAssigneeId = a.intakeAssigneeId === "AUTO" ? null : a.intakeAssigneeId;
   await cx.tx.query(`update companies set name = $2, settings = $3, updated_at = now() where id = $1`, [cx.actor.companyId, a.companyName ?? c.name, JSON.stringify(next)]);
   await cx.audit("company", cx.actor.companyId, { name: c.name, settings: c.settings }, { name: a.companyName ?? c.name, settings: next });
   await cx.emit({ type: "SETTINGS_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: next });

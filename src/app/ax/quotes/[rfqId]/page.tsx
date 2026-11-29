@@ -8,13 +8,15 @@ import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { CHANNEL_LABEL, EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL, QUOTE_STATUS, RFQ_STATUS, ORDER_STATUS_LABEL } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
-import { CaseNo, CaseTimeline, Q, SB, Section, type EventRow } from "@/components/common";
+import { CaseNo, CaseTimeline, DueBadge, Q, SB, Section, type EventRow } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCard, PriceCard } from "@/components/quote/QuoteAnalysis";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Textarea, cx } from "@/components/ui/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
 
 interface Detail {
+  routing: { assigneeId: string | null; assigneeName: string | null; replyDueAt: string | null; dueState: string; next: { key: string; label: string; side: string } };
+  staff: { id: string; name: string; role: string }[];
   rfq: Record<string, unknown> & { id: string; case_no: string; status: string; version: number; customer_name: string; customer_id: string; channel: string; site_name: string; ship_to: string; requested_date: string | null; target_price: number | null; include_delivery: boolean; note: string; decline_reason: string; created_at: string; submitted_by_name: string | null };
   lines: { line_no: number; label: string; kind: string; plies: { materialId: string; process: string }[]; interlayer: string | null; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number; rotation_allowed: boolean; note: string }[];
   files: { id: string; name: string; size: number }[];
@@ -86,6 +88,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                 )}
               </div>
               <div className="min-w-0 space-y-5">
+                <RoutingCard d={d} canEdit={biz} />
                 <Section title="요청 내용">
                   <KV
                     cols={1}
@@ -399,5 +402,48 @@ function AdjustButton({ d }: { d: Detail }) {
         </div>
       </Modal>
     </>
+  );
+}
+
+/** 접수 담당 · 회신 기한 · 다음 행동 (거래처 요청이 들어오면 자동으로 정해짐) */
+function RoutingCard({ d, canEdit }: { d: Detail; canEdit: boolean }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const [to, setTo] = useState(d.routing.assigneeId ?? "");
+  const open = ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED", "QUOTED", "EXPIRED"].includes(d.rfq.status);
+  async function save() {
+    const r = await cmd.run("intake.assign", { kind: "RFQ", id: d.rfq.id, memberId: to, expectedVersion: d.rfq.version });
+    if (r) toast("ok", "담당자를 바꿨습니다.");
+  }
+  return (
+    <Section title="접수 담당 · 다음 행동">
+      <div className="space-y-2 text-[0.86rem]" data-testid="routing-card">
+        <p>
+          다음 행동: <b data-testid="routing-next">{d.routing.next.label}</b>
+        </p>
+        <p className="flex flex-wrap items-center gap-2">
+          담당 <b data-testid="routing-assignee">{d.routing.assigneeName ?? "미지정"}</b>
+          <DueBadge at={d.routing.replyDueAt} state={d.routing.dueState} />
+        </p>
+        {canEdit && open && d.staff.length > 1 && (
+          <div className="flex flex-wrap items-end gap-2 pt-1">
+            <label className="sr-only" htmlFor="routing-to">
+              담당자 변경
+            </label>
+            <Select id="routing-to" value={to} onChange={(e) => setTo(e.target.value)} className="w-auto min-w-[9rem]">
+              {d.staff.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.role === "ceo" ? "대표" : "사무실"})
+                </option>
+              ))}
+            </Select>
+            <Button size="sm" variant="soft" busy={cmd.busy} disabled={!to || to === d.routing.assigneeId} onClick={save} data-testid="routing-save">
+              담당 변경
+            </Button>
+          </div>
+        )}
+        <ErrorBox error={cmd.error} />
+      </div>
+    </Section>
   );
 }

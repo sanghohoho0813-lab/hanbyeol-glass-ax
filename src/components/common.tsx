@@ -203,3 +203,20 @@ export function Section({ title, sub, right, children, className, tour, testid }
 export function TableWrap({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cx("-mx-5 overflow-x-auto border-t border-line", className)}>{children}</div>;
 }
+
+/** 회신 기한 표시 (기한 상태는 서버가 계산한 값 — OVERDUE·SOON·OK·NONE) */
+export function DueBadge({ at, state }: { at: string | null | undefined; state: string | undefined }) {
+  if (!at || !state || state === "NONE") return null;
+  const t = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(at));
+  if (state === "OVERDUE")
+    return (
+      <Badge tone="bad" title={`회신 기한 ${t}`}>
+        기한 지남 · {t}
+      </Badge>
+    );
+  return (
+    <Badge tone={state === "SOON" ? "warn" : "neutral"} title="회신 기한 (업무시간 기준)">
+      회신 {t}
+    </Badge>
+  );
+}
