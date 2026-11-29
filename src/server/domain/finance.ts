@@ -67,7 +67,8 @@ export const dispatchShipment = command({
   const revenue = s.lines.reduce((sum, l) => sum + (lines.find((x) => x.id === l.orderLineId)?.unit_price ?? 0) * l.qty, 0);
   await cx.audit("shipment", a.shipmentId, { status: "PLANNED" }, { status: "DISPATCHED", revenue }, o.case_no);
   await cx.emit({ type: "SHIPMENT_DISPATCHED", entityType: "shipment", entityId: a.shipmentId, caseNo: o.case_no, customerId: s.customer_id, payload: { shipmentNo: s.shipment_no, revenue, orderStatus: r.status } });
-  return { revenue, orderStatus: r.status };
+  // 생산 담당도 출하할 수 있으므로 응답에 매출 금액을 넣지 않는다 (감사·이벤트에는 남음)
+  return { orderStatus: r.status };
 });
 
 export const deliverShipment = command({

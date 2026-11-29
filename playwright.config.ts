@@ -30,6 +30,7 @@ export default defineConfig({
     url: `http://localhost:${PORT}/api/health`,
     timeout: 300_000,
     reuseExistingServer: !process.env.CI,
-    env: { APP_MODE: "demo", DATABASE_URL: `pglite:${DB}`, NODE_ENV: "production" },
+    // 실제 Postgres로: E2E_DATABASE_URL=postgres://... (빈 DB)
+    env: { APP_MODE: "demo", DATABASE_URL: process.env.E2E_DATABASE_URL ?? `pglite:${DB}`, NODE_ENV: "production" },
   },
 });

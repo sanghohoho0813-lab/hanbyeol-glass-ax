@@ -2,6 +2,7 @@
 import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
 import { query } from "../kernel";
+import { redactEvents } from "./redact";
 import { reorderSignals } from "../domain/evidence";
 import { activeConfig, activeCost, materials } from "../domain/common";
 
@@ -38,7 +39,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   const costing = latest && priceOk ? (await qx.tx.query(`select engine_version, input_digest, factory_config_version, cost_params_version, input, result, verdict, est_cost, est_margin_rate, recommended_price, floor_price, override, created_at from quote_costings where quote_id = $1`, [latest.id]))[0] : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
   const events = await qx.tx.query(`select de.seq, de.type, de.entity_type, de.actor_role, de.payload, de.created_at, m.name as actor_name from domain_events de left join members m on m.id = de.actor_member_id where de.case_no = $1 order by de.seq`, [rfq.case_no]);
-  return { rfq, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk };
+  return { rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {

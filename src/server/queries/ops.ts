@@ -17,7 +17,8 @@ export const shell = query({ name: "ax.shell", roles: [...INTERNAL], args: v.obj
   const tx = qx.tx;
   const company = (await tx.query<{ name: string; data_class: string; settings: Record<string, unknown> }>(`select name, data_class, settings from companies limit 1`))[0];
   const cfg = await activeConfig(tx);
-  const cost = await activeCost(tx);
+  // 생산 담당은 원가 설정 표를 볼 수 없다 (DB 행 보안) → 원가 버전 정보도 보내지 않는다
+  const cost = qx.actor.role === "production" ? null : await activeCost(tx);
   const badges = {
     quotes: await n(tx, `select count(*)::int as n from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED')`),
     production: await n(tx, `select count(*)::int as n from orders where status = 'CONFIRMED'`) + (await n(tx, `select count(*)::int as n from cut_plans where status = 'RELEASED'`)),
@@ -26,7 +27,7 @@ export const shell = query({ name: "ax.shell", roles: [...INTERNAL], args: v.obj
     inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
     coach: await n(tx, `select count(*)::int as n from coach_missions where member_id = $1 and day = $2 and status in ('SHOWN','ADOPTED')`, [qx.actor.memberId, qx.today]),
   };
-  return { company: { name: company?.name ?? "", dataClass: company?.data_class ?? "LIVE", practiceMode: !!company?.settings?.practiceMode }, mode: appMode(), config: { version: cfg.version, status: cfg.status }, cost: { version: cost.version, source: cost.source }, badges, today: qx.today };
+  return { company: { name: company?.name ?? "", dataClass: company?.data_class ?? "LIVE", practiceMode: !!company?.settings?.practiceMode }, mode: appMode(), config: { version: cfg.version, status: cfg.status }, cost: cost ? { version: cost.version, source: cost.source } : null, badges, today: qx.today };
 });
 
 export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
@@ -141,8 +142,8 @@ export const auditList = query({ name: "audit.list", roles: ["ceo"], args: v.obj
 export const settingsGet = query({ name: "settings.get", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
   const company = (await qx.tx.query(`select name, biz_no, settings, data_class from companies limit 1`))[0];
   const cfg = await activeConfig(qx.tx);
-  const cost = await activeCost(qx.tx);
   const priceOk = qx.actor.role !== "production";
+  const cost = priceOk ? await activeCost(qx.tx) : null;
   return { company, config: cfg, cost: priceOk ? cost : null, mode: appMode() };
 });
 

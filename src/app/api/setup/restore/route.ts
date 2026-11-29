@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { appMode } from "@/server/mode";
 import { AppError } from "@/lib/shared/errors";
 import { restoreBackup, unpackBackup } from "@/server/backup";
 import { assertSameOrigin, clientIp, errorResponse, json } from "@/server/http";
@@ -15,7 +16,8 @@ export async function POST(req: NextRequest) {
     limit(RULES.setup, `restore:${clientIp(req)}`);
     const form = await req.formData();
     const code = process.env.SETUP_CODE?.trim();
-    if (process.env.NODE_ENV === "production" && process.env.VERCEL && !code) throw new AppError("CONFIG", "운영 배포에는 SETUP_CODE 환경변수가 필요합니다.");
+    // 운영(live) 배포는 어디에 설치하든 설정 코드 필수 — 빈 DB를 먼저 차지하는 사람이 회사를 만들거나 복원하지 못하게
+    if (appMode() === "live" && !code) throw new AppError("CONFIG", "운영 배포에는 SETUP_CODE 환경변수가 필요합니다.");
     if (code && form.get("setupCode") !== code) throw new AppError("FORBIDDEN", "설정 코드가 올바르지 않습니다.");
     const file = form.get("file");
     if (!(file instanceof File) || file.size <= 0) throw new AppError("VALIDATION", "백업 파일을 선택해주세요.");

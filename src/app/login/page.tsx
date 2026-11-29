@@ -20,8 +20,16 @@ export default function LoginPage() {
   );
 }
 
+/** 로그인 뒤 이동: 같은 사이트 안의 경로만 (\, 제어문자, //, 다른 출처로 풀리는 주소 거부) */
 function safeNext(n: string | null, role: Role) {
-  if (!n || !n.startsWith("/") || n.startsWith("//")) return homeOf(role);
+  if (!n || !n.startsWith("/") || n.startsWith("//") || /[\\\u0000-\u001f]/.test(n)) return homeOf(role);
+  try {
+    const u = new URL(n, window.location.origin);
+    if (u.origin !== window.location.origin) return homeOf(role);
+    n = u.pathname + u.search;
+  } catch {
+    return homeOf(role);
+  }
   if (role === "customer" && !n.startsWith("/portal")) return "/portal";
   if (role !== "customer" && n.startsWith("/portal")) return "/ax";
   return n;

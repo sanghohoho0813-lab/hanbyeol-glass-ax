@@ -19,8 +19,11 @@ export interface Actor {
   mustChangePassword: boolean;
 }
 
+/** 거래처는 열 단위 권한이 좁은 hb_customer, 내부 직원은 hb_app (둘 다 같은 행 정책) */
+export const dbRoleOf = (role: string) => (role === "customer" ? "hb_customer" : "hb_app");
+
 export async function bindActor(tx: Tx, a: Pick<Actor, "companyId" | "role" | "customerId" | "memberId">) {
-  await tx.query(`set local role hb_app`);
+  await tx.query(`set local role ${dbRoleOf(a.role)}`);
   await tx.query(
     `select set_config('app.company_id', $1, true), set_config('app.role', $2, true), set_config('app.customer_id', $3, true), set_config('app.member_id', $4, true)`,
     [a.companyId, a.role, a.customerId ?? "", a.memberId],
@@ -48,8 +51,10 @@ export async function asSystem<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
  * 오류가 나면 트랜잭션 전체가 되돌려지므로 권한 복구는 성공 경로에서만 한다.
  */
 export async function elevated<R>(tx: Tx, fn: () => Promise<R>): Promise<R> {
+  const cur = (await tx.query<{ r: string }>(`select current_user as r`))[0]?.r;
+  if (cur !== "hb_app" && cur !== "hb_customer") return fn(); // 이미 시스템 경로
   await tx.query(`reset role`);
   const r = await fn();
-  await tx.query(`set local role hb_app`);
+  await tx.query(`set local role ${cur}`);
   return r;
 }

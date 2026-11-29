@@ -36,6 +36,12 @@ export async function POST(req: NextRequest) {
     const mime = sniff(name, bytes);
     const id = newId("fil");
     const out = await withActor(actor, async (tx) => {
+      // 거래처: 이미 있는 요청·문의에 붙일 때는 자기 것인지 확인 (행 보안 아래에서 보이는 것만). 아직 없는 요청은 요청 키로 임시 보관
+      if (actor.role === "customer") {
+        if (ownerId.startsWith("rfq_") && !(await tx.query(`select id from rfqs where id = $1`, [ownerId]))[0]) throw new AppError("NOT_FOUND", "첨부할 견적 요청을 찾을 수 없습니다.");
+        if (ownerId.startsWith("inq_") && !(await tx.query(`select id from inquiries where id = $1`, [ownerId]))[0]) throw new AppError("NOT_FOUND", "첨부할 문의를 찾을 수 없습니다.");
+        if (ownerType === "INQUIRY" && !ownerId.startsWith("inq_")) throw new AppError("VALIDATION", "첨부 대상 번호가 올바르지 않습니다.");
+      }
       let customerId: string | null = actor.role === "customer" ? actor.customerId : String(form.get("customerId") ?? "") || null;
       if (actor.role !== "customer" && ownerType === "ORDER") customerId = (await tx.query<{ customer_id: string }>(`select customer_id from orders where id = $1`, [ownerId]))[0]?.customer_id ?? customerId;
       if (actor.role !== "customer" && ownerType === "RFQ" && ownerId.startsWith("rfq_")) customerId = (await tx.query<{ customer_id: string }>(`select customer_id from rfqs where id = $1`, [ownerId]))[0]?.customer_id ?? customerId;

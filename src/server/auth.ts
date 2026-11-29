@@ -144,11 +144,16 @@ export async function login(emailRaw: unknown, password: unknown, userAgent: str
       await verifyPassword(password, "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" + "A".repeat(86) + "==");
       throw generic;
     }
-    if (m.locked_until && new Date(m.locked_until).getTime() > Date.now()) throw new AppError("RATE_LIMIT", `로그인 시도가 많아 잠시 잠겼습니다. ${LOCK_MINUTES}분 뒤 다시 시도해주세요.`);
+    if (m.locked_until && new Date(m.locked_until).getTime() > Date.now()) {
+      const left = Math.max(1, Math.ceil((new Date(m.locked_until).getTime() - Date.now()) / 60_000));
+      throw new AppError("RATE_LIMIT", `로그인 시도가 많아 잠시 잠겼습니다. 약 ${left}분 뒤 다시 시도하거나 관리자에게 비밀번호 초기화를 요청하세요.`);
+    }
     const ok = await verifyPassword(password, m.password_hash);
     if (!ok) {
+      // 실패 횟수는 성공할 때까지 누적: 8회마다 잠금, 잠금 시간은 10분 → 20분 → 40분 … 최대 24시간 (대입 공격 속도 제한)
       const fails = (m.failed_logins ?? 0) + 1;
-      await tx.query(`update members set failed_logins = $2, locked_until = $3 where id = $1`, [m.id, fails >= MAX_FAILS ? 0 : fails, fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null]);
+      const lockMin = fails % MAX_FAILS === 0 ? Math.min(24 * 60, LOCK_MINUTES * 2 ** (fails / MAX_FAILS - 1)) : 0;
+      await tx.query(`update members set failed_logins = $2, locked_until = $3 where id = $1`, [m.id, fails, lockMin ? new Date(Date.now() + lockMin * 60_000).toISOString() : null]);
       throw generic;
     }
     if (!m.active) throw new AppError("FORBIDDEN", "사용이 중지된 계정입니다. 관리자에게 문의해주세요.");

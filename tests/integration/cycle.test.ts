@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-process.env.DATABASE_URL = "pglite:memory";
+// 실제 Postgres로 돌릴 때: TEST_DATABASE_URL=postgres://... (테스트 파일마다 빈 DB)
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "pglite:memory";
 process.env.APP_MODE = "demo";
 
 describe("데모 시드 = 실제 업무 사이클 전체 실행", () => {

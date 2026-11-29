@@ -126,8 +126,11 @@ function decode(v: unknown): unknown {
 }
 
 async function insertAll(tx: Tx, table: string, rows: Record<string, unknown>[]) {
+  // 백업 파일의 열 이름은 이 DB에 실제로 있는 열만 허용 (파일로 SQL을 만들 수 없게)
+  const known = new Set((await tx.query<{ c: string }>(`select column_name as c from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).map((x) => x.c));
   for (const r of rows) {
     const cols = Object.keys(r);
+    for (const c of cols) if (!known.has(c) || !/^[a-z_][a-z0-9_]*$/.test(c)) throw new AppError("VALIDATION", `백업 파일에 알 수 없는 열이 있습니다: ${table}.${c.slice(0, 40)}`);
     await tx.query(`insert into ${table} (${cols.join(", ")}) ${IDENTITY.has(table) ? "overriding system value" : ""} values (${cols.map((_, i) => `$${i + 1}`).join(", ")})`, cols.map((c) => decode(r[c])));
   }
 }

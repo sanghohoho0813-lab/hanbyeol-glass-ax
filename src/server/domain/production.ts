@@ -2,6 +2,7 @@
  * 생산: 생산계획(원판 배치·재고 예약·강화로 적재·공정 일정) → 재단 → 강화 → 접합 → 검사 → 재작업
  * 실적 수량은 언제나 유효 기록에서 다시 계산한다 (recomputeOrder) — 정정해도 집계가 어긋나지 않음.
  */
+import { elevated } from "../context";
 import { materialMap } from "@/lib/engine/config";
 import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
@@ -459,7 +460,8 @@ export const recordInspection = command({
     const id = newId("ins");
     await insertRow(cx.tx, "inspections", { id, company_id: cx.actor.companyId, order_id: a.orderId, lines: a.lines, note: a.note, data_class: cx.dataClass, inspector: cx.actor.memberId, inspected_at: cx.now });
     // 불합격 → 재작업(재제작) 지시 · 예상 손실 원가는 견적 줄 원가 기준
-    const cost = (await cx.tx.query<{ result: { price: { lines: { key: string; cost: number; qty: number }[] } } }>(`select qc.result from quote_costings qc join orders o on o.quote_id = qc.quote_id where o.id = $1`, [a.orderId]))[0];
+    // 생산 담당은 원가 계산표를 볼 수 없으므로 재작업 예상 원가는 서버가 내부 권한으로 읽는다 (결과는 응답에 포함하지 않음)
+    const cost = await elevated(cx.tx, async () => (await cx.tx.query<{ result: { price: { lines: { key: string; cost: number; qty: number }[] } } }>(`select qc.result from quote_costings qc join orders o on o.quote_id = qc.quote_id where o.id = $1`, [a.orderId]))[0]);
     const cfg = await activeConfig(cx.tx);
     let reworks = 0;
     for (const l of a.lines.filter((x) => x.failed > 0)) {

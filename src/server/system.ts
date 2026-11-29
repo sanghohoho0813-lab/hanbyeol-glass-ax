@@ -1,6 +1,7 @@
 /**
  * 시스템 경로 (소유자 권한): 배포 모드 확인 · 최초 설정 · 자동 접수 · 오류 기록
  */
+import { createHash } from "node:crypto";
 import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG, DEMO_MATERIALS, DEMO_SHEET_SKUS } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
 import type { DataClass } from "@/lib/shared/roles";
@@ -94,7 +95,7 @@ export async function autoIntake(companyId: string, rfqId: string, intakeKey: st
   const { dataClassOf } = await import("./auth");
   const actor: Actor = { memberId: SYSTEM_MEMBER, companyId, role: "office", customerId: null, name: "자동 접수", email: "", title: "시스템", dataClass: dataClassOf(cls.data_class, cls.settings), mustChangePassword: false };
   try {
-    return await executeCommand(computeQuote, actor, { rfqId }, { idemKey: `auto-intake:${rfqId}:${intakeKey}`, requestId: `auto:${rfqId}`, isDemo, now });
+    return await executeCommand(computeQuote, actor, { rfqId }, { idemKey: `auto-intake:${rfqId}:${createHash("sha256").update(intakeKey).digest("hex").slice(0, 32)}`, requestId: `auto:${rfqId}`, isDemo, now });
   } catch (e) {
     await logError(companyId, "auto-intake", e, { rfqId });
     return null;

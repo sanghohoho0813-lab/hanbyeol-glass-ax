@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    return json({ mode: appMode(), setupDone: await isSetupDone(), codeRequired: !!process.env.SETUP_CODE || (process.env.NODE_ENV === "production" && !!process.env.VERCEL) });
+    return json({ mode: appMode(), setupDone: await isSetupDone(), codeRequired: !!process.env.SETUP_CODE || appMode() === "live" });
   } catch (e) {
     return errorResponse(e);
   }
@@ -25,7 +25,8 @@ export async function POST(req: NextRequest) {
     if (appMode() !== "live") throw new AppError("FORBIDDEN", "데모 배포는 최초 설정을 쓰지 않습니다 (자동으로 데모 데이터가 만들어집니다).");
     const b = await readJson(req, 10_000);
     const code = process.env.SETUP_CODE?.trim();
-    if (process.env.NODE_ENV === "production" && process.env.VERCEL && !code) throw new AppError("CONFIG", "운영 배포에는 SETUP_CODE 환경변수가 필요합니다.");
+    // 운영(live) 배포는 어디에 설치하든 설정 코드 필수 — 빈 DB를 먼저 차지하는 사람이 회사를 만들거나 복원하지 못하게
+    if (appMode() === "live" && !code) throw new AppError("CONFIG", "운영 배포에는 SETUP_CODE 환경변수가 필요합니다.");
     if (code && b.setupCode !== code) throw new AppError("FORBIDDEN", "설정 코드가 올바르지 않습니다.");
     await setupCompany({ companyName: String(b.companyName ?? ""), bizNo: String(b.bizNo ?? ""), ceoName: String(b.ceoName ?? ""), email: String(b.email ?? ""), password: String(b.password ?? "") });
     const r = await login(b.email, b.password, req.headers.get("user-agent") ?? "");

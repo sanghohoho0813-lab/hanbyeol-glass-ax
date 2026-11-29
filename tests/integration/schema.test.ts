@@ -14,7 +14,7 @@ describe("DB 스키마·RLS", () => {
     await db.close();
   });
 
-  it("거래처 역할: 다른 거래처 행·내부 원가 표·발송 전 견적을 DB가 0행으로 돌려준다", async () => {
+  it("거래처 역할: 다른 거래처 행·발송 전 견적은 0행, 내부 원가 표는 DB 권한 자체가 없다", async () => {
     const db = await open("pglite:memory");
     await runMigrations(db);
     await db.query(`insert into companies (id, name) values ('co1', '한별'), ('co2', '타사')`);
@@ -30,7 +30,8 @@ describe("DB 스키마·RLS", () => {
     // 거래처 A
     expect((await as("customer", "cA", "co1", "select id from rfqs")).map((r) => r.id)).toEqual(["r1"]);
     expect((await as("customer", "cA", "co1", "select id from quotes")).map((r) => r.id)).toEqual(["q1"]);
-    expect(await as("customer", "cA", "co1", "select * from quote_costings")).toEqual([]);
+    // 거래처 DB 역할(hb_customer)은 내부 원가 표에 권한이 없다 (0행보다 강한 차단)
+    await expect(as("customer", "cA", "co1", "select * from quote_costings")).rejects.toThrow(/permission denied/i);
     expect((await as("customer", "cA", "co1", "select id from customers")).map((r) => r.id)).toEqual(["cA"]);
     // 내부 직원: 같은 회사 전체, 다른 회사 0
     expect((await as("office", null, "co1", "select id from rfqs order by id")).length).toBe(2);

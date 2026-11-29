@@ -46,13 +46,14 @@ export function lineSpecOf(r: RfqLineRow, key = `L${r.line_no}`): LineSpec {
 
 export async function activeConfig(tx: Tx): Promise<FactoryConfig> {
   const r = (await tx.query<{ config: FactoryConfig; version_no: number; status: FactoryConfig["status"] }>(`select config, version_no, status from factory_configs where active order by version_no desc limit 1`))[0];
-  if (!r) return DEMO_FACTORY_CONFIG;
+  // 활성 제조조건이 없거나(설정 누락) 이 역할로 보이지 않으면 데모 값으로 대신하지 않고 멈춘다
+  if (!r) throw new AppError("CONFIG", "사용 중인 제조조건이 없습니다. 설정에서 제조조건을 저장하거나 관리자에게 문의하세요.");
   return { ...DEMO_FACTORY_CONFIG, ...r.config, version: r.version_no, status: r.status };
 }
 
 export async function activeCost(tx: Tx): Promise<CostParams> {
   const r = (await tx.query<{ params: CostParams; version_no: number; source: CostParams["source"] }>(`select params, version_no, source from cost_params where active order by version_no desc limit 1`))[0];
-  if (!r) return DEMO_COST_PARAMS;
+  if (!r) throw new AppError("CONFIG", "사용 중인 원가 설정이 없거나 이 역할로 볼 수 없습니다.");
   return { ...DEMO_COST_PARAMS, ...r.params, version: r.version_no, source: r.source };
 }
 

@@ -178,7 +178,8 @@ export async function updateVersioned<T = Record<string, unknown>>(tx: Tx, table
   sets.push(`version = version + 1`);
   if (opts.touch !== false) sets.push(`updated_at = now()`);
   const params: unknown[] = [id, expectedVersion ?? null, ...cols.map((c) => toParam(patch[c]))];
-  const rows = await tx.query<T>(`update ${table} set ${sets.join(", ")} where id = $1 and ($2::int is null or version = $2::int) returning *`, params);
+  // 반환은 id·version만 (거래처 DB 역할은 내부 열을 읽을 수 없으므로 returning * 금지)
+  const rows = await tx.query<T>(`update ${table} set ${sets.join(", ")} where id = $1 and ($2::int is null or version = $2::int) returning id, version`, params);
   if (rows[0]) return rows[0];
   const exists = await tx.query<{ version: number }>(`select version from ${table} where id = $1`, [id]);
   if (exists[0]) throw conflict({ table, id, expectedVersion, currentVersion: exists[0].version });

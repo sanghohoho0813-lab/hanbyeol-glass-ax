@@ -7,7 +7,10 @@ import { addDays } from "@/lib/engine/calendar";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
-import { engineContext, lineSpecOf, type RfqLineRow } from "./common";
+import { checkLines } from "@/lib/engine/rules";
+import { materialMap } from "@/lib/engine/config";
+import { elevated } from "../context";
+import { activeConfig, engineContext, lineSpecOf, materials as loadMaterials, type RfqLineRow } from "./common";
 import type { Tx } from "../sql";
 
 export const lineArgs = v.obj({
@@ -136,9 +139,12 @@ export const updateRfq = command({
     const before = await cx.tx.query(`select * from rfq_lines where rfq_id = $1 order by line_no`, [a.rfqId]);
     await updateVersioned(cx.tx, "rfqs", a.rfqId, a.expectedVersion, { site_name: a.siteName, ship_to: a.shipTo, requested_date: a.requestedDate ?? null, target_price: a.targetPrice ?? null, note: a.note, status: "CHANGE_REQUESTED" });
     // 견적 줄이 기존 요청 줄을 참조하므로 줄을 지우지 않고, 바뀐 요청으로 새 견적을 만든다: 기존 줄은 보관 → 새 줄 번호 이어서
-    await cx.tx.query(`update rfq_lines set line_no = line_no + 1000 * (select coalesce(max(revision),0) + 1 from quotes where rfq_id = $1) where rfq_id = $1 and line_no < 1000`, [a.rfqId]);
-    await insertLines(cx, a.rfqId, r.customer_id, a.lines);
-    await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','CHANGE_REQUESTED','EXPIRED')`, [a.rfqId]);
+    // 작성 중·승인된 견적과 견적 차수는 거래처 권한으로 보이지 않는다 → 이전 품목 보관·견적 대체는 서버가 내부 권한으로 (대상: 이미 확인된 이 요청)
+    await elevated(cx.tx, async () => {
+      await cx.tx.query(`update rfq_lines set line_no = line_no + 1000 * (select coalesce(max(revision),0) + 1 from quotes where rfq_id = $1) where rfq_id = $1 and line_no < 1000`, [a.rfqId]);
+      await insertLines(cx, a.rfqId, r.customer_id, a.lines);
+      await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','CHANGE_REQUESTED','EXPIRED')`, [a.rfqId]);
+    });
     await cx.audit("rfq", a.rfqId, { lines: before.length }, { lines: a.lines.length }, r.case_no);
     await cx.emit({ type: "RFQ_UPDATED", entityType: "rfq", entityId: a.rfqId, caseNo: r.case_no, customerId: r.customer_id, payload: { lines: a.lines.length } });
     return { rfqId: a.rfqId, caseNo: r.case_no };
@@ -166,7 +172,7 @@ export const declineRfq = command({
     const r = await one<{ status: string; case_no: string; customer_id: string }>(cx.tx, `select status, case_no, customer_id from rfqs where id = $1 for update`, [a.rfqId], "견적 요청");
     if (["CONVERTED", "WITHDRAWN", "DECLINED"].includes(r.status)) throw stateError("이미 종료된 요청입니다.");
     await updateVersioned(cx.tx, "rfqs", a.rfqId, a.expectedVersion, { status: "DECLINED", decline_reason: a.reason });
-    await cx.tx.query(`update quotes set status = 'VOID', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED')`, [a.rfqId]);
+    await cx.tx.query(`update quotes set status = 'VOID', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','ACCEPTED','CHANGE_REQUESTED')`, [a.rfqId]);
     await cx.audit("rfq", a.rfqId, { status: r.status }, { status: "DECLINED", reason: a.reason }, r.case_no);
     await cx.emit({ type: "RFQ_DECLINED", entityType: "rfq", entityId: a.rfqId, caseNo: r.case_no, customerId: r.customer_id, payload: { reason: a.reason } });
     return { ok: true };
@@ -197,7 +203,8 @@ export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice
   };
   const res: QuoteResult = runQuoteEngine(input, ctx);
   if (over.rawPricePerM2) await cx.tx.query(`update rfqs set raw_price = $2 where id = $1`, [rfqId, JSON.stringify(over.rawPricePerM2)]);
-  await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED')`, [rfqId]);
+  // 새 계산이 나오면 이전의 열린 견적(작성·승인·발송·수락·변경요청)은 모두 대체 — 옛 견적으로 발주하는 우회 차단
+  await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','ACCEPTED','CHANGE_REQUESTED')`, [rfqId]);
   const rev = Number((await cx.tx.query<{ n: number }>(`select coalesce(max(revision),0)::int + 1 as n from quotes where rfq_id = $1`, [rfqId]))[0].n);
   const settings = (await cx.tx.query<{ settings: { quoteValidityDays?: number } }>(`select settings from companies where id = $1`, [cx.actor.companyId]))[0]?.settings ?? {};
   const quoteId = newId("quo");
@@ -378,6 +385,29 @@ async function expireIfNeeded(cx: Cx, q: { id: string; status: string; valid_unt
   return false;
 }
 
+
+/**
+ * 수락·발주 직전 확인 (거래처가 누르는 경우 포함):
+ *  ① 요청이 종료(회신 불가·철회·만료)되지 않았는가 ② 이 요청의 최신 견적인가
+ *  ③ 승인 당시 판정이 BLOCK이 아니었는가 ④ 지금의 제조조건으로도 안전·필수 조건을 위반하지 않는가
+ * 원가 계산표·제조조건은 거래처 권한으로 보이지 않으므로 서버가 내부 권한으로 확인한다 (대상은 이미 확인된 견적 1건).
+ */
+async function assertOrderable(cx: Cx, q: { id: string; rfq_id: string; revision: number }) {
+  const rfq = await one<{ status: string }>(cx.tx, `select status from rfqs where id = $1`, [q.rfq_id], "견적 요청");
+  if (["DECLINED", "WITHDRAWN", "EXPIRED"].includes(rfq.status)) throw stateError("종료된 견적 요청입니다. 새로 요청해주세요.");
+  await elevated(cx.tx, async () => {
+    const latest = (await cx.tx.query<{ revision: number }>(`select max(revision)::int as revision from quotes where rfq_id = $1`, [q.rfq_id]))[0]?.revision ?? q.revision;
+    if (latest !== q.revision) throw stateError("더 최근 견적이 있습니다. 최신 견적으로 진행해주세요.");
+    const c = (await cx.tx.query<{ verdict: string }>(`select verdict from quote_costings where quote_id = $1`, [q.id]))[0];
+    if (!c || c.verdict === "BLOCKED") throw new AppError("BLOCKED_RULE", "제조 불가 판정 견적은 발주할 수 없습니다.");
+    const lines = await cx.tx.query<RfqLineRow>(`select rl.* from rfq_lines rl join quote_lines ql on ql.rfq_line_id = rl.id where ql.quote_id = $1`, [q.id]);
+    const cfg = await activeConfig(cx.tx);
+    const mats = materialMap(await loadMaterials(cx.tx));
+    const blocks = checkLines(lines.map((l, i) => lineSpecOf(l, `L${i + 1}`)), cfg, mats).filter((v) => v.severity === "BLOCK");
+    if (blocks.length) throw new AppError("BLOCKED_RULE", `제조조건이 바뀌어 이 견적으로는 제작할 수 없습니다 (${blocks[0].message}). 재견적이 필요합니다.`);
+  });
+}
+
 export const acceptQuote = command({
   name: "quote.accept",
   roles: ["customer", "office", "ceo"],
@@ -386,6 +416,7 @@ export const acceptQuote = command({
     const q = await quoteRow(cx.tx, a.quoteId);
     if (await expireIfNeeded(cx, q)) return { status: "EXPIRED", expired: true };
     if (q.status !== "SENT") throw stateError(q.status === "ACCEPTED" ? "이미 수락한 견적입니다." : "수락할 수 있는 견적이 아닙니다.");
+    await assertOrderable(cx, q);
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { status: "ACCEPTED", decided_at: cx.now, decided_by: cx.actor.memberId });
     await cx.audit("quote", a.quoteId, { status: "SENT" }, { status: "ACCEPTED" }, q.case_no);
     await cx.emit({ type: "QUOTE_ACCEPTED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id });
@@ -432,6 +463,7 @@ export const confirmOrder = command({
       return { orderId: existing?.id, caseNo: q.case_no, duplicate: true };
     }
     if (!["SENT", "ACCEPTED"].includes(q.status)) throw stateError("발송·수락된 견적만 발주할 수 있습니다.");
+    await assertOrderable(cx, q);
     const rfq = await one<{ site_name: string; ship_to: string; status: string }>(cx.tx, `select site_name, ship_to, status from rfqs where id = $1 for update`, [q.rfq_id]);
     const prevOrder = (await cx.tx.query<{ id: string; status: string; version: number }>(`select id, status, version from orders where rfq_id = $1 and status <> 'CANCELLED' for update`, [q.rfq_id]))[0];
     const qlines = await cx.tx.query<{ id: string; rfq_line_id: string; line_no: number; description: string; qty: number; unit_price: number; amount: number }>(`select id, rfq_line_id, line_no, description, qty, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [q.id]);
@@ -442,14 +474,17 @@ export const confirmOrder = command({
       // 주문 조건 변경(재견적 수락) → 같은 사건번호 주문을 바꾼다. 재단을 시작한 줄이 있으면 거부
       const started = await cx.tx.query(`select id from order_lines where order_id = $1 and (cut_qty > 0 or passed_qty > 0)`, [prevOrder.id]);
       if (started.length) throw stateError("이미 생산을 시작한 주문은 조건을 바꿀 수 없습니다. 담당자에게 문의해주세요.");
-      const plans = await cx.tx.query<{ id: string }>(`select distinct p.id from cut_plans p join cut_plan_items i on i.cut_plan_id = p.id join order_lines ol on ol.id = i.order_line_id where ol.order_id = $1 and p.status in ('PLANNED','RELEASED')`, [prevOrder.id]);
-      if (plans.length) throw stateError("이 주문이 포함된 생산계획이 있습니다. 생산 담당이 계획을 취소한 뒤 변경할 수 있습니다.", { plans: plans.map((p) => p.id) });
       orderId = prevOrder.id;
+      // 생산계획·일정 표는 거래처 권한으로 보이지 않는다 → 계획 확인과 정리는 서버가 내부 권한으로 (대상은 이미 확인된 이 주문뿐)
+      await elevated(cx.tx, async () => {
+        const plans = await cx.tx.query<{ id: string }>(`select distinct p.id from cut_plans p join cut_plan_items i on i.cut_plan_id = p.id join order_lines ol on ol.id = i.order_line_id where ol.order_id = $1 and p.status in ('PLANNED','RELEASED')`, [orderId]);
+        if (plans.length) throw stateError("이 주문이 포함된 생산계획이 있습니다. 생산 담당이 계획을 취소한 뒤 변경할 수 있습니다.");
+        await cx.tx.query(`delete from production_jobs where order_id = $1`, [orderId]);
+        // 취소된 계획·적재에 남은 줄 참조만 정리 (생산 실적이 없는 줄만 바꾸므로 생산 이력 손실 없음 · 변경 내역은 감사기록)
+        await cx.tx.query(`delete from cut_plan_items where order_line_id in (select id from order_lines where order_id = $1)`, [orderId]);
+        await cx.tx.query(`delete from furnace_load_items where order_line_id in (select id from order_lines where order_id = $1)`, [orderId]);
+      });
       await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1 where id = (select quote_id from orders where id = $1)`, [orderId]);
-      await cx.tx.query(`delete from production_jobs where order_id = $1`, [orderId]);
-      // 취소된 계획·적재에 남은 줄 참조만 정리 (생산 실적이 없는 줄만 바꾸므로 생산 이력 손실 없음 · 변경 내역은 감사기록)
-      await cx.tx.query(`delete from cut_plan_items where order_line_id in (select id from order_lines where order_id = $1)`, [orderId]);
-      await cx.tx.query(`delete from furnace_load_items where order_line_id in (select id from order_lines where order_id = $1)`, [orderId]);
       await cx.tx.query(`delete from order_lines where order_id = $1`, [orderId]);
       await updateVersioned(cx.tx, "orders", orderId, prevOrder.version, { quote_id: q.id, status: "CONFIRMED", customer_stage: "ORDER_CONFIRMED", promised_date: q.ship_date, supply_amount: totals.supply_amount, vat: totals.vat, total: totals.total, po_no: a.poNo || undefined });
       await cx.tx.query(`update orders set amend_count = amend_count + 1 where id = $1`, [orderId]);

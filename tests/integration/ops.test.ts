@@ -7,7 +7,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "@/server/context";
 
-process.env.DATABASE_URL = "pglite:memory";
+// 실제 Postgres로 돌릴 때: TEST_DATABASE_URL=postgres://... (테스트 파일마다 빈 DB)
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "pglite:memory";
 process.env.APP_MODE = "demo";
 
 let ids: Awaited<ReturnType<typeof import("@/server/seed/demo").seedDemo>>;

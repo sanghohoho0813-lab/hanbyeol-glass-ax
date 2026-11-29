@@ -9,6 +9,7 @@ import { STAGES, schedule } from "@/lib/engine/schedule";
 import { addWorkdays } from "@/lib/engine/calendar";
 import { mulberry32, type LineSpec } from "@/lib/engine/types";
 import { query } from "../kernel";
+import { redactEvents } from "./redact";
 import { activeConfig, availableRemnants, lineProgress, materials, openWork, plannedOpenUnits, sheetStock, skus, type OrderLineRow } from "../domain/common";
 import { previewRush } from "../domain/production";
 
@@ -103,7 +104,7 @@ export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], a
     const p = lineProgress(l);
     return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
   });
-  return { order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events, canPrice: priceOk };
+  return { order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
 });
 
 export const inventoryOverview = query({ name: "inventory.overview", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {

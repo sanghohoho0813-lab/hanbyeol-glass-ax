@@ -23,7 +23,7 @@ interface ShellData {
   company: { name: string; dataClass: string; practiceMode: boolean };
   mode: "demo" | "live";
   config: { version: number; status: string };
-  cost: { version: number; source: string };
+  cost: { version: number; source: string } | null;
   badges: Record<string, number>;
   today: string;
 }
@@ -130,7 +130,8 @@ export function AxShell({ children }: { children: ReactNode }) {
           </div>
           {shell.data && shell.data.config.status !== "CONFIRMED" && (
             <div className="border-t border-line bg-warn-soft/60 px-3 py-1 text-[0.72rem] text-warn sm:px-5">
-              제조조건 v{shell.data.config.version}은 <b>가설(수정 가능한 데모 설정값)</b>입니다 · 원가 설정 v{shell.data.cost.version} ({shell.data.cost.source === "DEMO_DEFAULT" ? "데모 기본값" : shell.data.cost.source}) — 공장 확인 전에는 견적 금액을 참고용으로만 쓰세요.
+              제조조건 v{shell.data.config.version}은 <b>가설(수정 가능한 데모 설정값)</b>입니다
+              {shell.data.cost && ` · 원가 설정 v${shell.data.cost.version} (${shell.data.cost.source === "DEMO_DEFAULT" ? "데모 기본값" : shell.data.cost.source === "COST_TABLE" ? "원가표 확인" : shell.data.cost.source === "CALIBRATION" ? "정산 보정" : "수기 수정"})`} — 공장 확인 전에는 계산 결과를 참고용으로만 쓰세요.
             </div>
           )}
         </header>

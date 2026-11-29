@@ -4,6 +4,7 @@ import { addDays } from "@/lib/engine/calendar";
 import { areaM2 } from "@/lib/engine/types";
 import { v } from "@/lib/shared/v";
 import { query } from "../kernel";
+import { redactProofs } from "./redact";
 import type { Tx } from "../sql";
 import { CALIBRATION_MIN_N } from "../domain/finance";
 
@@ -164,7 +165,7 @@ export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo"
     { key: "INSPECTION", label: "출하 주문 검사 기록", ok: cutWithoutInspect === 0, note: cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
     { key: "OWNER", label: "AX Owner 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
   ];
-  return { sampleClass: cls, proofs, byClass, byType, baselines, readiness, kpis: kp, plan: twelveWeekPlan(readiness) };
+  return { sampleClass: cls, proofs: redactProofs(q.actor.role, proofs as { event_type: string }[]), byClass, byType, baselines, readiness, kpis: kp, plan: twelveWeekPlan(readiness) };
 });
 
 function twelveWeekPlan(readiness: { key: string; ok: boolean }[]) {
