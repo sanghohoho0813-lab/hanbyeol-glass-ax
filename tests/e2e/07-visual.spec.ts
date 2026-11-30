@@ -40,11 +40,12 @@ async function routes(page: Page, who: Who): Promise<string[]> {
     const h = (await api<{ orders: { id: string }[]; rfqs: { id: string }[] }>(page, "portal.home")).body.data;
     return ["/portal", "/portal/request", ...(h.rfqs[0] ? [`/portal/rfq/${h.rfqs[0].id}`] : []), ...(h.orders[0] ? [`/portal/orders/${h.orders[0].id}`] : []), "/portal/history", "/portal/inquiries"];
   }
-  const rfq = (await api<{ id: string }[]>(page, "rfq.list")).body.data[0].id;
+  // 견적 화면은 상태(제조 불가·계산 완료·발송·수주)에 따라 그려지는 부분이 달라 앞쪽 여러 건을 본다 (전체 실행에서 원판 배치 검증 배지 넘침을 놓친 적 있음)
+  const rfqs = (await api<{ id: string }[]>(page, "rfq.list")).body.data.slice(0, 4).map((r) => `/ax/quotes/${r.id}`);
   const board = (await api<{ orders: { id: string }[]; plans: { id: string }[] }>(page, "prod.board")).body.data;
   if (who === "production") return ["/ax", "/ax/production", ...(board.plans[0] ? [`/ax/production/plans/${board.plans[0].id}`] : []), "/ax/quality"];
-  if (who === "office") return ["/ax", `/ax/quotes/${rfq}`, "/ax/customers", "/ax/finance"];
-  return ["/ax", "/ax/quotes", `/ax/quotes/${rfq}`, ...(board.orders[0] ? [`/ax/orders/${board.orders[0].id}`] : []), "/ax/production", "/ax/optimize", "/ax/profit", "/ax/evidence", "/ax/finance", "/ax/settings", "/ax/admin"];
+  if (who === "office") return ["/ax", ...rfqs, "/ax/customers", "/ax/finance"];
+  return ["/ax", "/ax/quotes", ...rfqs, ...(board.orders[0] ? [`/ax/orders/${board.orders[0].id}`] : []), "/ax/production", "/ax/optimize", "/ax/profit", "/ax/evidence", "/ax/evidence?tab=basis", "/ax/evidence?tab=setup", "/ax/coach", "/ax/finance", "/ax/settings", "/ax/admin"];
 }
 
 for (const who of ["ceo", "office", "production", "customer:0"] as Who[]) {

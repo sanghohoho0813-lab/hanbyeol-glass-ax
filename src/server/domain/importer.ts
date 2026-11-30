@@ -8,11 +8,13 @@
  * - 운영(LIVE)에서 들어온 자료는 '이관(MIGRATED)'으로 분류 → 실증 표본·KPI에서 빠진다.
  * - 되돌리기: 이후 업무에 쓰이지 않은 묶음만. 거래처는 기록과 함께 삭제, 재고는 보정 이동(삭제 없음), 잔재는 폐기 처리.
  */
+import { createHash } from "node:crypto";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { IMPORT_KINDS, MAX_IMPORT_ROWS, customerDuplicates, validateRow, type ImportKind } from "@/lib/shared/importer";
 import type { DataClass, Role } from "@/lib/shared/roles";
 import { command, insertRow, newId, nextNumber, one, yymmdd, type Cx } from "../kernel";
+import { elevated } from "../context";
 import type { Tx } from "../sql";
 import { addMove, lockInventory, skuBalance } from "./inventory";
 
@@ -112,9 +114,13 @@ const migratedClass = (c: DataClass): DataClass => (c === "LIVE" ? "MIGRATED" : 
 export const importCommit = command({
   name: "import.commit",
   roles: ["ceo", "office"],
-  args: v.obj({ kind: v.oneOf(KINDS, "자료 종류"), fileName: v.dflt(v.str({ max: 120 }), ""), rows: rowsArg }),
+  args: v.obj({ kind: v.oneOf(KINDS, "자료 종류"), fileName: v.dflt(v.str({ max: 120 }), ""), rows: rowsArg, confirmDuplicate: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
   assertRole(a.kind, cx.actor.role);
+  // 같은 내용을 다시 올리면(새로고침 뒤 재전송 등) 재고·거래처가 두 번 들어간다 → 확인을 받는다
+  const contentHash = createHash("sha256").update(JSON.stringify({ k: a.kind, r: a.rows })).digest("hex");
+  const same = (await cx.tx.query<{ id: string; created_at: Date | string }>(`select id, created_at from import_batches where kind = $1 and content_hash = $2 and status = 'DONE' limit 1`, [a.kind, contentHash]))[0];
+  if (same && !a.confirmDuplicate) throw new AppError("DUPLICATE", "같은 내용의 자료를 이미 이관했습니다. 그래도 한 번 더 넣으려면 확인을 눌러주세요.", { matches: [{ name: `이관 묶음 ${same.id}`, reason: "같은 파일 내용" }], confirmArg: "confirmDuplicate" });
   if (a.kind !== "CUSTOMERS") await lockInventory(cx.tx, cx.actor.companyId);
   const rows = await checkRows(cx.tx, a.kind, a.rows);
   const s = summary(rows);
@@ -159,7 +165,10 @@ export const importCommit = command({
       const id = newId("lot");
       const lotNo = val.lotNo ? String(val.lotNo) : `MIG-${lotSeqBase}-${batchId.slice(-4)}-${String(r.index).padStart(4, "0")}`;
       const skuId = r.resolved!.skuId;
-      await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: skuId, lot_no: lotNo, supplier: val.supplier ?? "", received_on: val.receivedOn ?? cx.today, qty_received: val.qty, unit_cost: val.unitCost, data_class: dc, created_by: cx.actor.memberId, created_at: cx.now });
+      // 매입 단가는 대표만 넣는다 (입고와 같은 규칙) — 사무실 이관은 원판 규격의 기준 단가로 기록하고 출처를 남긴다
+      const ceoPrice = cx.actor.role === "ceo" && val.unitCost !== undefined && val.unitCost !== null && val.unitCost !== "";
+      const unitCost = ceoPrice ? Number(val.unitCost) : (await elevated(cx.tx, () => cx.tx.query<{ unit_cost: number }>(`select unit_cost from sheet_skus where id = $1`, [skuId])))[0]?.unit_cost ?? 0;
+      await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: skuId, lot_no: lotNo, supplier: val.supplier ?? "", received_on: val.receivedOn ?? cx.today, qty_received: val.qty, unit_cost: unitCost, price_source: ceoPrice ? "IMPORT" : "SKU_DEFAULT", data_class: dc, created_by: cx.actor.memberId, created_at: cx.now });
       await addMove({ ...cx, dataClass: dc }, { skuId, kind: "RECEIPT", dOnHand: Number(val.qty), dReserved: 0, refType: "import", refId: batchId, lotId: id, note: "기초 재고 이관" });
       ids.push(id);
     } else {
@@ -169,7 +178,7 @@ export const importCommit = command({
     }
   }
   const report = { summary: s, duplicates: rows.filter((r) => r.status === "DUPLICATE").slice(0, 200).map((r) => ({ index: r.index, duplicateOf: r.duplicateOf })) };
-  await insertRow(cx.tx, "import_batches", { id: batchId, company_id: cx.actor.companyId, kind: a.kind, file_name: a.fileName, status: "DONE", rows_total: s.total, rows_created: ids.length, rows_skipped: s.duplicate, entity_ids: ids, report, data_class: dc, created_by: cx.actor.memberId, created_at: cx.now });
+  await insertRow(cx.tx, "import_batches", { id: batchId, company_id: cx.actor.companyId, kind: a.kind, file_name: a.fileName, status: "DONE", content_hash: contentHash, rows_total: s.total, rows_created: ids.length, rows_skipped: s.duplicate, entity_ids: ids, report, data_class: dc, created_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("import_batch", batchId, null, { kind: a.kind, fileName: a.fileName, created: ids.length, skipped: s.duplicate, dataClass: dc });
   await cx.emit({ type: "IMPORT_COMMITTED", entityType: "import_batch", entityId: batchId, payload: { kind: a.kind, created: ids.length, skipped: s.duplicate, dataClass: dc } });
   return { batchId, created: ids.length, skipped: s.duplicate, dataClass: dc };

@@ -38,7 +38,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
 }
 
 function Inner({ children }: { children: ReactNode }) {
-  const { me, ready, logout } = useSession();
+  const { mode: appMode, me, ready, logout } = useSession();
   const router = useRouter();
   const path = usePathname();
   const sp = useSearchParams();
@@ -95,6 +95,11 @@ function Inner({ children }: { children: ReactNode }) {
             <Link href={href("/portal")}>
               <Brand sub={false} />
             </Link>
+            {appMode === "demo" && (
+            <span className="shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[0.68rem] font-bold text-warn" title="이 화면의 거래처·주문·금액은 모두 가상의 데모 데이터입니다" data-testid="demo-badge">
+              DEMO · 가상
+            </span>
+          )}
             <span className="hidden truncate text-[0.8rem] font-semibold text-ink-3 sm:inline">· 거래처 포털</span>
             <nav className="ml-auto hidden items-center gap-0.5 md:flex" aria-label="포털 메뉴">
               {NAV.map((n) => {

@@ -17,7 +17,9 @@ async function orderFiles(qx: Qx, orderId: string) {
   owners.push(...(await qx.tx.query<{ id: string }>(`select id from shipments where order_id = $1`, [orderId])).map((r) => r.id));
   const rows = await qx.tx.query<{ id: string; name: string; mime: string; size: number; owner_type: string; owner_id: string; visibility: string; created_at: string; uploaded_by: string | null; uploader_name: string | null; uploader_role: string | null }>(
     `select f.id, f.name, f.mime, f.size, f.owner_type, f.owner_id, f.visibility, f.created_at, f.uploaded_by, m.name as uploader_name, m.role as uploader_role
-       from files f left join members m on m.id = f.uploaded_by where f.owner_id = any($1) and f.deleted_at is null order by f.created_at desc`,
+       from files f left join members m on m.id = f.uploaded_by where f.owner_id = any($1) and f.deleted_at is null
+         and f.owner_id like (case f.owner_type when 'RFQ' then 'rfq\_%' when 'ORDER' then 'ord\_%' when 'INSPECTION' then 'ins\_%' when 'SHIPMENT' then 'shp\_%' when 'INQUIRY' then 'inq\_%' else '-' end)
+       order by f.created_at desc`,
     [owners],
   );
   return rows.map((r) => ({ ...r, mine: r.uploaded_by === qx.actor.memberId, uploaded_by: undefined, uploader_name: qx.actor.role === "customer" ? (r.uploader_role === "customer" ? r.uploader_name : "한별강화") : r.uploader_name }));

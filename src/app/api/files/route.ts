@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
             : (await tx.query<{ customer_id: string }>(`select customer_id from ${ownerTable[ownerType]} where id = $1`, [ownerId]))[0];
         if (!row) throw new AppError("NOT_FOUND", "첨부할 대상을 찾을 수 없습니다.");
         customerId = row.customer_id;
-      } else if (ownerType === "RFQ") {
+      } else if (ownerType === "RFQ" && !/^[a-z]{3}_/.test(ownerId)) {
         // 아직 제출 전 견적 요청: 요청 키로 임시 보관 → 요청 제출 때 같은 거래처의 요청에만 연결 (rfq.submit에서 확인)
         if (actor.role !== "customer") {
           const cid = String(form.get("customerId") ?? "");

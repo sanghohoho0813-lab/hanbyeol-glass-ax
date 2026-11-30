@@ -927,6 +927,40 @@ alter table coach_missions add column if not exists result_event_seq bigint;
 
 create index if not exists proof_events_corr on proof_events(company_id, correlation_id);
 
+-- 009_review_fixes
+create table if not exists evidence_processed (
+  company_id text not null references companies(id) on delete cascade,
+  seq bigint not null,
+  processed_at timestamptz not null default now(),
+  primary key (company_id, seq)
+);
+
+insert into evidence_processed (company_id, seq, processed_at)
+  select e.company_id, e.seq, now() - interval '1 day' from domain_events e join counters c on c.company_id = e.company_id and c.key = 'proof:last_seq' where e.seq <= c.value
+  on conflict do nothing;
+
+alter table sheet_skus add column if not exists price_status text not null default 'HYPOTHESIS';
+
+alter table sheet_skus drop constraint if exists sheet_skus_price_status_check;
+
+alter table sheet_skus add constraint sheet_skus_price_status_check check (price_status in ('HYPOTHESIS','CONFIRMED'));
+
+alter table sheet_lots add column if not exists price_source text not null default 'ENTERED';
+
+alter table sheet_lots drop constraint if exists sheet_lots_price_source_check;
+
+alter table sheet_lots add constraint sheet_lots_price_source_check check (price_source in ('ENTERED','SKU_DEFAULT','IMPORT'));
+
+update sheet_lots l set price_source = 'SKU_DEFAULT' from sheet_skus s where s.id = l.sku_id and l.unit_cost = s.unit_cost and l.price_source = 'ENTERED';
+
+alter table kpi_baselines add column if not exists scope text not null default 'ALL';
+
+alter table import_batches add column if not exists content_hash text;
+
+update proof_events set outcome = case when result like '%취소%' then 'PARTIAL' else 'SUCCESS' end where event_type = 'QUALITY_REWORK' and status = 'RESULT_CONFIRMED' and outcome = 'RECORDED';
+
+update coach_missions set result_status = 'NOT_APPLICABLE', result_note = '결과 추적 도입 전에 실행된 추천' where status = 'VERIFIED' and (result_status is null or (result_status in ('PENDING','NO_RESULT') and verified_at < (select coalesce(min(applied_at), now()) from schema_migrations where name = '008_proof_trace')));
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1496,6 +1530,20 @@ create policy hb_internal_read on file_access_log as restrictive for select to h
 create policy hb_internal_update on file_access_log as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_delete on file_access_log as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_write on file_access_log as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
+alter table evidence_processed enable row level security;
+grant select, insert, update, delete on evidence_processed to hb_app;
+drop policy if exists hb_tenant on evidence_processed;
+create policy hb_tenant on evidence_processed as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on evidence_processed;
+drop policy if exists hb_internal_read on evidence_processed;
+drop policy if exists hb_internal_write on evidence_processed;
+drop policy if exists hb_internal_update on evidence_processed;
+drop policy if exists hb_internal_delete on evidence_processed;
+drop policy if exists hb_no_production on evidence_processed;
+create policy hb_internal_read on evidence_processed as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on evidence_processed as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on evidence_processed as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on evidence_processed as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
 alter table audit_log enable row level security;
 grant select, insert, update, delete on audit_log to hb_app;
 drop policy if exists hb_tenant on audit_log;
@@ -1610,13 +1658,13 @@ revoke all on kpi_baselines from hb_staff;
 revoke all on import_batches from hb_staff;
 grant select, insert, update, delete on import_batches to hb_staff;
 revoke all on file_access_log from hb_staff;
+revoke all on evidence_processed from hb_staff;
 revoke all on audit_log from hb_staff;
 grant insert on audit_log to hb_staff;
 revoke all on command_log from hb_staff;
-grant select, insert, update, delete on command_log to hb_staff;
 grant usage, select on all sequences in schema public to hb_app, hb_staff, hb_customer;
 revoke all on companies from hb_customer;
-grant select (id, company_id, name, settings, data_class, created_at, updated_at) on companies to hb_customer;
+grant select (id, company_id, name, data_class, created_at, updated_at) on companies to hb_customer;
 revoke all on customers from hb_customer;
 grant select (id, company_id, customer_id, code, name, segment, biz_no, phone, email, address, region, status, payment_terms_days, data_class, version, created_at, updated_at) on customers to hb_customer;
 grant insert, update, delete on customers to hb_customer;
@@ -1664,10 +1712,9 @@ revoke all on shipments from hb_customer;
 grant select (id, company_id, order_id, customer_id, shipment_no, status, planned_date, dispatched_at, delivered_at, vehicle, driver, lines, received_by, note, data_class, version, created_at) on shipments to hb_customer;
 grant insert, update, delete on shipments to hb_customer;
 revoke all on invoices from hb_customer;
-grant select, insert, update, delete on invoices to hb_customer;
+grant select on invoices to hb_customer;
 revoke all on payments from hb_customer;
 grant select (id, company_id, invoice_id, customer_id, amount, paid_on, method, status, void_reason, data_class, created_at) on payments to hb_customer;
-grant insert, update, delete on payments to hb_customer;
 revoke all on order_closeouts from hb_customer;
 revoke all on calibration_proposals from hb_customer;
 revoke all on inquiries from hb_customer;
@@ -1685,10 +1732,10 @@ revoke all on coach_missions from hb_customer;
 revoke all on kpi_baselines from hb_customer;
 revoke all on import_batches from hb_customer;
 revoke all on file_access_log from hb_customer;
+revoke all on evidence_processed from hb_customer;
 revoke all on audit_log from hb_customer;
 grant insert on audit_log to hb_customer;
 revoke all on command_log from hb_customer;
-grant select, insert, update on command_log to hb_customer;
 grant insert on error_log to hb_customer;
 revoke select on members from hb_app;
 grant select (id, company_id, email, name, title, role, customer_id, active, must_change_password, last_login_at, data_class, version, created_at, updated_at) on members to hb_app;
@@ -1711,7 +1758,7 @@ create policy hb_member_scope on members as restrictive for all to hb_app, hb_st
 drop policy if exists hb_member_write on members;
 create policy hb_member_write on members as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'));
 drop policy if exists hb_member_update on members;
-create policy hb_member_update on members as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true));
+create policy hb_member_update on members as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer')) with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'));
 drop policy if exists hb_cmd_scope on command_log;
 create policy hb_cmd_scope on command_log as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true));
 drop policy if exists hb_file_internal on files;

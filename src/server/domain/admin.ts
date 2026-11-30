@@ -147,13 +147,15 @@ export const upsertSku = command({
   name: "sku.upsert",
   // 원판 규격·기준 단가는 대표만 (단가가 들어 있으므로)
   roles: ["ceo"],
-  args: v.obj({ materialId: v.id(), widthMm: v.int({ min: 300, max: 6000, label: "가로" }), heightMm: v.int({ min: 300, max: 4000, label: "세로" }), unitCost: v.int({ min: 0, max: 10_000_000, label: "장당 단가" }), active: v.dflt(v.bool(), true) }),
+  // priceConfirmed: 실제 매입 단가(거래명세서·견적서)로 확인한 값이면 true — 아니면 가설(데모·추정) 단가로 표시
+  args: v.obj({ materialId: v.id(), widthMm: v.int({ min: 300, max: 6000, label: "가로" }), heightMm: v.int({ min: 300, max: 4000, label: "세로" }), unitCost: v.int({ min: 0, max: 10_000_000, label: "장당 단가" }), active: v.dflt(v.bool(), true), priceConfirmed: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
   await one(cx.tx, `select id from materials where id = $1`, [a.materialId], "재질");
   const id = `${a.materialId}-${a.widthMm}x${a.heightMm}`;
-  const ex = (await cx.tx.query<{ unit_cost: number; active: boolean }>(`select unit_cost, active from sheet_skus where id = $1`, [id]))[0];
-  if (ex) await cx.tx.query(`update sheet_skus set unit_cost = $2, active = $3 where id = $1`, [id, a.unitCost, a.active]);
-  else await insertRow(cx.tx, "sheet_skus", { id, company_id: cx.actor.companyId, material_id: a.materialId, width_mm: a.widthMm, height_mm: a.heightMm, unit_cost: a.unitCost, active: a.active });
+  const ex = (await cx.tx.query<{ unit_cost: number; active: boolean; price_status: string }>(`select unit_cost, active, price_status from sheet_skus where id = $1`, [id]))[0];
+  const status = a.priceConfirmed ? "CONFIRMED" : "HYPOTHESIS";
+  if (ex) await cx.tx.query(`update sheet_skus set unit_cost = $2, active = $3, price_status = $4 where id = $1`, [id, a.unitCost, a.active, status]);
+  else await insertRow(cx.tx, "sheet_skus", { id, company_id: cx.actor.companyId, material_id: a.materialId, width_mm: a.widthMm, height_mm: a.heightMm, unit_cost: a.unitCost, active: a.active, price_status: status });
   await cx.audit("sheet_sku", id, ex ?? null, a);
   await cx.emit({ type: "SKU_UPDATED", entityType: "sheet_sku", entityId: id, payload: { unitCost: a.unitCost } });
   return { skuId: id };
@@ -162,11 +164,22 @@ export const upsertSku = command({
 export const recordBaseline = command({
   name: "kpi.baseline",
   roles: ["ceo"],
-  args: v.obj({ kpiKey: v.oneOf(["KPI1_SHEET_COST_PER_M2", "KPI2_QUOTE_CONVERSION", "KPI3_QUOTE_LEAD_HOURS", "KPI3B_ON_TIME"] as const, "KPI"), periodFrom: v.date(), periodTo: v.date(), value: v.num({ min: 0, max: 100_000_000 }), sampleN: v.int({ min: 1, max: 100000, label: "표본 수" }), method: v.str({ min: 2, max: 300, label: "측정 방법" }), source: v.str({ min: 2, max: 300, label: "출처" }) }),
+  // scope: 비교 범위 — 원판 사용원가는 재질 코드(예: CL8), 견적 처리시간은 접수 경로(PORTAL·PHONE·EMAIL·KAKAO·VISIT·FAX), 나머지는 ALL(전체)
+  args: v.obj({ kpiKey: v.oneOf(["KPI1_SHEET_COST_PER_M2", "KPI2_QUOTE_CONVERSION", "KPI3_QUOTE_LEAD_HOURS", "KPI3B_ON_TIME"] as const, "KPI"), scope: v.dflt(v.str({ min: 2, max: 20, label: "비교 범위" }), "ALL"), periodFrom: v.date(), periodTo: v.date(), value: v.num({ min: 0, max: 100_000_000 }), sampleN: v.int({ min: 1, max: 100000, label: "표본 수" }), method: v.str({ min: 2, max: 300, label: "측정 방법" }), source: v.str({ min: 2, max: 300, label: "출처" }) }),
 }).run(async (cx, a) => {
   if (a.periodFrom > a.periodTo) throw new AppError("VALIDATION", "기간이 올바르지 않습니다.");
+  const scope = a.scope.trim().toUpperCase() === "ALL" ? "ALL" : a.scope.trim();
+  if (scope !== "ALL") {
+    const ok =
+      a.kpiKey === "KPI1_SHEET_COST_PER_M2"
+        ? (await cx.tx.query(`select id from materials where id = $1`, [scope])).length > 0
+        : a.kpiKey === "KPI3_QUOTE_LEAD_HOURS"
+          ? ["PORTAL", "PHONE", "EMAIL", "KAKAO", "VISIT", "FAX"].includes(scope)
+          : false;
+    if (!ok) throw new AppError("VALIDATION", a.kpiKey === "KPI1_SHEET_COST_PER_M2" ? "비교 범위는 재질 코드(예: CL8) 또는 ALL입니다." : a.kpiKey === "KPI3_QUOTE_LEAD_HOURS" ? "비교 범위는 접수 경로(PORTAL·PHONE·EMAIL·KAKAO·VISIT·FAX) 또는 ALL입니다." : "이 KPI는 전체(ALL)로만 기록합니다.", { fieldErrors: { scope: "비교 범위를 확인하세요" } });
+  }
   const id = newId("kpb");
-  await insertRow(cx.tx, "kpi_baselines", { id, company_id: cx.actor.companyId, kpi_key: a.kpiKey, period_from: a.periodFrom, period_to: a.periodTo, value: a.value, sample_n: a.sampleN, method: a.method, source: a.source, data_class: cx.dataClass, recorded_by: cx.actor.memberId, created_at: cx.now });
+  await insertRow(cx.tx, "kpi_baselines", { id, company_id: cx.actor.companyId, kpi_key: a.kpiKey, scope, period_from: a.periodFrom, period_to: a.periodTo, value: a.value, sample_n: a.sampleN, method: a.method, source: a.source, data_class: cx.dataClass, recorded_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("kpi_baseline", id, null, a);
   await cx.emit({ type: "BASELINE_RECORDED", entityType: "kpi_baseline", entityId: id, payload: { kpiKey: a.kpiKey, value: a.value, sampleN: a.sampleN } });
   return { baselineId: id };

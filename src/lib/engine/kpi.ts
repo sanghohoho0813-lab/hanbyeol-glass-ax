@@ -16,6 +16,8 @@ export interface KpiContract {
   source: string;
   period: string;
   comparison: string;
+  /** 비교 범위가 나뉘는 KPI: 같은 범위(재질·접수 경로)의 Baseline과만 비교한다 (섞인 전체 값으로 개선율을 내지 않음) */
+  groupBy?: "material" | "channel";
   minSample: number;
   owner: string;
   missing: string;
@@ -34,6 +36,7 @@ export const KPI_CONTRACTS: KpiContract[] = [
     source: "cut_plans · inventory_moves · sheet_lots · order_lines(passed)",
     period: "월 (재단 완료일 기준)",
     comparison: "같은 재질·두께 그룹끼리만",
+    groupBy: "material",
     minSample: 10,
     owner: "생산 담당",
     missing: "검사 기록 없는 계획은 분모·분자 모두 제외하고 건수 표시",
@@ -49,7 +52,7 @@ export const KPI_CONTRACTS: KpiContract[] = [
     denominator: "기간 내 발송된 견적 중 결정됨(ORDERED·REJECTED·EXPIRED) — 같은 요청은 마지막 견적 1건",
     source: "quotes · orders",
     period: "월 (발송일 기준)",
-    comparison: "같은 거래처 업종",
+    comparison: "전체 (거래처 업종별 비교는 업종을 기록한 뒤 — 지금은 업종 구분 없음)",
     minSample: 20,
     owner: "대표",
     missing: "아직 결정 안 된 발송 견적은 '판단 보류'로 분리",
@@ -66,6 +69,7 @@ export const KPI_CONTRACTS: KpiContract[] = [
     source: "rfqs · quotes",
     period: "주·월 (발송일 기준)",
     comparison: "같은 접수 경로(포털/전화)",
+    groupBy: "channel",
     minSample: 20,
     owner: "사무실 견적 담당",
     missing: "발송 시각 없는 견적 제외",
@@ -97,9 +101,11 @@ export interface KpiValue {
   pending?: number;
   sufficient: boolean;
   baseline: { value: number; sampleN: number; period: string; method: string; dataClass: string } | null;
-  /** Baseline 대비 변화 (Baseline 있고 표본 충분할 때만) */
+  /** Baseline 대비 변화 (운영 데이터 · 같은 범위의 운영 Baseline · 표본 충분할 때만) */
   delta: number | null;
-  breakdown?: { label: string; value: number; sample: number }[];
+  /** 개선율을 말할 수 없는 이유 (delta가 null일 때) */
+  deltaNote?: string;
+  breakdown?: { label: string; value: number; sample: number; baseline?: number | null; delta?: number | null }[];
   dataClass: string;
 }
 
@@ -113,4 +119,17 @@ export function median(xs: number[]): number | null {
 export function deltaOf(c: KpiContract, value: number | null, baseline: number | null, sufficient: boolean): number | null {
   if (value === null || baseline === null || !sufficient || baseline === 0) return null;
   return (value - baseline) / baseline;
+}
+
+/**
+ * 개선율을 낼 수 있는가 — 하나라도 아니면 null과 이유
+ * 운영(LIVE) 표본 · 운영 Baseline(데모 기준값은 비교 기준이 아님) · 같은 비교 범위 · 최소 표본
+ */
+export function deltaGate(o: { sampleClass: string; baselineClass: string | null; hasBaseline: boolean; sufficient: boolean; sample: number; minSample: number; grouped: boolean; scope?: string }): string | null {
+  if (o.sampleClass !== "LIVE") return "데모 데이터 — 개선율 표시 안 함";
+  if (!o.hasBaseline) return "Baseline 미기록 → 개선율 표시 안 함";
+  if (o.baselineClass !== "LIVE") return "운영 Baseline이 아님 → 개선율 표시 안 함";
+  if (o.grouped && (!o.scope || o.scope === "ALL")) return "같은 범위(재질·접수 경로)별 Baseline이 필요 → 전체 값으로는 비교하지 않음";
+  if (!o.sufficient) return `표본 부족 (${o.sample}/${o.minSample})`;
+  return null;
 }

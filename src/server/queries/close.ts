@@ -54,14 +54,23 @@ export const closeCheck = query({ name: "close.check", roles: ["ceo", "office"],
   const arAt = async (d: string) => (await sum(`select coalesce(sum(total),0)::float as s from invoices where status <> 'VOID' and issued_on < $1`, [d])) - (await sum(`select coalesce(sum(amount),0)::float as s from payments where status = 'ACTIVE' and paid_on < $1`, [d]));
   const arStart = await arAt(from);
   const arEnd = await arAt(next);
-  checks.push({ key: "AR_ROLL", label: "미수 대사 (기초 + 청구 − 입금 = 기말)", ok: Math.abs(arStart + invoicedTotal - collected - arEnd) < 1, count: 0, detail: `기초 ${arStart.toLocaleString()} + 청구 ${invoicedTotal.toLocaleString()} − 입금 ${collected.toLocaleString()} = 기말 ${arEnd.toLocaleString()}원` });
+  // 기초·기말 모두 '지금 기록'으로 계산하므로 이 식 자체는 항상 맞는다 (흐름 표시용 · 참고).
+  // 이미 마감한 달이 나중에 바뀌었는지는 아래 '소급 기록'이 잡는다.
+  checks.push({ key: "AR_ROLL", label: "미수 흐름 (기초 + 청구 − 입금 = 기말 · 현재 기록 기준)", ok: Math.abs(arStart + invoicedTotal - collected - arEnd) < 1, count: 0, detail: `기초 ${arStart.toLocaleString()} + 청구 ${invoicedTotal.toLocaleString()} − 입금 ${collected.toLocaleString()} = 기말 ${arEnd.toLocaleString()}원`, advisory: true });
+  // 소급 기록: 이 달 날짜로 넣었지만 실제 입력은 달이 끝나고 3일 뒤 이후 — 이미 마감·보고한 숫자가 바뀌었을 수 있다
+  const backdated = await n(
+    `select ((select count(*) from payments where paid_on >= $1 and paid_on < $2 and created_at >= $3::timestamptz + interval '3 days') + (select count(*) from invoices where issued_on >= $1 and issued_on < $2 and created_at >= $3::timestamptz + interval '3 days'))::int as n`,
+    [from, next, at(next)],
+  );
+  checks.push({ key: "BACKDATED", label: "마감 뒤 소급 입력 없음 (청구·입금)", ok: backdated === 0, count: backdated, detail: backdated ? `${backdated}건 — 이미 보고한 월 숫자가 바뀌었는지 확인` : "없음", route: "/ax/finance", advisory: true });
   // 미수 잔액(청구서별)과 기록 합계가 같은가 — 청구서 상태·입금 연결이 맞는지
   const arByInvoice = await sum(`select coalesce(sum(i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE' and p.paid_on < $1),0)),0)::float as s from invoices i where i.status <> 'VOID' and i.issued_on < $1`, [next]);
   checks.push({ key: "AR_DETAIL", label: "청구서별 미수 합계 = 미수 기말", ok: Math.abs(arByInvoice - arEnd) < 1, count: 0, detail: `청구서별 ${arByInvoice.toLocaleString()}원` });
   const overpaid = await n(`select count(*)::int as n from invoices i where i.status <> 'VOID' and (select coalesce(sum(p.amount),0) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE') > i.total`);
   checks.push({ key: "OVERPAID", label: "청구액보다 많이 입금된 청구서 없음", ok: overpaid === 0, count: overpaid, detail: overpaid ? `${overpaid}건 — 입금 정정 필요` : "없음", route: "/ax/finance" });
   const unbilled = await tx.query<{ shipment_no: string; case_no: string }>(
-    `select s.shipment_no, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('DISPATCHED','DELIVERED') and s.dispatched_at < $1 and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') order by s.dispatched_at`,
+    // 주문 단위로 청구한 경우(출하 지정 없는 청구서)는 그 주문의 출하를 모두 청구한 것으로 본다
+    `select s.shipment_no, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('DISPATCHED','DELIVERED') and s.dispatched_at < $1 and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') and not exists (select 1 from invoices i2 where i2.order_id = s.order_id and i2.shipment_id is null and i2.status <> 'VOID') order by s.dispatched_at`,
     [at(next)],
   );
   checks.push({ key: "UNBILLED", label: "출하했는데 청구하지 않은 건 없음", ok: unbilled.length === 0, count: unbilled.length, detail: unbilled.length ? unbilled.slice(0, 6).map((u) => `${u.shipment_no}(${u.case_no})`).join(", ") : "없음", route: "/ax/finance" });

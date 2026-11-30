@@ -93,7 +93,9 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
     expect(rows[1].payment_terms_days).toBe(45);
     expect(rows.every((r) => r.owner_member_id === who.office.memberId)).toBe(true);
     expect((await one<{ n: number }>(`select count(*)::int as n from customer_contacts`)).n).toBe(3);
-    const again = await c<{ created: number; skipped: number }>("office", "import.commit", { kind: "CUSTOMERS", rows: await mapped("CUSTOMERS", CUSTOMER_CSV_FIXED) });
+    // 같은 파일을 다시 올리면 먼저 확인을 받는다 (새로고침 뒤 재전송으로 두 번 들어가지 않게) → 확인해도 행 단위 중복은 건너뜀
+    await expect(c("office", "import.commit", { kind: "CUSTOMERS", rows: await mapped("CUSTOMERS", CUSTOMER_CSV_FIXED) })).rejects.toMatchObject({ code: "DUPLICATE" });
+    const again = await c<{ created: number; skipped: number }>("office", "import.commit", { kind: "CUSTOMERS", rows: await mapped("CUSTOMERS", CUSTOMER_CSV_FIXED), confirmDuplicate: true });
     expect(again).toMatchObject({ created: 0, skipped: 4 });
     // 생산 담당·거래처는 이관할 수 없다
     await expect(q("production", "import.preview", { kind: "SHEET_STOCK", rows: await mapped("SHEET_STOCK", STOCK_CSV) })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -110,8 +112,11 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
       { sku_id: "CL8-3660x2440", on_hand: 40 },
     ]);
     expect((await sys<{ data_class: string }>(`select distinct data_class from sheet_lots`)).map((x) => x.data_class)).toEqual(["MIGRATED"]);
-    // 같은 LOT 다시 올리면 중복으로 건너뜀
-    expect(await c("office", "import.commit", { kind: "SHEET_STOCK", rows: await mapped("SHEET_STOCK", STOCK_CSV) })).toMatchObject({ created: 0, skipped: 2 });
+    // 사무실 이관은 매입 단가를 넣을 수 없다 → 원판 규격의 기준 단가 + 출처 표시 (대표가 확인해야 실적 원가)
+    expect((await sys<{ price_source: string }>(`select distinct price_source from sheet_lots`)).map((x) => x.price_source)).toEqual(["SKU_DEFAULT"]);
+    // 같은 파일 다시 올리면 확인 요청 · 확인해도 같은 LOT는 중복으로 건너뜀
+    await expect(c("office", "import.commit", { kind: "SHEET_STOCK", rows: await mapped("SHEET_STOCK", STOCK_CSV) })).rejects.toMatchObject({ code: "DUPLICATE" });
+    expect(await c("office", "import.commit", { kind: "SHEET_STOCK", rows: await mapped("SHEET_STOCK", STOCK_CSV), confirmDuplicate: true })).toMatchObject({ created: 0, skipped: 2 });
   });
 
   it("5. 되돌리기: 쓰이지 않은 묶음만 · 낡은 버전 거부 · 잔재는 폐기 처리(삭제 없음)", async () => {
@@ -143,6 +148,12 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
     await c("office", "quote.compute", { rfqId: r.rfqId });
     const d = await q<{ quotes: { id: string; version: number }[]; costing: { verdict: string } }>("office", "rfq.detail", { rfqId: r.rfqId });
     expect(d.costing.verdict).not.toBe("BLOCKED");
+    // 운영: 제조조건·원가가 아직 가설이면 사무실은 발송할 수 없다 (데모 설정값 가격이 거래처에 나가지 않게)
+    await expect(c("office", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true })).rejects.toMatchObject({ code: "STATE" });
+    await expect(c("ceo", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true })).rejects.toMatchObject({ code: "STATE" });
+    // GO_LIVE B1·B2: 공장 확인 제조조건 · 원가표 대조 원가 설정 (리허설에서는 기본값을 '확인'으로 가정해 새 버전 저장)
+    await c("ceo", "config.factory", { patch: {}, status: "CONFIRMED", note: "리허설 — 공장 확인 가정" });
+    await c("ceo", "config.cost", { patch: {}, costTableConfirmed: true, note: "리허설 — 원가표 대조 가정" });
     await c("office", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true });
     await c("cust", "quote.accept", { quoteId: d.quotes[0].id, expectedVersion: await ver("quotes", d.quotes[0].id) });
     orderId = (await c<{ orderId: string }>("cust", "order.confirm", { quoteId: d.quotes[0].id, poNo: "PO-RH-001" })).orderId;

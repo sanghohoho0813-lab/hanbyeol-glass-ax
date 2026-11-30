@@ -141,7 +141,7 @@ export const issueInvoice = command({
   const no = `INV-${yymm(a.issuedOn)}-${String(n).padStart(4, "0")}`;
   await insertRow(cx.tx, "invoices", { id, company_id: cx.actor.companyId, order_id: a.orderId, customer_id: o.customer_id, shipment_id: a.shipmentId ?? null, invoice_no: no, issued_on: a.issuedOn, due_on: a.dueOn ?? addDays(a.issuedOn, terms), supply_amount: supply, vat, total: supply + vat, status: "ISSUED", data_class: cx.dataClass, created_at: cx.now });
   await cx.audit("invoice", id, null, { invoiceNo: no, supply, vat }, o.case_no);
-  await cx.emit({ type: "INVOICE_ISSUED", entityType: "invoice", entityId: id, caseNo: o.case_no, customerId: o.customer_id, payload: { invoiceNo: no, total: supply + vat } });
+  await cx.emit({ type: "INVOICE_ISSUED", entityType: "invoice", entityId: id, caseNo: o.case_no, customerId: o.customer_id, payload: { invoiceNo: no, total: supply + vat, orderId: a.orderId } });
   return { invoiceId: id, invoiceNo: no, total: supply + vat };
 });
 
@@ -163,7 +163,7 @@ export const voidInvoice = command({
   if (paid.length) throw stateError("입금이 기록된 청구서는 취소할 수 없습니다. 입금을 먼저 정정하세요.");
   await updateVersioned(cx.tx, "invoices", a.invoiceId, a.expectedVersion, { status: "VOID", void_reason: a.reason }, { touch: false });
   await cx.audit("invoice", a.invoiceId, null, { status: "VOID", reason: a.reason });
-  await cx.emit({ type: "INVOICE_VOIDED", entityType: "invoice", entityId: a.invoiceId, customerId: inv.customer_id, payload: { invoiceNo: inv.invoice_no, reason: a.reason } });
+  await cx.emit({ type: "INVOICE_VOIDED", entityType: "invoice", entityId: a.invoiceId, caseNo: await caseOfOrder(cx, inv.order_id), customerId: inv.customer_id, payload: { invoiceNo: inv.invoice_no, reason: a.reason, orderId: inv.order_id } });
   return { ok: true };
 });
 
@@ -180,7 +180,7 @@ export const recordPayment = command({
   await insertRow(cx.tx, "payments", { id, company_id: cx.actor.companyId, invoice_id: a.invoiceId, customer_id: inv.customer_id, amount: a.amount, paid_on: a.paidOn, method: a.method, note: a.note, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
   await refreshInvoice(cx.tx, a.invoiceId);
   await cx.audit("payment", id, null, a);
-  await cx.emit({ type: "PAYMENT_RECORDED", entityType: "payment", entityId: id, customerId: inv.customer_id, payload: { invoiceNo: inv.invoice_no, amount: a.amount } });
+  await cx.emit({ type: "PAYMENT_RECORDED", entityType: "payment", entityId: id, caseNo: await caseOfOrder(cx, inv.order_id), customerId: inv.customer_id, payload: { invoiceNo: inv.invoice_no, amount: a.amount, orderId: inv.order_id, invoiceId: a.invoiceId } });
   return { paymentId: id, outstanding: inv.total - paid - a.amount };
 });
 
@@ -194,7 +194,8 @@ export const voidPayment = command({
   await cx.tx.query(`update payments set status = 'VOID', void_reason = $2 where id = $1`, [a.paymentId, a.reason]);
   await refreshInvoice(cx.tx, p.invoice_id);
   await cx.audit("payment", a.paymentId, { status: "ACTIVE" }, { status: "VOID", reason: a.reason });
-  await cx.emit({ type: "PAYMENT_VOIDED", entityType: "payment", entityId: a.paymentId, customerId: p.customer_id, payload: { amount: p.amount, reason: a.reason } });
+  const vo = (await cx.tx.query<{ order_id: string }>(`select order_id from invoices where id = $1`, [p.invoice_id]))[0];
+  await cx.emit({ type: "PAYMENT_VOIDED", entityType: "payment", entityId: a.paymentId, caseNo: vo ? await caseOfOrder(cx, vo.order_id) : null, customerId: p.customer_id, payload: { amount: p.amount, reason: a.reason } });
   return { ok: true };
 });
 
@@ -219,6 +220,11 @@ interface CostComp {
  * 데이터가 없는 항목은 estimate로 채우지 않고 0과 "미기록"으로 남긴다.
  */
 /** 원가 정산은 원가 표·원판 단가를 읽는 서버 정의 계산 — 어느 역할이 호출해도 범위 제한 내부 권한으로 (결과는 대표 전용 표에 저장) */
+/** 청구·입금 이벤트에도 사건번호를 남긴다 (같은 사건의 추천 결과·증거와 연결) */
+async function caseOfOrder(cx: Cx, orderId: string): Promise<string | null> {
+  return (await cx.tx.query<{ case_no: string }>(`select case_no from orders where id = $1`, [orderId]))[0]?.case_no ?? null;
+}
+
 export async function computeCloseout(cx: Cx, orderId: string) {
   return elevated(cx.tx, () => computeCloseoutInner(cx, orderId));
 }
@@ -240,6 +246,15 @@ async function computeCloseoutInner(cx: Cx, orderId: string) {
   );
   let material = 0;
   let credit = 0;
+  // 계획의 원판 ㎡당 원가 (잔재 원가 기준을 정할 때도 같은 값)
+  const perM2Of = async (planId: string) => {
+    const mv = await tx.query<{ d_on_hand: number; lot_cost: number | null; sku_cost: number; w: number; h: number }>(
+      `select m.d_on_hand, l.unit_cost as lot_cost, s.unit_cost as sku_cost, s.width_mm as w, s.height_mm as h from inventory_moves m left join sheet_lots l on l.id = m.lot_id join sheet_skus s on s.id = m.sku_id where m.ref_id = $1 and m.kind = 'CONSUME'`,
+      [planId],
+    );
+    const a2 = mv.reduce((s2, m) => s2 + -m.d_on_hand * areaM2(m.w, m.h), 0);
+    return a2 > 0 ? mv.reduce((s2, m) => s2 + -m.d_on_hand * (m.lot_cost ?? m.sku_cost), 0) / a2 : null;
+  };
   for (const p of plans) {
     const all = p.layout.flatMap((s) => s.placements);
     const totalA = all.reduce((s, x) => s + x.w * x.h, 0) || 1;
@@ -253,21 +268,43 @@ async function computeCloseoutInner(cx: Cx, orderId: string) {
     const perM2 = moves.length ? planSheetCost / moves.reduce((s, m) => s + -m.d_on_hand * areaM2(m.w, m.h), 0) : 0;
     const created = await tx.query<{ width_mm: number; height_mm: number }>(`select width_mm, height_mm from remnants where source_plan_id = $1`, [p.id]);
     const cr = created.reduce((s, r) => s + areaM2(r.width_mm, r.height_mm), 0) * perM2 * cost.remnantCreditRate;
-    material += planSheetCost * share;
+    // 사용한 잔재: 만든 계획이 받은 잔재 공제와 같은 기준(원 계획 ㎡당 원가 × 잔재 인정률)으로 원가를 부담한다
+    // (만든 쪽은 공제·쓰는 쪽은 0원이면 회사 전체 원판 원가가 그만큼 빠진다)
+    let remnantCost = 0;
+    const usedRem = await tx.query<{ width_mm: number; height_mm: number; source_plan_id: string | null }>(`select width_mm, height_mm, source_plan_id from remnants where reserved_plan_id = $1 and status = 'CONSUMED'`, [p.id]);
+    for (const r of usedRem) {
+      const src = r.source_plan_id ? await perM2Of(r.source_plan_id) : null;
+      if (src === null) {
+        if (!missing.includes("잔재 원가 기준 없음 (수기 등록 잔재 · 0원으로 계산)")) missing.push("잔재 원가 기준 없음 (수기 등록 잔재 · 0원으로 계산)");
+        continue;
+      }
+      remnantCost += areaM2(r.width_mm, r.height_mm) * src * cost.remnantCreditRate;
+    }
+    if (!moves.length && !usedRem.length) missing.push(`재단 계획의 원판·잔재 소비 기록 없음`);
+    // 운영 기록: 확인 전(가설) 기준 단가로 들어온 원판을 썼으면 실제 원판 원가로 볼 수 없다
+    if (o.data_class === "LIVE") {
+      const unconfirmed = Number((await tx.query<{ n: number }>(`select count(*)::int as n from inventory_moves m join sheet_lots l on l.id = m.lot_id join sheet_skus s on s.id = m.sku_id where m.ref_id = $1 and m.kind = 'CONSUME' and l.price_source = 'SKU_DEFAULT' and s.price_status <> 'CONFIRMED'`, [p.id]))[0].n);
+      const msg = "원판 단가 확인 전(가설 기준 단가) LOT 사용";
+      if (unconfirmed > 0 && !missing.includes(msg)) missing.push(msg);
+    }
+    material += (planSheetCost + remnantCost) * share;
     credit += cr * share;
   }
   if (!plans.length) missing.push("재단 계획(원판 소비) 기록 없음");
   // 처리 수량 기준 가공비 (재제작 포함 — 실제 재단·연마·가공한 판 수)
-  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   let processing = 0;
   let lamination = 0;
   let kg = 0;
   for (const l of lines) {
     const s = l.spec;
     const plies = s.plies.length;
-    const cutUnits = results.filter((r) => r.stage === "CUT").reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.good + x.defect, 0), 0);
+    const cutRecs = results.filter((r) => r.stage === "CUT").flatMap((r) => r.lines.filter((x) => x.orderLineId === l.id));
+    const cutUnits = cutRecs.reduce((u, x) => u + x.good + x.defect, 0);
+    // 재단 실적은 재질별 판 기록이다: 그 재질의 판 수만큼만 곱한다 (로이+투명 접합처럼 재질이 다른 판을 두 번 세지 않게)
+    const cutPieces = cutRecs.reduce((u, x) => u + (x.good + x.defect) * (x.materialId ? s.plies.filter((p) => p.materialId === x.materialId).length || 1 : plies), 0);
     const per = (2 * (s.widthMm + s.heightMm)) / 1000;
-    processing += (cost.cutPerPiece + cost.edgePerM[s.edge] * per + s.holes.length * cost.holeEach + s.notches * cost.notchEach + s.cutouts * cost.cutoutEach) * cutUnits * plies;
+    processing += (cost.cutPerPiece + cost.edgePerM[s.edge] * per + s.holes.length * cost.holeEach + s.notches * cost.notchEach + s.cutouts * cost.cutoutEach) * cutPieces;
     processing += cost.inspectPackPerM2 * areaM2(s.widthMm, s.heightMm) * l.passed_qty;
     if (s.kind === "LAMINATED" && s.interlayer) {
       const lamUnits = results.filter((r) => r.stage === "LAMINATE").reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.good + x.defect, 0), 0);
@@ -289,14 +326,25 @@ async function computeCloseoutInner(cx: Cx, orderId: string) {
   const needsFurnace = lines.some((l) => l.spec.plies.some((p) => p.process !== "ANNEALED"));
   if (needsFurnace && !loads.length) missing.push("강화로 가동 완료 기록 없음 (수기 실적만 있음)");
   // 재작업: 기록된 실제 비용 (없으면 예상 손실)
-  const reworks = await tx.query<{ est_cost: number; actual_cost: number | null; status: string }>(`select est_cost, actual_cost, status from rework_orders where order_id = $1 and status <> 'CANCELLED'`, [orderId]);
-  const rework = reworks.reduce((s, r) => s + (r.actual_cost ?? r.est_cost), 0);
+  // 재작업: 재제작(REMAKE)의 원판·가공·강화는 이미 위 실제 기록(계획·실적·적재)에 들어 있다 → 추가 비용(기록된 실제 비용)만 더한다.
+  // 수리·폐기는 기록된 실제 비용(없으면 예상 손실). 재제작분 크기는 손실률 보정에 쓰도록 따로 남긴다(합계에는 넣지 않음).
+  const reworks = await tx.query<{ est_cost: number; actual_cost: number | null; status: string; decision: string }>(`select est_cost, actual_cost, status, decision from rework_orders where order_id = $1 and status <> 'CANCELLED'`, [orderId]);
+  const rework = reworks.reduce((s, r) => s + (r.decision === "REMAKE" ? (r.actual_cost ?? 0) : (r.actual_cost ?? r.est_cost)), 0);
+  const remakeIncluded = reworks.filter((r) => r.decision === "REMAKE").reduce((s, r) => s + r.est_cost, 0);
   // 운송: 실제 운송비 기록 (없으면 0 · 미기록 표시)
-  const ships = await tx.query<{ delivery_cost: number | null }>(`select delivery_cost from shipments where order_id = $1 and status in ('DISPATCHED','DELIVERED')`, [orderId]);
+  const ships = await tx.query<{ delivery_cost: number | null; lines: { orderLineId: string; qty: number }[] }>(`select delivery_cost, lines from shipments where order_id = $1 and status in ('DISPATCHED','DELIVERED')`, [orderId]);
   let delivery = ships.reduce((s, x) => s + (x.delivery_cost ?? 0), 0);
-  if (ships.some((s) => s.delivery_cost === null)) {
+  const uncosted = ships.filter((x) => x.delivery_cost === null);
+  if (uncosted.length) {
     missing.push("실제 운송비 미기록 — 기본 산식으로 추정");
-    delivery += ships.filter((s) => s.delivery_cost === null).length ? cost.deliveryBase + cost.deliveryPerKg * kg : 0;
+    // 기록 안 된 출하만: 출하마다 기본료 + 그 출하에 실린 무게
+    for (const sh of uncosted) {
+      const shKg = sh.lines.reduce((t, x) => {
+        const ln = lines.find((y) => y.id === x.orderLineId);
+        return ln ? t + areaM2(ln.spec.widthMm, ln.spec.heightMm) * x.qty * ln.spec.plies.reduce((u, p) => u + (mats.get(p.materialId)?.thicknessMm ?? 0), 0) * GLASS_KG_PER_M2_MM : t;
+      }, 0);
+      delivery += cost.deliveryBase + cost.deliveryPerKg * shKg;
+    }
   }
   const direct = material - credit + processing + furnace + lamination + rework + delivery;
   const overhead = direct * cost.overheadRate;
@@ -316,7 +364,7 @@ async function computeCloseoutInner(cx: Cx, orderId: string) {
   };
   const variance = Object.fromEntries(Object.keys(actual).map((k) => [k, actual[k as keyof CostComp] - est[k as keyof CostComp]]));
   const exists = (await tx.query(`select order_id from order_closeouts where order_id = $1`, [orderId])).length > 0;
-  const payload = { est: { ...est, basis: costing.result.cost.basis }, actual: { ...actual, missing }, variance };
+  const payload = { est: { ...est, basis: costing.result.cost.basis }, actual: { ...actual, missing, remakeIncluded: Math.round(remakeIncluded) }, variance };
   if (exists) await tx.query(`update order_closeouts set est = $2, actual = $3, variance = $4, est_cost = $5, actual_cost = $6, computed_at = now(), recomputed = recomputed + 1 where order_id = $1`, [orderId, JSON.stringify(payload.est), JSON.stringify(payload.actual), JSON.stringify(variance), est.total, actual.total]);
   else await insertRow(tx, "order_closeouts", { order_id: orderId, company_id: cx.actor.companyId, est: payload.est, actual: payload.actual, variance, est_cost: est.total, actual_cost: actual.total, data_class: o.data_class, computed_at: cx.now });
   if (o.status !== "CLOSED") await tx.query(`update orders set status = 'CLOSED', closed_at = now(), version = version + 1 where id = $1`, [orderId]);
@@ -337,8 +385,9 @@ export const CALIBRATION_MIN_N = 5;
 export const proposeCalibration = command({ name: "calibration.propose", roles: ["ceo"], args: v.obj({}) }).run(async (cx) => {
   // 표본: 실측(LIVE) 정산만. 데모 배포는 데모 정산으로 시연하되 분류를 그대로 표시
   const cls = cx.dataClass === "DEMO" ? "DEMO" : "LIVE";
-  const rows = await cx.tx.query<{ est: CostComp; actual: CostComp & { missing: string[] } }>(`select est, actual from order_closeouts where data_class = $1`, [cls]);
-  const usable = rows.filter((r) => !r.actual.missing?.some((m) => m.includes("재단 계획")));
+  const rows = await cx.tx.query<{ est: CostComp; actual: CostComp & { missing: string[]; remakeIncluded?: number } }>(`select est, actual from order_closeouts where data_class = $1`, [cls]);
+  // 원판 소비·잔재 원가가 빠진 정산은 표본에서 뺀다 (0원 원판이 보정률을 끌어내리지 않게)
+  const usable = rows.filter((r) => !r.actual.missing?.some((m) => m.includes("재단 계획") || m.includes("잔재 원가") || m.includes("단가 확인 전")));
   const cost = await activeCost(cx.tx);
   const out: { factor: string; n: number; mean: number; sd: number; current: number; proposed: number }[] = [];
   const stat = (xs: number[]) => {
@@ -348,13 +397,14 @@ export const proposeCalibration = command({ name: "calibration.propose", roles: 
   };
   if (usable.length >= CALIBRATION_MIN_N) {
     // ① 원판 원가 보정률: 실제 원판 / 예상 원판
-    const mat = usable.filter((r) => r.est.material > 0).map((r) => r.actual.material / r.est.material);
+    const mat = usable.filter((r) => r.est.material > 0 && r.actual.material > 0).map((r) => r.actual.material / r.est.material);
     if (mat.length >= CALIBRATION_MIN_N) {
       const s = stat(mat);
       out.push({ factor: "materialContingencyRate", n: mat.length, mean: s.m, sd: s.sd, current: (cost as CostParams & { materialContingencyRate?: number }).materialContingencyRate ?? 0, proposed: Math.round((s.m - 1) * 1000) / 1000 });
     }
     // ② 파손·재작업 손실률: 실제 재작업 원가 / 실제 직접원가
-    const loss = usable.map((r) => r.actual.rework / Math.max(1, r.actual.total - r.actual.overhead));
+    // 재제작분은 원판·가공에 들어가 있으므로(합계에 이미 포함) 손실률은 기록된 재작업 비용 + 재제작 예상 손실로 본다
+    const loss = usable.map((r) => (r.actual.rework + (r.actual.remakeIncluded ?? 0)) / Math.max(1, r.actual.total - r.actual.overhead));
     const s2 = stat(loss);
     out.push({ factor: "breakageRate", n: loss.length, mean: s2.m, sd: s2.sd, current: cost.breakageRate, proposed: Math.round(s2.m * 1000) / 1000 });
   }

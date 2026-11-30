@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 47개 · 열 635개 (마이그레이션 8개 적용 결과)
+표 48개 · 열 642개 (마이그레이션 9개 적용 결과)
 
 ### `companies`
 
@@ -130,6 +130,7 @@
 | `height_mm` | integer |  |  |
 | `unit_cost` | integer |  |  |
 | `active` | boolean |  | true |
+| `price_status` | text |  | 'HYPOTHESIS'::text |
 
 ### `factory_configs`
 
@@ -201,6 +202,7 @@
 | `data_class` | text |  | 'LIVE'::text |
 | `created_by` | text | ✓ |  |
 | `created_at` | timestamp with time zone |  | now() |
+| `price_source` | text |  | 'ENTERED'::text |
 
 ### `inventory_moves`
 
@@ -818,6 +820,7 @@
 | `data_class` | text |  | 'LIVE'::text |
 | `recorded_by` | text | ✓ |  |
 | `created_at` | timestamp with time zone |  | now() |
+| `scope` | text |  | 'ALL'::text |
 
 ### `import_batches`
 
@@ -840,6 +843,7 @@
 | `reverted_at` | timestamp with time zone | ✓ |  |
 | `revert_reason` | text |  | ''::text |
 | `version` | integer |  | 1 |
+| `content_hash` | text | ✓ |  |
 
 ### `file_access_log`
 
@@ -852,6 +856,14 @@
 | `actor_role` | text |  |  |
 | `via` | text |  |  |
 | `at` | timestamp with time zone |  | now() |
+
+### `evidence_processed`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `company_id` | text |  |  |
+| `seq` | bigint |  |  |
+| `processed_at` | timestamp with time zone |  | now() |
 
 ### `audit_log`
 

@@ -317,7 +317,14 @@ export function NestingCard({ r }: { r: QuoteResult }) {
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Tabs value={view} onChange={setView} items={[{ id: "withRemnants", label: "최적화 + 잔재" }, { id: "optimized", label: "최적화" }, { id: "baseline", label: "일반 방식" }]} />
-        {n.issues.length === 0 ? <Badge tone="ok">자동 검증 통과 (범위·겹침·칼날·회전·누락·중복·단두대 절단)</Badge> : <Badge tone="bad">검증 문제 {n.issues.length}건</Badge>}
+        {n.issues.length === 0 ? (
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <Badge tone="ok">자동 검증 통과</Badge>
+            <span className="text-[0.72rem] text-ink-3">범위·겹침·칼날·회전·누락·중복·단두대 절단</span>
+          </span>
+        ) : (
+          <Badge tone="bad">검증 문제 {n.issues.length}건</Badge>
+        )}
       </div>
       {n.issues.length > 0 && (
         <ul className="mt-2 list-disc pl-5 text-[0.78rem] text-bad">

@@ -1,10 +1,10 @@
 /** 실증·KPI·AX Coach 조회 */
-import { KPI_CONTRACTS, deltaOf, median, type KpiKey, type KpiValue } from "@/lib/engine/kpi";
+import { KPI_CONTRACTS, deltaGate, deltaOf, median, type KpiKey, type KpiValue } from "@/lib/engine/kpi";
 import { addDays } from "@/lib/engine/calendar";
 import { areaM2 } from "@/lib/engine/types";
 import { v } from "@/lib/shared/v";
 import { query, type Qx } from "../kernel";
-import { costOk, redactKpis, redactProofs } from "./redact";
+import { PRICE_PROOF_TYPES, costOk, redactKpis, redactProofs } from "./redact";
 import { elevated } from "../context";
 import type { Tx } from "../sql";
 import { CALIBRATION_MIN_N } from "../domain/finance";
@@ -16,9 +16,28 @@ export async function sampleClass(tx: Tx): Promise<"DEMO" | "LIVE"> {
   return c?.data_class === "DEMO" ? "DEMO" : "LIVE";
 }
 
-async function baselineOf(tx: Tx, key: KpiKey, cls: string) {
-  const b = (await tx.query<{ value: number; sample_n: number; period_from: string; period_to: string; method: string; data_class: string }>(`select value, sample_n, period_from, period_to, method, data_class from kpi_baselines where kpi_key = $1 and data_class = $2 order by created_at desc limit 1`, [key, cls]))[0];
-  return b ? { value: Number(b.value), sampleN: b.sample_n, period: `${b.period_from}~${b.period_to}`, method: b.method, dataClass: b.data_class } : null;
+async function baselineOf(tx: Tx, key: KpiKey, cls: string, scope = "ALL") {
+  const b = (await tx.query<{ value: number; sample_n: number; period_from: string; period_to: string; method: string; data_class: string; scope: string }>(`select value, sample_n, period_from, period_to, method, data_class, scope from kpi_baselines where kpi_key = $1 and data_class = $2 and scope = $3 order by created_at desc limit 1`, [key, cls, scope]))[0];
+  return b ? { value: Number(b.value), sampleN: b.sample_n, period: `${b.period_from}~${b.period_to}`, method: b.method, dataClass: b.data_class, scope: b.scope } : null;
+}
+
+/** 개선율: 운영 표본·운영 Baseline·같은 비교 범위·최소 표본일 때만 (아니면 null + 이유) */
+function gated(key: KpiKey, cls: string, value: number | null, baseline: { value: number; dataClass: string; scope?: string } | null, sample: number, sufficient: boolean, groupedTop = false) {
+  const c = KPI_CONTRACTS.find((x) => x.key === key)!;
+  const note = deltaGate({ sampleClass: cls, baselineClass: baseline?.dataClass ?? null, hasBaseline: !!baseline, sufficient, sample, minSample: c.minSample, grouped: groupedTop, scope: groupedTop ? undefined : baseline?.scope });
+  return note ? { delta: null, deltaNote: note } : { delta: deltaOf(c, value, baseline!.value, sufficient), deltaNote: undefined };
+}
+
+/** 비교 범위가 나뉘는 KPI의 범위별 개선율 */
+async function groupDeltas(tx: Tx, key: KpiKey, cls: string, rows: { label: string; value: number; sample: number }[]) {
+  const c = KPI_CONTRACTS.find((x) => x.key === key)!;
+  const out = [];
+  for (const r of rows) {
+    const b = await baselineOf(tx, key, cls, r.label);
+    const g = gated(key, cls, r.value, b, r.sample, r.sample >= c.minSample);
+    out.push({ ...r, baseline: b?.value ?? null, delta: g.delta });
+  }
+  return out;
 }
 
 /**
@@ -38,15 +57,29 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
     const plans = await tx.query<{ id: string; material_id: string; data_class: string; cut_at: Date | string }>(`select id, material_id, data_class, cut_at from cut_plans where status = 'CUT' and (cut_at at time zone 'Asia/Seoul')::date between $1::date and $2::date`, [from, to]);
     const excluded: Record<string, number> = {};
     const byMat = new Map<string, { cost: number; area: number; n: number }>();
+    // 같은 줄·재질을 여러 계획(원 계획 + 재제작)에서 잘랐으면 합격 면적을 계획들에 한 번만 나눠 준다 (재제작분을 양품 면적으로 두 번 세지 않게)
+    const totals = new Map((await tx.query<{ order_line_id: string; material_id: string; pieces: number }>(`select i.order_line_id, p.material_id, sum(i.pieces)::int as pieces from cut_plan_items i join cut_plans p on p.id = i.cut_plan_id where p.status = 'CUT' group by 1, 2`)).map((r) => [`${r.order_line_id}|${r.material_id}`, Number(r.pieces)]));
     for (const p of plans) {
       if (p.data_class !== cls) {
         excluded[p.data_class] = (excluded[p.data_class] ?? 0) + 1;
         continue;
       }
+      // 운영에서 확인 안 된 기준 단가(가설)로 들어온 원판을 쓴 계획은 실적 원가로 쓰지 않는다
+      if (cls === "LIVE") {
+        const unconfirmed = Number((await tx.query<{ n: number }>(`select count(*)::int as n from inventory_moves m join sheet_lots l on l.id = m.lot_id join sheet_skus s on s.id = m.sku_id where m.ref_id = $1 and m.kind = 'CONSUME' and l.price_source = 'SKU_DEFAULT' and s.price_status <> 'CONFIRMED'`, [p.id]))[0].n);
+        if (unconfirmed > 0) {
+          excluded["단가 미확인 원판"] = (excluded["단가 미확인 원판"] ?? 0) + 1;
+          continue;
+        }
+      }
       const cost = Number((await tx.query<{ c: number }>(`select coalesce(sum(-m.d_on_hand * coalesce(l.unit_cost, s.unit_cost)),0)::float as c from inventory_moves m left join sheet_lots l on l.id = m.lot_id join sheet_skus s on s.id = m.sku_id where m.ref_id = $1 and m.kind = 'CONSUME'`, [p.id]))[0].c);
-      const items = await tx.query<{ pieces: number; passed_qty: number; qty: number; spec: { widthMm: number; heightMm: number } }>(`select i.pieces, ol.passed_qty, ol.qty, ol.spec from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [p.id]);
-      // 이 계획의 조각 중 합격분 (줄의 합격률을 계획 조각 수에 적용)
-      const area = items.reduce((s, it) => s + Math.min(it.pieces, it.pieces * (it.passed_qty / Math.max(1, it.qty))) * areaM2(it.spec.widthMm, it.spec.heightMm), 0);
+      const items = await tx.query<{ order_line_id: string; pieces: number; passed_qty: number; qty: number; spec: { widthMm: number; heightMm: number; plies: { materialId: string }[] } }>(`select i.order_line_id, i.pieces, ol.passed_qty, ol.qty, ol.spec from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [p.id]);
+      // 이 계획의 조각 중 합격분 = 조각 수 × (합격 제품의 이 재질 판 수 ÷ 이 줄·재질을 자른 모든 계획의 조각 수)
+      const area = items.reduce((s, it) => {
+        const pliesM = it.spec.plies.filter((x) => x.materialId === p.material_id).length || 1;
+        const total = totals.get(`${it.order_line_id}|${p.material_id}`) ?? it.pieces;
+        return s + it.pieces * Math.min(1, (it.passed_qty * pliesM) / Math.max(1, total)) * areaM2(it.spec.widthMm, it.spec.heightMm);
+      }, 0);
       if (area <= 0) {
         excluded["검사 미기록"] = (excluded["검사 미기록"] ?? 0) + 1;
         continue;
@@ -63,7 +96,9 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
     const value = totalArea > 0 ? Math.round(totalCost / totalArea) : null;
     const baseline = await baselineOf(tx, "KPI1_SHEET_COST_PER_M2", cls);
     const sufficient = sample >= contract("KPI1_SHEET_COST_PER_M2").minSample;
-    out.push({ key: "KPI1_SHEET_COST_PER_M2", value, sample, excluded, sufficient, baseline, delta: deltaOf(contract("KPI1_SHEET_COST_PER_M2"), value, baseline?.value ?? null, sufficient), breakdown: [...byMat.entries()].map(([m, g]) => ({ label: m, value: Math.round(g.cost / g.area), sample: g.n })), dataClass: cls });
+    const breakdown = await groupDeltas(tx, "KPI1_SHEET_COST_PER_M2", cls, [...byMat.entries()].map(([m, g]) => ({ label: m, value: Math.round(g.cost / g.area), sample: g.n })));
+    const g1 = gated("KPI1_SHEET_COST_PER_M2", cls, value, baseline, sample, sufficient, true);
+    out.push({ key: "KPI1_SHEET_COST_PER_M2", value, sample, excluded, sufficient, baseline, ...g1, deltaNote: breakdown.some((b) => b.delta !== null) ? "재질별 개선율은 범위별 표에서" : g1.deltaNote, breakdown, dataClass: cls });
   }
   // KPI-2 수주 전환율 (요청별 마지막 발송 견적)
   {
@@ -90,7 +125,7 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
     const value = decided ? Math.round((won / decided) * 1000) / 10 : null;
     const baseline = await baselineOf(tx, "KPI2_QUOTE_CONVERSION", cls);
     const sufficient = decided >= contract("KPI2_QUOTE_CONVERSION").minSample;
-    out.push({ key: "KPI2_QUOTE_CONVERSION", value, sample: decided, pending, excluded, sufficient, baseline, delta: deltaOf(contract("KPI2_QUOTE_CONVERSION"), value, baseline?.value ?? null, sufficient), dataClass: cls });
+    out.push({ key: "KPI2_QUOTE_CONVERSION", value, sample: decided, pending, excluded, sufficient, baseline, ...gated("KPI2_QUOTE_CONVERSION", cls, value, baseline, decided, sufficient), dataClass: cls });
   }
   // KPI-3 견적 처리시간 (요청별 첫 발송)
   {
@@ -113,7 +148,9 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
     const value = m === null ? null : Math.round(m * 10) / 10;
     const baseline = await baselineOf(tx, "KPI3_QUOTE_LEAD_HOURS", cls);
     const sufficient = hrs.length >= contract("KPI3_QUOTE_LEAD_HOURS").minSample;
-    out.push({ key: "KPI3_QUOTE_LEAD_HOURS", value, sample: hrs.length, excluded, sufficient, baseline, delta: deltaOf(contract("KPI3_QUOTE_LEAD_HOURS"), value, baseline?.value ?? null, sufficient), breakdown: [...byCh.entries()].map(([ch, xs]) => ({ label: ch, value: Math.round((median(xs) ?? 0) * 10) / 10, sample: xs.length })), dataClass: cls });
+    const breakdown = await groupDeltas(tx, "KPI3_QUOTE_LEAD_HOURS", cls, [...byCh.entries()].map(([ch, xs]) => ({ label: ch, value: Math.round((median(xs) ?? 0) * 10) / 10, sample: xs.length })));
+    const g3 = gated("KPI3_QUOTE_LEAD_HOURS", cls, value, baseline, hrs.length, sufficient, true);
+    out.push({ key: "KPI3_QUOTE_LEAD_HOURS", value, sample: hrs.length, excluded, sufficient, baseline, ...g3, deltaNote: breakdown.some((b) => b.delta !== null) ? "접수 경로별 개선율은 범위별 표에서" : g3.deltaNote, breakdown, dataClass: cls });
   }
   // KPI-3B 납기 준수율
   {
@@ -139,7 +176,7 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
     const value = n ? Math.round((ok / n) * 1000) / 10 : null;
     const baseline = await baselineOf(tx, "KPI3B_ON_TIME", cls);
     const sufficient = n >= contract("KPI3B_ON_TIME").minSample;
-    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, delta: deltaOf(contract("KPI3B_ON_TIME"), value, baseline?.value ?? null, sufficient), dataClass: cls });
+    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, ...gated("KPI3B_ON_TIME", cls, value, baseline, n, sufficient), dataClass: cls });
   }
   return out;
 }
@@ -159,26 +196,33 @@ export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo"
 async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) {
   const tx = q.tx;
   const cls = await sampleClass(tx);
-  const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, outcome, entity_type, entity_id, command_id, correlation_id, source_event_seq, result_event_seq, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null]);
+  // 영업·생산에게는 금액 중심 증거(견적 판단·원가 정산)를 빼고 보낸다 — 거르는 것을 SQL에서 해야 최근 200건이 그 유형뿐일 때도 목록이 비지 않는다
+  const hidden = costOk(q.actor.role) ? [] : [...PRICE_PROOF_TYPES];
+  const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, outcome, entity_type, entity_id, command_id, correlation_id, source_event_seq, result_event_seq, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) and not (event_type = any($3::text[])) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null, hidden]);
   const byClass = await tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events group by 1,2`);
   const byType = await tx.query<{ event_type: string; n: number }>(`select event_type, count(*)::int as n from proof_events group by 1`);
-  const baselines = await tx.query(`select kpi_key, period_from, period_to, value, sample_n, method, source, data_class, created_at from kpi_baselines order by created_at desc`);
+  const baselines = await tx.query(`select kpi_key, scope, period_from, period_to, value, sample_n, method, source, data_class, created_at from kpi_baselines order by created_at desc`);
   const closeouts = Number((await tx.query<{ n: number }>(`select count(*)::int as n from order_closeouts where data_class = $1`, [cls]))[0].n);
   const missingDelivery = Number((await tx.query<{ n: number }>(`select count(*)::int as n from shipments where status in ('DISPATCHED','DELIVERED') and delivery_cost is null and data_class = $1`, [cls]))[0].n);
   const cutWithoutInspect = Number((await tx.query<{ n: number }>(`select count(*)::int as n from orders o where o.status in ('READY_TO_SHIP','PARTIALLY_SHIPPED','SHIPPED','CLOSED') and o.data_class = $1 and not exists (select 1 from inspections i where i.order_id = o.id)`, [cls]))[0].n);
   const configStatus = (await tx.query<{ status: string; version_no: number }>(`select status, version_no from factory_configs where active limit 1`))[0];
   const costSource = (await tx.query<{ source: string; version_no: number }>(`select source, version_no from cost_params where active limit 1`))[0];
   const settings = (await tx.query<{ settings: { axOwner?: string; pilot?: unknown } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
+  const skuPrice = (await tx.query<{ total: number; confirmed: number }>(`select count(*)::int as total, count(*) filter (where price_status = 'CONFIRMED')::int as confirmed from sheet_skus where active`))[0] ?? { total: 0, confirmed: 0 };
+  // 운영 기록으로만 충족 — 데모·연습 기록으로 채워진 항목은 '충족'으로 표시하지 않는다
+  const live = cls === "LIVE";
+  const demoNote = "데모 데이터 — 운영 기록으로 다시 확인";
   const kp = await computeKpis(tx, addDays(q.today, -89), q.today);
   const readiness = [
     { key: "LIVE_DATA", label: "운영(LIVE) 데이터로 기록 중", ok: cls === "LIVE", note: cls === "LIVE" ? "운영 배포" : "데모 배포 — 실증 성과로 쓸 수 없음" },
-    { key: "BASELINE", label: "KPI 3종 Baseline 기록", ok: KPI_CONTRACTS.filter((c) => c.key !== "KPI3B_ON_TIME").every((c) => kp.find((k) => k.key === c.key)?.baseline), note: `${kp.filter((k) => k.baseline).length}/4 기록 · 없으면 개선율을 표시하지 않음` },
-    { key: "SAMPLE", label: "KPI 최소 표본 확보", ok: kp.every((k) => k.sufficient), note: kp.map((k) => `${k.key.split("_")[0]} ${k.sample}/${KPI_CONTRACTS.find((c) => c.key === k.key)!.minSample}`).join(" · ") },
+    { key: "BASELINE", label: "KPI 3종 Baseline 기록 (운영)", ok: live && KPI_CONTRACTS.filter((c) => c.key !== "KPI3B_ON_TIME").every((c) => kp.find((k) => k.key === c.key)?.baseline), note: `${kp.filter((k) => k.baseline && k.key !== "KPI3B_ON_TIME").length}/3 기록 (납기 준수율은 보조·선택)${live ? "" : ` · ${demoNote}`} · 없으면 개선율을 표시하지 않음` },
+    { key: "SAMPLE", label: "KPI 최소 표본 확보 (운영)", ok: live && kp.every((k) => k.sufficient), note: kp.map((k) => `${k.key.split("_")[0]} ${k.sample}/${KPI_CONTRACTS.find((c) => c.key === k.key)!.minSample}`).join(" · ") },
     { key: "CONFIG", label: "제조조건 공장 확인", ok: configStatus?.status === "CONFIRMED", note: `제조조건 v${configStatus?.version_no ?? "-"} ${configStatus?.status === "CONFIRMED" ? "확인됨" : "가설(데모 설정값)"}` },
+    { key: "SKU_PRICE", label: "원판 매입 단가 확인", ok: skuPrice.total > 0 && skuPrice.confirmed === skuPrice.total, note: `확인 ${skuPrice.confirmed}/${skuPrice.total} 규격 · 미확인 규격의 기준 단가로 들어온 원판은 원판 사용원가 실적에서 뺌` },
     { key: "COST", label: "원가 설정 실제 원가표 반영", ok: costSource?.source === "COST_TABLE" || costSource?.source === "CALIBRATION", note: `원가설정 v${costSource?.version_no ?? "-"} (${({ DEMO_DEFAULT: "데모 기본값", MANUAL: "수기 수정 · 원가표 확인 전", COST_TABLE: "실제 원가표 확인", CALIBRATION: "정산 기반 보정" } as Record<string, string>)[costSource?.source ?? ""] ?? costSource?.source ?? "-"})` },
-    { key: "CLOSEOUT", label: `원가 정산 표본 ${CALIBRATION_MIN_N}건 이상 (보정 가능)`, ok: closeouts >= CALIBRATION_MIN_N, note: `${closeouts}건` },
-    { key: "DELIVERY_COST", label: "실제 운송비 기록", ok: missingDelivery === 0, note: missingDelivery ? `미기록 출하 ${missingDelivery}건` : "모두 기록" },
-    { key: "INSPECTION", label: "출하 주문 검사 기록", ok: cutWithoutInspect === 0, note: cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
+    { key: "CLOSEOUT", label: `원가 정산 표본 ${CALIBRATION_MIN_N}건 이상 (보정 가능)`, ok: live && closeouts >= CALIBRATION_MIN_N, note: live ? `${closeouts}건` : `${demoNote} (데모 ${closeouts}건)` },
+    { key: "DELIVERY_COST", label: "실제 운송비 기록", ok: live && missingDelivery === 0, note: !live ? demoNote : missingDelivery ? `미기록 출하 ${missingDelivery}건` : "모두 기록" },
+    { key: "INSPECTION", label: "출하 주문 검사 기록", ok: live && cutWithoutInspect === 0, note: !live ? demoNote : cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
     { key: "OWNER", label: "AX Owner 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
   ];
   const isCeo = costOk(q.actor.role);
@@ -190,7 +234,8 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) 
     byClass,
     byType,
     // 원판 사용원가 기준값은 원가 정보 → 대표만 값 표시
-    baselines: isCeo ? baselines : (baselines as { kpi_key: string }[]).map((b) => (b.kpi_key === "KPI1_SHEET_COST_PER_M2" ? { ...b, value: null } : b)),
+    // 원판 사용원가 기준값은 원가 정보 → 대표만 (값이 적혔을 수 있는 측정 방법·출처 문장도 함께 뺀다)
+    baselines: isCeo ? baselines : (baselines as { kpi_key: string }[]).map((b) => (b.kpi_key === "KPI1_SHEET_COST_PER_M2" ? { ...b, value: null, method: "(대표 전용)", source: "(대표 전용)" } : b)),
     readiness,
     kpis: kpisOut,
     pilot,

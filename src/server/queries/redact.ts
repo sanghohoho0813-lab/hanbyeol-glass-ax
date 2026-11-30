@@ -59,7 +59,8 @@ export async function caseEvents(qx: Qx, caseNo: string, opts: { orderId?: strin
 }
 
 const MONEY = /-?[\d,]+(?:\.\d+)?\s*원|마진\s*-?[\d.]+\s*%|\(\s*-?[\d.]+%\s*\)/g;
-const PRICE_TYPES = new Set(["QUOTE_DECISION", "COST_VARIANCE"]);
+export const PRICE_PROOF_TYPES = ["QUOTE_DECISION", "COST_VARIANCE"] as const;
+const PRICE_TYPES = new Set<string>(PRICE_PROOF_TYPES);
 const KPI_MONEY = /cost|price|supply|margin|revenue|amount/i;
 
 /** Proof Event: 대표 외에는 금액 중심 증거(견적 판단·원가 정산)를 빼고 문장의 금액을 가린다 */
@@ -74,6 +75,8 @@ export function redactProofs<T extends { event_type: string; decision?: string; 
       result: p.result ? p.result.replace(MONEY, "(금액 비공개)") : p.result,
       trigger: p.trigger?.replace(MONEY, "(금액 비공개)"),
       kpi: p.kpi && typeof p.kpi === "object" ? Object.fromEntries(Object.entries(p.kpi as Record<string, unknown>).filter(([k]) => !KPI_MONEY.test(k))) : p.kpi,
+      // 요청 번호(멱등키)는 대표 화면에만 — 다른 사람의 요청 번호를 재전송 키로 쓰지 못하게
+      ...("command_id" in p ? { command_id: null } : {}),
     }));
 }
 

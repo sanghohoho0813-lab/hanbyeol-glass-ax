@@ -61,7 +61,7 @@ function Body({ d, isCeo }: { d: PD; isCeo: boolean }) {
         <Stat label="원가 정산 완료 주문" value={closed.length} sub={`진행 중 ${d.orders.length - closed.length}건`} />
         <Stat label="정산 주문 매출" value={man(s.rev)} />
         <Stat label="예상 마진 → 실제 마진" value={`${pct(s.estMargin)} → ${pct(s.actMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
-        <Stat label="실제 ÷ 예상 원가 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
+        <Stat label="실제−예상 원가 차이율 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
       </div>
       <Section title="주문별 원가 정산" sub="실제 = 소비된 원판 LOT 단가 · 실제 실적 수량 · 완료된 강화로 · 재작업 비용 · 기록된 운송비" tour="profit-closeout" testid="closeout-table">
         {d.orders.length === 0 ? (

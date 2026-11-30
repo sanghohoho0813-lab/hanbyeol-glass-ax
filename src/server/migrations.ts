@@ -46,6 +46,7 @@ export const INTERNAL_ONLY = [
   "kpi_baselines",
   "import_batches",
   "file_access_log",
+  "evidence_processed",
   "audit_log",
   "domain_events",
 ];
@@ -928,6 +929,36 @@ alter table coach_missions add column if not exists result_event_seq bigint;
 create index if not exists proof_events_corr on proof_events(company_id, correlation_id)
 `,
   },
+  {
+    // 독립 검토 반영:
+    // ① 업무 이벤트 → 실증 반영을 행 단위로 기록 (동시 처리에서 늦게 커밋된 이벤트가 건너뛰어지지 않게)
+    // ② 원판 단가 확인 상태(가설/확인) · LOT 단가 출처 — 운영에서 데모 기준 단가가 실적처럼 쓰이지 않게
+    // ③ KPI Baseline 비교 범위(재질·접수 경로) · 자료 이관 파일 지문(같은 파일 다시 올리기 방지)
+    // ④ 008 결과 판정 보정 (품질·재작업 부분 · 결과 추적 도입 전 실행된 추천)
+    name: "009_review_fixes",
+    sql: `
+create table if not exists evidence_processed (
+  company_id text not null references companies(id) on delete cascade,
+  seq bigint not null,
+  processed_at timestamptz not null default now(),
+  primary key (company_id, seq)
+);
+insert into evidence_processed (company_id, seq, processed_at)
+  select e.company_id, e.seq, now() - interval '1 day' from domain_events e join counters c on c.company_id = e.company_id and c.key = 'proof:last_seq' where e.seq <= c.value
+  on conflict do nothing;
+alter table sheet_skus add column if not exists price_status text not null default 'HYPOTHESIS';
+alter table sheet_skus drop constraint if exists sheet_skus_price_status_check;
+alter table sheet_skus add constraint sheet_skus_price_status_check check (price_status in ('HYPOTHESIS','CONFIRMED'));
+alter table sheet_lots add column if not exists price_source text not null default 'ENTERED';
+alter table sheet_lots drop constraint if exists sheet_lots_price_source_check;
+alter table sheet_lots add constraint sheet_lots_price_source_check check (price_source in ('ENTERED','SKU_DEFAULT','IMPORT'));
+update sheet_lots l set price_source = 'SKU_DEFAULT' from sheet_skus s where s.id = l.sku_id and l.unit_cost = s.unit_cost and l.price_source = 'ENTERED';
+alter table kpi_baselines add column if not exists scope text not null default 'ALL';
+alter table import_batches add column if not exists content_hash text;
+update proof_events set outcome = case when result like '%취소%' then 'PARTIAL' else 'SUCCESS' end where event_type = 'QUALITY_REWORK' and status = 'RESULT_CONFIRMED' and outcome = 'RECORDED';
+update coach_missions set result_status = 'NOT_APPLICABLE', result_note = '결과 추적 도입 전에 실행된 추천' where status = 'VERIFIED' and (result_status is null or (result_status in ('PENDING','NO_RESULT') and verified_at < (select coalesce(min(applied_at), now()) from schema_migrations where name = '008_proof_trace')))
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -996,7 +1027,8 @@ function securitySql(tables: string[]): string[] {
  * - 열: 원판·LOT 매입 단가, 견적 원가 상세(입력·계산 결과·예상 원가·마진율), 원재료 입력가, 재작업 비용, 생산계획 원가 지표, 업무 이벤트 상세(payload)
  * 원가 열을 새로 만들면 여기에 추가해야 한다 (테스트: tests/integration/staffCost.test.ts).
  */
-export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines", "file_access_log"];
+// command_log: 요청 번호별 저장 응답(대표 명령의 원가 결과 포함) — 재전송 확인은 서버가 내부 권한으로만
+export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines", "file_access_log", "command_log", "evidence_processed"];
 export const STAFF_HIDDEN_COLUMNS: Record<string, string[]> = {
   sheet_skus: ["unit_cost"],
   sheet_lots: ["unit_cost"],
@@ -1029,6 +1061,9 @@ function staffGrantSql(tables: string[]): string[] {
   return out;
 }
 
+/** 거래처 역할이 읽기만 할 수 있는 표 */
+export const CUSTOMER_READ_ONLY = ["invoices", "payments"];
+
 /** 거래처 역할이 읽을 수 없는 열 (행은 자기 거래처 것이라도) */
 export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
   customers: ["grade", "owner_member_id", "note"],
@@ -1039,7 +1074,7 @@ export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
   shipments: ["delivery_cost"],
   payments: ["note", "created_by"],
   members: ["password_hash", "failed_logins", "locked_until"],
-  companies: ["biz_no", "info"],
+  companies: ["biz_no", "info", "settings"],
 };
 const MEMBER_READABLE = ["id", "company_id", "email", "name", "title", "role", "customer_id", "active", "must_change_password", "last_login_at", "data_class", "version", "created_at", "updated_at"];
 /** 표별 전체 열 (열 단위 권한을 만들 때 사용 — 표에 열을 추가하면 여기도 추가해야 거래처가 읽을 수 있다) */
@@ -1082,17 +1117,19 @@ function customerGrantSql(tables: string[]): string[] {
       out.push(`grant select (${readable(t).join(", ")}) on members to hb_customer`);
       continue;
     }
-    if (t === "counters" || t === "command_log") {
+    if (t === "counters") {
       out.push(`grant select, insert, update on ${t} to hb_customer`);
       continue;
     }
+    // 청구·입금은 거래처가 읽기만 (쓰기는 내부 명령)
+    const write = CUSTOMER_READ_ONLY.includes(t) ? null : "insert, update, delete";
     if (CUSTOMER_HIDDEN_COLUMNS[t]) {
       out.push(`grant select (${readable(t).join(", ")}) on ${t} to hb_customer`);
-      out.push(`grant insert, update, delete on ${t} to hb_customer`);
+      if (write) out.push(`grant ${write} on ${t} to hb_customer`);
       continue;
     }
     if (CUSTOMER_SCOPED.includes(t)) {
-      out.push(`grant select, insert, update, delete on ${t} to hb_customer`);
+      out.push(`grant select${write ? `, ${write}` : ""} on ${t} to hb_customer`);
       continue;
     }
     // 그 밖의 표(장비 등)는 거래처에 권한 없음
@@ -1146,13 +1183,14 @@ export const APP_TABLES = [
   "kpi_baselines",
   "import_batches",
   "file_access_log",
+  "evidence_processed",
   "audit_log",
   "command_log",
   "error_log",
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v8";
+export const SECURITY_VERSION = "security_v9";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");
@@ -1175,7 +1213,8 @@ function extraPolicySql(): string[] {
     `create policy hb_member_write on members as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'))`,
     // 사용자 수정: 대표는 전부, 사무실 직원은 거래처 계정만, 그 외는 자기 행만
     `drop policy if exists hb_member_update on members`,
-    `create policy hb_member_update on members as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true))`,
+    // 본인 행 수정(비밀번호·로그인 기록)은 시스템 경로만 — 앱 역할로 자기 역할을 바꿀 수 없게
+    `create policy hb_member_update on members as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer')) with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'))`,
     // 명령 기록(중복 방지): 거래처는 자기 명령만
     `drop policy if exists hb_cmd_scope on command_log`,
     `create policy hb_cmd_scope on command_log as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true))`,

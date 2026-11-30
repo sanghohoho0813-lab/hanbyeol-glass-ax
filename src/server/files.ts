@@ -83,6 +83,8 @@ async function readAs(actor: Actor, fileId: string): Promise<StoredFile | null> 
 
 /** 로그인 사용자 내려받기 (행 보안이 공개 범위·거래처를 거른다) */
 export async function readFileForActor(actor: Actor, fileId: string): Promise<StoredFile | null> {
+  // 임시 비밀번호를 아직 바꾸지 않은 계정은 다른 업무와 같이 파일도 열 수 없다
+  if (actor.mustChangePassword) return null;
   const f = await readAs(actor, fileId);
   if (f) await logAccess(actor, fileId, "SESSION");
   return f;

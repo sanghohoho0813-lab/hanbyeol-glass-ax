@@ -31,7 +31,7 @@ export default function Home() {
             <br />
             전화 없이 한 화면에서
           </h1>
-          <p className="mt-4 max-w-xl text-[1rem] leading-relaxed text-ink-2">등록된 거래처는 견적을 요청하고, 금액과 출하 가능일을 확인한 뒤 바로 발주할 수 있습니다. 주문 진행 단계와 출하 정보도 실시간으로 확인합니다.</p>
+          <p className="mt-4 max-w-xl text-[1rem] leading-relaxed text-ink-2">등록된 거래처는 견적을 요청하고, 금액과 출하 가능일을 확인한 뒤 바로 발주할 수 있습니다. 주문 진행 단계와 출하 정보도 기록되는 대로 확인합니다.</p>
           <div className="mt-7 flex flex-wrap gap-2.5">
             <LinkButton href="/login" variant="primary" size="lg" icon={<ArrowRight size={18} />}>
               거래처 로그인

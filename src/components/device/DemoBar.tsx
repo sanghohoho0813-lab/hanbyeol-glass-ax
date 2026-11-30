@@ -88,6 +88,12 @@ export function DemoBar() {
     try {
       await call("/api/demo/reset", { json: {} });
       broadcastSession();
+      // 진행 중이던 시연 코스도 지운다 (지워진 데이터의 번호로 다시 이어 가지 않게)
+      try {
+        sessionStorage.removeItem("hb-course");
+      } catch {
+        // 저장소를 못 쓰는 브라우저 — 무시
+      }
       // 모든 화면 캐시·로그인 상태를 깨끗하게: 로그인 화면으로 새로 연다
       window.location.assign("/login");
     } catch (e) {

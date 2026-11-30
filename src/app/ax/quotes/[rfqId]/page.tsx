@@ -165,6 +165,12 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
 
 function Actions({ d }: { d: Detail }) {
   const latest = d.quotes[0];
+  const { me } = useSession();
+  // 운영 배포에서 제조조건·원가가 아직 가설(데모 설정값)이면 대표만, 확인하고 발송할 수 있다 (서버가 같은 규칙으로 막는다)
+  const shell = useQuery<{ mode: string; config: { status: string }; cost: { source: string } | null }>("ax.shell", {});
+  const hyp = shell.data?.mode === "live" && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT");
+  const ack = hyp && me?.role === "ceo";
+  const hypNotice = hyp && <Notice tone="warn">제조조건·원가 설정이 아직 가설(데모 설정값)입니다. {me?.role === "ceo" ? "이 가격을 거래처에 보내도 되는지 확인한 뒤 발송하세요 (확인 기록이 남습니다)." : "대표가 확인해야 발송할 수 있습니다."}</Notice>;
   const blocked = d.costing?.verdict === "BLOCKED";
   const rfqOpen = ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED", "QUOTED", "EXPIRED"].includes(d.rfq.status);
   const recompute = rfqOpen && (!latest || ["DRAFT", "CHANGE_REQUESTED", "EXPIRED", "REJECTED"].includes(latest.status)) && (
@@ -191,7 +197,7 @@ function Actions({ d }: { d: Detail }) {
         ) : (
           <CmdButton
             name="quote.approve"
-            args={{ quoteId: latest.id, expectedVersion: latest.version, send: true }}
+            args={{ quoteId: latest.id, expectedVersion: latest.version, send: true, hypothesisAck: ack }}
             variant="primary"
             icon={<Send size={16} />}
             confirm={{
@@ -204,6 +210,7 @@ function Actions({ d }: { d: Detail }) {
                   </p>
                   <p className="text-[0.8rem] text-ink-3">지금의 계산 결과(엔진 버전·제조조건·원가 설정·입력값)가 승인 스냅샷으로 고정되고, 거래처 포털에 견적이 나타납니다.</p>
                   {d.costing?.override?.belowFloor && <Notice tone="warn">최저가 미만 — 대표만 승인할 수 있습니다.</Notice>}
+                  {hypNotice}
                 </>
               ),
             }}
@@ -217,7 +224,7 @@ function Actions({ d }: { d: Detail }) {
     );
   if (latest.status === "APPROVED")
     return (
-      <CmdButton name="quote.send" args={{ quoteId: latest.id, expectedVersion: latest.version }} variant="primary" icon={<Send size={16} />} done="발송했습니다." testid="quote-send">
+      <CmdButton name="quote.send" args={{ quoteId: latest.id, expectedVersion: latest.version, hypothesisAck: ack }} variant="primary" icon={<Send size={16} />} done="발송했습니다." testid="quote-send" confirm={hyp ? { title: "거래처에 발송", ok: "확인하고 발송", body: hypNotice } : undefined}>
         거래처에 발송
       </CmdButton>
     );

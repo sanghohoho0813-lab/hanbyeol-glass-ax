@@ -63,7 +63,9 @@ function courseLines() {
 }
 
 export async function runCourseStep(step: CourseStep, ctx: CourseCtx): Promise<CourseCtx> {
-  for (const v of [ctx.rfqId, ctx.quoteId, ctx.orderId, ctx.shipmentId, ...(ctx.planIds ?? [])]) if (v !== undefined && !ID.test(v)) throw new AppError("VALIDATION", "시연 코스 정보가 올바르지 않습니다. 처음부터 다시 시작하세요.");
+  const bad = () => new AppError("VALIDATION", "시연 코스 정보가 올바르지 않습니다. 처음부터 다시 시작하세요.");
+  if (ctx.planIds !== undefined && (!Array.isArray(ctx.planIds) || ctx.planIds.length > 20)) throw bad();
+  for (const v of [ctx.rfqId, ctx.quoteId, ctx.orderId, ctx.shipmentId, ...(ctx.planIds ?? [])]) if (v !== undefined && (typeof v !== "string" || !ID.test(v))) throw bad();
   const a = await demoActors();
   const need = <K extends keyof CourseCtx>(k: K): NonNullable<CourseCtx[K]> => {
     if (!ctx[k]) throw new AppError("STATE", "앞 단계를 먼저 실행해주세요.");

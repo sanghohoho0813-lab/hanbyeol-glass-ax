@@ -306,8 +306,13 @@ export const cutDone = command({
       byOrder.get(it.order_id)!.push(l);
     }
     for (const [orderId, ls] of byOrder) {
+      // 같은 줄을 수기 재단 실적으로 이미 기록했다면 그만큼은 다시 셀 수 없다 (이중 집계 방지)
+      const os = (await cx.tx.query<{ status: string }>(`select status from orders where id = $1 for update`, [orderId]))[0];
+      if (os?.status === "CANCELLED") throw stateError("취소된 주문이 들어 있는 계획입니다. 계획을 취소하세요.");
+      await assertStageLimit(cx.tx, orderId, "CUT", ls, { hint: "수기 재단 실적이 이미 있으면 계획 재단 수량을 줄이거나 계획을 취소하세요." });
       await insertRow(cx.tx, "production_results", { id: newId("prs"), company_id: cx.actor.companyId, order_id: orderId, stage: "CUT", lines: ls, sheets_used: used, remnants_created: createdIds, work_minutes: Math.round(a.workMinutes / byOrder.size), cut_plan_id: a.planId, note: a.note, data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
       await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and stage in ('CUT','DRILL','EDGE')`, [orderId]);
+      await assertConsistent(cx.tx, orderId, "이 기록을 더하면");
       await recomputeOrder(cx.tx, orderId);
     }
     await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "CUT", cut_at: cx.now }, { touch: false });
@@ -360,9 +365,13 @@ export const loadDone = command({
       byOrder.get(it.order_id)!.push(l);
     }
     for (const [orderId, ls] of byOrder) {
+      // 주문을 먼저 잠그고(동시 기록 경쟁 방지) 취소된 주문은 거부
+      const os = (await cx.tx.query<{ status: string }>(`select status from orders where id = $1 for update`, [orderId]))[0];
+      if (os?.status === "CANCELLED") throw stateError("취소된 주문이 들어 있는 적재입니다.");
       await assertStageLimit(cx.tx, orderId, "TEMPER", ls);
       await insertRow(cx.tx, "production_results", { id: newId("prs"), company_id: cx.actor.companyId, order_id: orderId, stage: "TEMPER", lines: ls, note: `${ld.load_no} ${a.note}`.trim(), data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
       await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and stage = 'TEMPER'`, [orderId]);
+      await assertConsistent(cx.tx, orderId, "이 기록을 더하면");
       await recomputeOrder(cx.tx, orderId);
     }
     await updateVersioned(cx.tx, "furnace_loads", a.loadId, a.expectedVersion, { status: "DONE", done_at: cx.now }, { touch: false });
@@ -375,7 +384,7 @@ export const loadDone = command({
  * 공정별 상한 (lineQty 기준): 재단 ≤ 재질별 재단 필요 · 강화(판) ≤ 재단 양품 판 − 이미 넣은 판 · 접합 ≤ 접합 가능
  * 재질이 둘 이상인 줄(예: 로이+투명 접합)은 재단·강화 실적에 재질을 지정해야 한다
  */
-async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER" | "LAMINATE", ls: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[]) {
+async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER" | "LAMINATE", ls: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[], opts: { openPlanned?: Map<string, number>; hint?: string } = {}) {
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
   const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
@@ -395,7 +404,11 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
       return cands[0];
     };
     let cap: number;
-    if (stage === "CUT") cap = q.needCut[pick(q.mats, "재단")] ?? 0;
+    if (stage === "CUT") {
+      const m = pick(q.mats, "재단");
+      // 수기 재단: 열린 생산계획(재단 전)에 이미 잡힌 수량은 그 계획이 재단 완료로 기록한다 → 빼고 본다
+      cap = (q.needCut[m] ?? 0) - (opts.openPlanned?.get(`${ol.id}|${m}`) ?? 0);
+    }
     else if (stage === "TEMPER") {
       if (!q.needsTemper) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 강화 공정이 없는 품목입니다.`);
       const m = pick(q.temperMats, "강화");
@@ -404,7 +417,7 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
       if (!q.laminated) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 접합 품목이 아닙니다.`);
       cap = q.lamCap;
     }
-    if (n > cap) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 처리 가능 수량 ${Math.max(0, cap)}${stage === "TEMPER" && l.plies ? "판" : "장"}보다 많습니다 (${n}).`, { cap });
+    if (n > cap) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 처리 가능 수량 ${Math.max(0, cap)}${stage === "TEMPER" && l.plies ? "판" : "장"}보다 많습니다 (${n}).${stage === "CUT" && opts.openPlanned?.get(`${ol.id}|${l.materialId ?? q.mats[0]}`) ? " 생산계획에 잡힌 수량은 계획의 재단 완료로 기록하세요." : ""}${opts.hint ? ` ${opts.hint}` : ""}`, { cap: Math.max(0, cap) });
     pending.push({ stage, lines: [{ orderLineId: l.orderLineId, good: l.good, defect: l.defect, materialId: l.materialId ?? (stage === "CUT" ? q.mats[0] : stage === "TEMPER" ? q.temperMats[0] : null), plies: l.plies }] });
   }
 }
@@ -417,9 +430,10 @@ export const recordResult = command({
 }).run(async (cx, a) => {
     const o = await one<{ status: string; case_no: string }>(cx.tx, `select status, case_no from orders where id = $1 for update`, [a.orderId], "주문");
     if (["CANCELLED", "ON_HOLD", "CLOSED"].includes(o.status)) throw stateError("취소·보류·종료된 주문에는 실적을 기록할 수 없습니다.");
-    await assertStageLimit(cx.tx, a.orderId, a.stage, a.lines);
+    await assertStageLimit(cx.tx, a.orderId, a.stage, a.lines, a.stage === "CUT" ? { openPlanned: await plannedOpenUnits(cx.tx) } : {});
     const id = newId("prs");
     await insertRow(cx.tx, "production_results", { id, company_id: cx.actor.companyId, order_id: a.orderId, stage: a.stage, lines: a.lines, work_minutes: a.workMinutes, note: a.note, data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
+    await assertConsistent(cx.tx, a.orderId, "이 기록을 더하면");
     await cx.tx.query(`update production_jobs set status = 'IN_PROGRESS', updated_at = now() where order_id = $1 and stage = $2 and status = 'PLANNED'`, [a.orderId, a.stage]);
     const r = await recomputeOrder(cx.tx, a.orderId);
     await cx.audit("production_result", id, null, a, o.case_no);
@@ -460,13 +474,13 @@ export const correctResult = command({
 });
 
 /** 공정 순서 정합성 (정정 뒤): lineQty 불변식 — 강화 판 ≤ 재단 양품 판, 접합 ≤ 접합 가능, 검사 ≤ 검사 가능, 출하 ≤ 합격, 합격 ≤ 주문 */
-export async function assertConsistent(tx: Tx, orderId: string) {
+export async function assertConsistent(tx: Tx, orderId: string, what = "정정하면") {
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
   const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   for (const l of lines) {
     const v = lineViolations(lineQtyOf(l, results, insps, l.shipped_qty));
-    if (v.length) throw stateError(`${l.line_no}번 줄: 정정하면 수량이 맞지 않게 됩니다 (${v[0]}). 뒤 공정 기록을 먼저 정정하세요.`, { violations: v });
+    if (v.length) throw stateError(`${l.line_no}번 줄: ${what} 수량이 맞지 않게 됩니다 (${v[0]}).${what === "정정하면" ? " 뒤 공정 기록을 먼저 정정하세요." : ""}`, { violations: v });
   }
 }
 
@@ -508,15 +522,15 @@ export const recordInspection = command({
     }
     const id = newId("ins");
     await insertRow(cx.tx, "inspections", { id, company_id: cx.actor.companyId, order_id: a.orderId, lines: a.lines, note: a.note, data_class: cx.dataClass, inspector: cx.actor.memberId, inspected_at: cx.now });
+    // 합격 누계는 주문 수량을 넘을 수 없다 (정정 뒤 재제작분까지 합격 처리하는 경우 등)
+    await assertConsistent(cx.tx, a.orderId, "이 기록을 더하면");
     // 불합격 → 재작업(재제작) 지시 · 예상 손실 원가는 견적 줄 원가 기준
-    // 생산 담당은 원가 계산표를 볼 수 없으므로 재작업 예상 원가는 서버가 내부 권한으로 읽는다 (결과는 응답에 포함하지 않음)
-    const cost = await elevated(cx.tx, async () => (await cx.tx.query<{ result: { price: { lines: { key: string; cost: number; qty: number }[] } } }>(`select qc.result from quote_costings qc join orders o on o.quote_id = qc.quote_id where o.id = $1`, [a.orderId]))[0]);
+    const unitCostOf = await reworkUnitCosts(cx, a.orderId);
     const cfg = await activeConfig(cx.tx);
     let reworks = 0;
     for (const l of a.lines.filter((x) => x.failed > 0)) {
       const ol = lines.find((x) => x.id === l.orderLineId)!;
-      const pl = cost?.result.price.lines.find((x) => x.key === `L${ol.line_no}`);
-      const unitCost = pl ? Math.round(pl.cost / pl.qty) : 0;
+      const unitCost = unitCostOf(ol.line_no);
       const top = [...l.defects].sort((x, y) => y.qty - x.qty)[0];
       await insertRow(cx.tx, "rework_orders", {
         id: newId("rwk"),
@@ -548,6 +562,15 @@ export const recordInspection = command({
     return { inspectionId: id, status: r.status, reworks };
 });
 
+/** 재작업 예상 손실(제품 1장 원가) — 생산 담당은 원가 계산표를 볼 수 없으므로 서버가 내부 권한으로 읽는다 (응답에 포함하지 않음) */
+async function reworkUnitCosts(cx: Cx, orderId: string): Promise<(lineNo: number) => number> {
+  const cost = await elevated(cx.tx, async () => (await cx.tx.query<{ result: { price: { lines: { key: string; cost: number; qty: number }[] } } }>(`select qc.result from quote_costings qc join orders o on o.quote_id = qc.quote_id where o.id = $1`, [orderId]))[0]);
+  return (lineNo) => {
+    const pl = cost?.result.price.lines.find((x) => x.key === `L${lineNo}`);
+    return pl ? Math.round(pl.cost / pl.qty) : 0;
+  };
+}
+
 export const correctInspection = command({
   name: "inspection.correct",
   roles: ["production", "ceo"],
@@ -555,20 +578,55 @@ export const correctInspection = command({
 }).run(async (cx, a) => {
     const r = await one<{ id: string; order_id: string; status: string; lines: unknown }>(cx.tx, `select id, order_id, status, lines from inspections where id = $1 for update`, [a.inspectionId], "검사 기록");
     if (r.status !== "ACTIVE") throw stateError("이미 정정된 기록입니다.");
-    const o = await one<{ case_no: string; status: string }>(cx.tx, `select case_no, status from orders where id = $1 for update`, [r.order_id]);
+    const o = await one<{ case_no: string; status: string; customer_id: string }>(cx.tx, `select case_no, status, customer_id from orders where id = $1 for update`, [r.order_id]);
+    if (o.status === "CANCELLED") throw stateError("취소된 주문의 검사 기록은 정정할 수 없습니다.");
+    const oldLines = (r.lines as { orderLineId: string; passed: number; failed: number }[]) ?? [];
+    for (const l of a.lines) {
+      const dsum = l.defects.reduce((s2, d) => s2 + d.qty, 0);
+      if (l.failed > 0 && dsum !== l.failed) throw new AppError("VALIDATION", `불합격 ${l.failed}장의 불량 유형·원인을 수량만큼 입력해주세요 (현재 ${dsum}장).`);
+    }
     await cx.tx.query(`update inspections set status = 'SUPERSEDED' where id = $1`, [a.inspectionId]);
     const id = newId("ins");
     await insertRow(cx.tx, "inspections", { id, company_id: cx.actor.companyId, order_id: r.order_id, lines: a.lines, corrects_id: r.id, correction_reason: a.reason, data_class: cx.dataClass, inspector: cx.actor.memberId, inspected_at: cx.now });
-    // 재작업 지시를 새 기록 기준으로 맞춘다: 열린 재작업 취소 후 새로 생성
-    await cx.tx.query(`update rework_orders set status = 'CANCELLED', version = version + 1 where inspection_id = $1 and status in ('OPEN','IN_PROGRESS')`, [r.id]);
-    for (const l of a.lines.filter((x) => x.failed > 0)) {
-      const top = [...l.defects].sort((x, y) => y.qty - x.qty)[0];
-      await insertRow(cx.tx, "rework_orders", { id: newId("rwk"), company_id: cx.actor.companyId, order_id: r.order_id, order_line_id: l.orderLineId, inspection_id: id, qty: l.failed, defect_type: top?.type ?? "OTHER", cause: top?.cause ?? "UNKNOWN", decision: "REMAKE", status: "OPEN", data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+    // 재작업은 불합격 '차이'만 맞춘다: 늘면 늘어난 만큼 새 재작업(예상 손실 포함), 줄면 열린 재작업부터 줄인다.
+    // 이미 진행·완료된 재작업은 건드리지 않는다 (유형만 고친 정정이 재작업을 다시 만들지 않게)
+    const unitCostOf = await reworkUnitCosts(cx, r.order_id);
+    const cfg = await activeConfig(cx.tx);
+    const olines = await cx.tx.query<{ id: string; line_no: number }>(`select id, line_no from order_lines where order_id = $1`, [r.order_id]);
+    let cancelled = 0;
+    for (const lineId of new Set([...oldLines.map((x) => x.orderLineId), ...a.lines.map((x) => x.orderLineId)])) {
+      const before = oldLines.filter((x) => x.orderLineId === lineId).reduce((s2, x) => s2 + x.failed, 0);
+      const nl = a.lines.find((x) => x.orderLineId === lineId);
+      const after = nl?.failed ?? 0;
+      if (after > before) {
+        if (o.status === "CLOSED") throw stateError("종료된 주문입니다. 불합격을 늘리는 정정(새 재작업)은 할 수 없습니다.");
+        const ol = olines.find((x) => x.id === lineId);
+        if (!ol) throw new AppError("VALIDATION", "이 주문의 줄이 아닙니다.");
+        const top = [...(nl?.defects ?? [])].sort((x, y) => y.qty - x.qty)[0];
+        await insertRow(cx.tx, "rework_orders", { id: newId("rwk"), company_id: cx.actor.companyId, order_id: r.order_id, order_line_id: lineId, inspection_id: id, qty: after - before, defect_type: top?.type ?? "OTHER", cause: top?.cause ?? "UNKNOWN", decision: "REMAKE", est_cost: unitCostOf(ol.line_no) * (after - before), due_impact_days: cfg.handoffDays.TEMPER + 1, status: "OPEN", data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+      } else if (after < before) {
+        let left = before - after;
+        const open = await cx.tx.query<{ id: string; qty: number }>(`select id, qty from rework_orders where order_line_id = $1 and status = 'OPEN' order by created_at desc`, [lineId]);
+        for (const w of open) {
+          if (left <= 0) break;
+          if (w.qty <= left) {
+            await cx.tx.query(`update rework_orders set status = 'CANCELLED', closed_at = $2, version = version + 1 where id = $1`, [w.id, cx.now.toISOString()]);
+            left -= w.qty;
+            cancelled++;
+          } else {
+            await cx.tx.query(`update rework_orders set qty = qty - $2, version = version + 1 where id = $1`, [w.id, left]);
+            left = 0;
+          }
+        }
+        // 이미 진행·완료된 재제작분은 그대로 둔다 (남는 양품은 합격 ≤ 주문 검사에서 막힌다)
+      }
     }
     await assertConsistent(cx.tx, r.order_id);
     const rc = await recomputeOrder(cx.tx, r.order_id);
     await cx.audit("inspection", a.inspectionId, { lines: r.lines }, { lines: a.lines, reason: a.reason, newId: id }, o.case_no);
     await cx.emit({ type: "INSPECTION_CORRECTED", entityType: "order", entityId: r.order_id, caseNo: o.case_no, payload: { reason: a.reason } });
+    // 정정으로 재작업이 취소되면 품질 증거도 닫히도록 같은 종료 이벤트를 남긴다
+    if (cancelled) await cx.emit({ type: "REWORK_CLOSED", entityType: "order", entityId: r.order_id, caseNo: o.case_no, customerId: o.customer_id, payload: { orderId: r.order_id, status: "CANCELLED", reason: "검사 정정", qty: 0 } });
     if (o.status === "CLOSED") {
       const { computeCloseout } = await import("./finance");
       await computeCloseout(cx, r.order_id);

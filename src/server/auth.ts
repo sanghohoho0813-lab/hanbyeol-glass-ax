@@ -177,6 +177,11 @@ export async function logout(token: string | undefined) {
   await asSystem((tx) => tx.query(`delete from sessions where token_hash = $1`, [tokenHash(token)]));
 }
 
+/** 비밀번호 초기화·계정 중지 뒤: 그 사람의 모든 로그인 세션을 끝낸다 (명령은 세션 표에 접근할 수 없어 API 계층에서 호출) */
+export async function signOutMember(memberId: string) {
+  await asSystem((tx) => tx.query(`delete from sessions where member_id = $1`, [memberId]));
+}
+
 export async function changePassword(actor: Actor, current: unknown, next: unknown) {
   const p = passwordProblem(next);
   if (p) throw new AppError("VALIDATION", p, { fieldErrors: { next: p } });

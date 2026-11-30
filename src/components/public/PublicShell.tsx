@@ -8,7 +8,7 @@ import { Brand } from "@/components/shell/parts";
 import { LinkButton } from "@/components/ui/ui";
 
 export function PublicShell({ children }: { children: ReactNode }) {
-  const { me } = useSession();
+  const { mode: appMode, me } = useSession();
   return (
     <div className="min-h-dvh bg-[#fbfbfa] text-ink">
       <header className="sticky top-[var(--demo-h,0px)] z-30 border-b border-line/80 bg-white/85 backdrop-blur-md">
@@ -16,6 +16,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <Link href="/">
             <Brand sub={false} />
           </Link>
+          {appMode === "demo" && (
+            <span className="shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[0.68rem] font-bold text-warn" title="이 화면의 거래처·주문·금액은 모두 가상의 데모 데이터입니다" data-testid="demo-badge">
+              DEMO · 가상
+            </span>
+          )}
           <nav className="ml-auto hidden items-center gap-1 text-[0.86rem] font-semibold text-ink-2 md:flex" aria-label="공개 메뉴">
             <Link href="/products/tempered" className="hov rounded-lg px-3 py-2 hover:bg-[#f1f2f4]">
               제품

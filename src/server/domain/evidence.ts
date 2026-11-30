@@ -12,7 +12,7 @@
 import type { DataClass, EvidenceClass } from "@/lib/shared/roles";
 import { v } from "@/lib/shared/v";
 import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar";
-import { PILOT_DEFAULTS, RESULT_RULES, RESULT_WINDOW_DAYS, pilotOf } from "@/lib/engine/pilot";
+import { PILOT_DEFAULTS, RESULT_RULES, pilotOf, resultWindowOf } from "@/lib/engine/pilot";
 import { AppError } from "@/lib/shared/errors";
 import { elevated } from "../context";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
@@ -39,12 +39,8 @@ export function evidenceClassOf(dc: DataClass, confirmed: boolean): EvidenceClas
   return dc;
 }
 
+/** 처리한 최대 이벤트 번호 (운영 상태 표시용 — 처리 여부 판단은 evidence_processed) */
 const PROOF_KEY = "proof:last_seq";
-
-async function lastSeq(tx: Tx, companyId: string): Promise<number> {
-  const r = (await tx.query<{ value: number }>(`select value from counters where company_id = $1 and key = $2`, [companyId, PROOF_KEY]))[0];
-  return Number(r?.value ?? 0);
-}
 
 async function openProof(tx: Tx, type: string, caseNo: string | null, extra = ""): Promise<{ id: string; kpi: Record<string, unknown> } | undefined> {
   return (await tx.query<{ id: string; kpi: Record<string, unknown> }>(`select id, kpi from proof_events where event_type = $1 and case_no is not distinct from $2 and status = 'OPEN' ${extra} order by created_at desc limit 1`, [type, caseNo]))[0];
@@ -56,14 +52,26 @@ async function memberName(tx: Tx, id: string | null): Promise<string> {
   return (await tx.query<{ name: string }>(`select name from members where id = $1`, [id]))[0]?.name ?? id;
 }
 
-/** 아직 처리하지 않은 업무 이벤트 → Proof Event 생성·결과 확정, AX Coach 미션 검증 */
+/**
+ * 아직 처리하지 않은 업무 이벤트 → Proof Event 생성·결과 확정, AX Coach 미션 검증
+ *
+ * 동시 처리(실제 Postgres, 연결 여러 개): 이벤트 번호는 커밋 순서가 아니라 추가 순서로 붙는다.
+ * "마지막 번호" 하나만 기억하면, 먼저 번호를 받고 늦게 커밋된 이벤트를 영영 건너뛸 수 있다.
+ * → 처리한 이벤트를 행 단위(evidence_processed)로 기록하고, 회사별 잠금으로 동시에 두 번 처리하지 않는다.
+ *   조회 범위는 '10분 이상 지난 처리 기록의 최대 번호' 이후 (요청 하나는 60초 안에 끝나므로 그보다 늦게 커밋되는 이벤트는 없다).
+ */
 export async function syncEvidence(tx: Tx, companyId: string, now: Date) {
-  const from = await lastSeq(tx, companyId);
-  const events = await tx.query<EventRow>(`select * from domain_events where seq > $1 order by seq limit 500`, [from]);
+  await tx.query(`select pg_advisory_xact_lock(7240513, hashtext($1))`, [companyId]);
+  const from = Number((await tx.query<{ s: number | string }>(`select coalesce(max(seq), 0) as s from evidence_processed where company_id = $1 and processed_at < now() - interval '10 minutes'`, [companyId]))[0]?.s ?? 0);
+  const events = await tx.query<EventRow>(
+    `select * from domain_events e where e.company_id = $1 and e.seq > $2 and not exists (select 1 from evidence_processed p where p.company_id = e.company_id and p.seq = e.seq) order by e.seq limit 500`,
+    [companyId, from],
+  );
   for (const e of events) {
     await proofFromEvent(tx, companyId, e, now);
     await verifyMissions(tx, e, now);
     await resolveMissionResults(tx, e);
+    await tx.query(`insert into evidence_processed (company_id, seq) values ($1, $2) on conflict do nothing`, [companyId, e.seq]);
   }
   await closeMissionResults(tx, now);
   if (!events.length) return 0;
@@ -84,6 +92,8 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         [e.entity_id],
       ))[0];
       if (!q) return;
+      // 같은 사건의 이전 견적 차수 증거가 열려 있으면 '대체됨'으로 닫는다 (결과는 최신 차수에만)
+      if (e.case_no) await tx.query(`update proof_events set status = 'CANCELLED', outcome = 'CANCELLED', result = '새 견적 차수로 대체', result_event_seq = $2 where event_type = 'QUOTE_DECISION' and case_no = $1 and status = 'OPEN'`, [e.case_no, e.seq]);
       const leadHours = Math.round(((new Date(e.created_at).getTime() - new Date(q.rfq_created).getTime()) / 3_600_000) * 10) / 10;
       const why = q.result.decision.reasons.filter((r) => r.level !== "INFO").slice(0, 3).map((r) => r.text).join(" / ");
       await insertRow(tx, "proof_events", {
@@ -227,6 +237,11 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       });
       return;
     }
+    case "PLAN_CANCELLED": {
+      // 취소된 생산계획의 배치 증거는 결과 없이 닫는다
+      await tx.query(`update proof_events set status = 'CANCELLED', outcome = 'CANCELLED', evidence_class = 'CANCELLED', result = '생산계획 취소', result_event_seq = $2 where event_type = 'NESTING_PLAN' and case_no = $1 and status = 'OPEN'`, [String(p.planNo ?? ""), e.seq]);
+      return;
+    }
     case "SHIPMENT_DISPATCHED": {
       // 긴급 재계획의 결과: 그 주문이 전량 출하된 날이 약속일 안인가
       if (p.orderStatus !== "SHIPPED" || !e.case_no) return;
@@ -268,9 +283,24 @@ async function verifyMissions(tx: Tx, e: EventRow, now: Date) {
   for (const o of (p.orders as string[] | undefined) ?? []) targets.add(o);
   if (e.customer_id) targets.add(e.customer_id);
   if (e.case_no) targets.add(e.case_no);
-  const open = await tx.query<{ id: string; member_id: string; verify_event: string; target_id: string }>(`select id, member_id, verify_event, target_id from coach_missions where status in ('SHOWN','ADOPTED') and target_id = any($1)`, [[...targets]]);
+  // 할 일로 남긴 연락(완료 안 됨)은 실행이 아니다
+  if (e.type === "CRM_ACTIVITY_LOGGED" && p.done === false) return;
+  const open = await tx.query<{ id: string; member_id: string; verify_event: string; target_id: string; case_no: string | null; kind: string }>(
+    `select id, member_id, verify_event, target_id, case_no, kind from coach_missions where status in ('SHOWN','ADOPTED') and target_id = any($1) order by shown_at desc`,
+    [[...targets]],
+  );
+  const seen = new Set<string>();
   for (const m of open) {
     if (!m.verify_event.split("|").includes(e.type)) continue;
+    // 사건이 정해진 추천은 같은 사건의 이벤트로만 (같은 거래처의 다른 사건 기록으로 실행 처리하지 않는다)
+    if (m.case_no && e.case_no && m.case_no !== e.case_no) continue;
+    // 같은 사람·같은 대상의 추천이 여러 날 남아 있으면 최신 1건만 실행으로, 나머지는 만료
+    const k = `${m.member_id}|${m.kind}|${m.target_id}`;
+    if (seen.has(k)) {
+      await tx.query(`update coach_missions set status = 'EXPIRED', dismissed_reason = '같은 대상의 최신 추천으로 처리' where id = $1`, [m.id]);
+      continue;
+    }
+    seen.add(k);
     if (m.member_id === e.actor_member_id)
       await tx.query(`update coach_missions set status = 'VERIFIED', verified_at = $2, verify_event_seq = $3, result_status = case when kind = any($4) then 'PENDING' else 'NOT_APPLICABLE' end where id = $1`, [m.id, new Date(e.created_at).toISOString(), e.seq, Object.keys(RESULT_RULES)]);
     else await tx.query(`update coach_missions set status = 'EXPIRED', dismissed_reason = $2 where id = $1`, [m.id, e.actor_role === "customer" ? "거래처가 먼저 처리" : "다른 담당자가 처리"]);
@@ -311,6 +341,8 @@ async function resolveMissionResults(tx: Tx, e: EventRow) {
     const rule = RESULT_RULES[m.kind];
     if (rule.match === "case" ? !e.case_no || m.case_no !== e.case_no : !ids.includes(m.target_id)) continue;
     if (new Date(e.created_at).getTime() < new Date(m.verified_at).getTime()) continue;
+    // 결과 판정 기간이 지난 뒤의 이벤트는 그 추천의 결과로 보지 않는다
+    if (new Date(e.created_at).getTime() > new Date(m.verified_at).getTime() + resultWindowOf(m.kind) * 86_400_000) continue;
     let status: "SUCCESS" | "FAILURE";
     let note: string;
     if (rule.onTime) {
@@ -328,10 +360,13 @@ async function resolveMissionResults(tx: Tx, e: EventRow) {
 /** 결과 판정 기간이 지난 추천은 '결과 없음' · 이전 버전에서 실행된 추천은 결과 단계 채움 */
 async function closeMissionResults(tx: Tx, now: Date) {
   await tx.query(`update coach_missions set result_status = case when kind = any($1) then 'PENDING' else 'NOT_APPLICABLE' end where status = 'VERIFIED' and result_status is null`, [Object.keys(RESULT_RULES)]);
-  await tx.query(
-    `update coach_missions set result_status = 'NO_RESULT', result_at = $1, result_note = $2 where status = 'VERIFIED' and result_status = 'PENDING' and verified_at < $1::timestamptz - make_interval(days => $3)`,
-    [now.toISOString(), `실행 뒤 ${RESULT_WINDOW_DAYS}일 안에 결과 이벤트 없음`, RESULT_WINDOW_DAYS],
-  );
+  for (const [kind] of Object.entries(RESULT_RULES)) {
+    const days = resultWindowOf(kind);
+    await tx.query(
+      `update coach_missions set result_status = 'NO_RESULT', result_at = $1, result_note = $2 where kind = $4 and status = 'VERIFIED' and result_status = 'PENDING' and verified_at < $1::timestamptz - make_interval(days => $3)`,
+      [now.toISOString(), `실행 뒤 ${days}일 안에 결과 이벤트 없음`, days, kind],
+    );
+  }
 }
 
 /** 서울 시각 HH:mm (오늘이 아니면 MM-DD HH:mm) */
@@ -387,7 +422,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         `select q.id as quote_id, q.customer_id, q.case_no, c.name as customer, q.sent_at, q.supply_amount as supply, q.valid_until from quotes q join customers c on c.id = q.customer_id where q.status = 'SENT' order by q.sent_at limit 20`,
       );
       for (const q of sent) {
-        const days = calendarDaysBetween(new Date(q.sent_at).toISOString().slice(0, 10), today);
+        const days = calendarDaysBetween(todaySeoul(new Date(q.sent_at)), today);
         if (days < follow) continue;
         out.push({ kind: "QUOTE_FOLLOWUP", targetType: "customer", targetId: q.customer_id, caseNo: q.case_no, title: `${q.customer} 견적 회신 확인 (${q.case_no})`, reason: `발송 ${days}일째 미회신 · ${q.supply.toLocaleString()}원 · 유효 ${q.valid_until}`, expectedEffect: "미회신 견적 회수 → 수주 전환율(KPI-2) 개선", route: `/ax/customers/${q.customer_id}`, verifyEvent: "CRM_ACTIVITY_LOGGED|QUOTE_ACCEPTED|ORDER_CONFIRMED|QUOTE_REJECTED", score: q.supply / 1500 + days * 30 });
       }
@@ -449,6 +484,8 @@ export async function reorderSignals(tx: Tx, today: string) {
 /** 오늘의 미션 갱신 (최대 3개) — 이미 만든 미션은 유지, 대상이 사라진 미션은 만료 */
 export const refreshCoach = command({ name: "coach.refresh", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => {
   await elevated(cx.tx, () => syncEvidence(cx.tx, cx.actor.companyId, cx.now));
+  // 지난날 열린 추천은 오늘 추천으로 대체 (같은 대상의 추천이 날마다 쌓여 한 번의 처리로 여러 건이 실행되지 않게)
+  await cx.tx.query(`update coach_missions set status = 'EXPIRED', dismissed_reason = '다음 날 새 추천으로 대체' where member_id = $1 and day < $2 and status in ('SHOWN','ADOPTED')`, [cx.actor.memberId, cx.today]);
   const cands = await missionCandidates(cx.tx, cx.actor.role, cx.today, cx.actor.memberId, cx.now);
   const todays = await cx.tx.query<{ id: string; kind: string; target_id: string; status: string }>(`select id, kind, target_id, status from coach_missions where member_id = $1 and day = $2`, [cx.actor.memberId, cx.today]);
   const live = new Set(cands.map((c) => `${c.kind}|${c.targetId}`));

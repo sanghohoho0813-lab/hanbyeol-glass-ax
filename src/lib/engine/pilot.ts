@@ -75,6 +75,7 @@ export const PHASES: PhaseDef[] = [
       { key: "BASELINE", label: "KPI Baseline 기록" },
       { key: "CONFIG", label: "제조조건 공장 확인" },
       { key: "COST", label: "원가 설정 실제 원가표 반영" },
+      { key: "SKU_PRICE", label: "원판 매입 단가 확인" },
       { key: "OWNER", label: "AX 담당자 지정" },
     ],
   },
@@ -182,8 +183,9 @@ const ACTION_OF: Record<string, { title: string; route: string }> = {
   OWNER: { title: "AX 담당자 지정", route: "/ax/settings" },
   CONFIG: { title: "제조조건을 공장과 확인하고 새 버전 승인", route: "/ax/settings" },
   COST: { title: "실제 원가표로 원가 설정 갱신", route: "/ax/settings" },
+  SKU_PRICE: { title: "원판 규격별 매입 단가 확인 (설정 → 원판 규격)", route: "/ax/settings" },
   BASELINE: { title: "도입 전 Baseline 측정값 기록", route: "/ax/evidence?tab=setup" },
-  LIVE_DATA: { title: "운영(LIVE) 배포로 전환 (GO_LIVE 점검표)", route: "/ax/admin" },
+  LIVE_DATA: { title: "운영 배포는 별도 DB로 설치 (GO_LIVE.md · SETUP.md 3장)", route: "/ax/admin?tab=ops" },
   INSPECTION: { title: "출하 단계 주문의 검사 기록 채우기", route: "/ax/quality" },
   DELIVERY_COST: { title: "출하 건 실제 운송비 기록", route: "/ax/finance?tab=ship" },
   SAMPLE: { title: "KPI 표본이 모일 때까지 파일럿 업무를 계속 기록", route: "/ax/evidence?tab=basis" },
@@ -210,14 +212,21 @@ export interface ResultRule {
   /** 납기 준수 판정이 필요한 결과 (전량 출하 이벤트) */
   onTime?: boolean;
   label: string;
+  /** 결과 판정 기간 (일) — 없으면 RESULT_WINDOW_DAYS. 입금·출하처럼 시간이 걸리는 결과는 더 길게 */
+  windowDays?: number;
 }
 export const RESULT_RULES: Record<string, ResultRule> = {
   QUOTE_PENDING: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   APPROVE_BELOW_FLOOR: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   QUOTE_FOLLOWUP: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   REORDER_DUE: { match: "target", success: ["RFQ_SUBMITTED"], failure: [], label: "재요청 접수" },
-  OVERDUE: { match: "target", success: ["PAYMENT_RECORDED"], failure: [], label: "입금" },
-  INVOICE_MISSING: { match: "case", success: ["PAYMENT_RECORDED"], failure: ["INVOICE_VOIDED"], label: "입금" },
-  PLAN_NEEDED: { match: "case", success: [], failure: [], onTime: true, label: "약속일 안 전량 출하" },
-  LATE_RISK: { match: "case", success: [], failure: [], onTime: true, label: "약속일 안 전량 출하" },
+  // 미수 확인: 그 청구가 속한 사건의 입금만 (같은 거래처의 다른 사건 입금으로 성공 처리하지 않는다)
+  OVERDUE: { match: "case", success: ["PAYMENT_RECORDED"], failure: [], label: "입금", windowDays: 30 },
+  INVOICE_MISSING: { match: "case", success: ["PAYMENT_RECORDED"], failure: ["INVOICE_VOIDED"], label: "입금", windowDays: 60 },
+  PLAN_NEEDED: { match: "case", success: [], failure: [], onTime: true, label: "약속일 안 전량 출하", windowDays: 45 },
+  LATE_RISK: { match: "case", success: [], failure: [], onTime: true, label: "약속일 안 전량 출하", windowDays: 45 },
 };
+
+export function resultWindowOf(kind: string): number {
+  return RESULT_RULES[kind]?.windowDays ?? RESULT_WINDOW_DAYS;
+}

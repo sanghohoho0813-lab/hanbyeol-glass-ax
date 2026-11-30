@@ -349,6 +349,20 @@ export const adjustQuote = command({
     return { supply, grade, belowFloor: override.belowFloor, ...(cx.actor.role === "ceo" ? { marginRate: Math.round(margin * 10000) / 10000 } : {}) };
 });
 
+/**
+ * 운영(LIVE) 기록에서 제조조건·원가 설정이 아직 가설(데모 설정값)이면 거래처에 가격을 보내지 않는다.
+ * 대표가 직접 확인(hypothesisAck)하면 보낼 수 있고, 그 사실을 감사 기록에 남긴다. 연습 모드·데모는 해당 없음.
+ */
+async function assertSendable(cx: Cx, quoteId: string, ack: boolean) {
+  if (cx.dataClass !== "LIVE") return;
+  const cfg = (await cx.tx.query<{ status: string }>(`select status from factory_configs where active order by version_no desc limit 1`))[0];
+  const cost = (await elevated(cx.tx, () => cx.tx.query<{ source: string }>(`select source from cost_params where active order by version_no desc limit 1`)))[0];
+  const hyp = cfg?.status !== "CONFIRMED" || cost?.source === "DEMO_DEFAULT";
+  if (!hyp) return;
+  if (cx.actor.role !== "ceo" || !ack) throw new AppError("STATE", "제조조건·원가 설정이 아직 가설(데모 설정값)입니다. 설정을 공장 기준으로 확정하거나, 대표가 확인한 뒤 발송하세요.", { needsCeoAck: true });
+  await cx.audit("quote", quoteId, null, { hypothesisAck: true, factoryConfig: cfg?.status ?? null, costSource: cost?.source ?? null });
+}
+
 async function sendQuote(cx: Cx, q: { id: string; rfq_id: string; case_no: string; customer_id: string }) {
   await cx.tx.query(`update quotes set status = 'SENT', sent_at = $2, version = version + 1, updated_at = now() where id = $1`, [q.id, cx.now.toISOString()]);
   await cx.tx.query(`update rfqs set status = 'QUOTED', version = version + 1, updated_at = now() where id = $1`, [q.rfq_id]);
@@ -358,10 +372,11 @@ async function sendQuote(cx: Cx, q: { id: string; rfq_id: string; case_no: strin
 export const approveQuote = command({
   name: "quote.approve",
   roles: ["office", "ceo"],
-  args: v.obj({ quoteId: v.id("quo_"), expectedVersion: v.int({ min: 1 }), send: v.dflt(v.bool(), true) }),
+  args: v.obj({ quoteId: v.id("quo_"), expectedVersion: v.int({ min: 1 }), send: v.dflt(v.bool(), true), hypothesisAck: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
     const q = await quoteRow(cx.tx, a.quoteId);
     if (q.status !== "DRAFT") throw stateError("작성 중인 견적만 승인할 수 있습니다.");
+    if (a.send) await assertSendable(cx, a.quoteId, a.hypothesisAck);
     const c0 = await one<{ verdict: string; floor_price: number }>(cx.tx, `select verdict, floor_price from quote_costings where quote_id = $1`, [a.quoteId]);
     // 실증 기록용 예상 원가는 서버 계산으로 (승인자에게 응답하지 않음)
     const c = { ...c0, est_cost: (await elevated(cx.tx, () => cx.tx.query<{ est_cost: number }>(`select est_cost from quote_costings where quote_id = $1`, [a.quoteId])))[0]?.est_cost ?? 0 };
@@ -372,7 +387,7 @@ export const approveQuote = command({
     if (q.valid_until < cx.today) throw stateError("유효기간이 이미 지났습니다. 유효기간을 수정하세요.");
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { status: "APPROVED", approved_by: cx.actor.memberId, approved_at: cx.now });
     await cx.audit("quote", a.quoteId, { status: "DRAFT" }, { status: "APPROVED", supply: q.supply_amount, belowFloor: q.supply_amount < c.floor_price }, q.case_no);
-    await cx.emit({ type: "QUOTE_APPROVED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { supply: q.supply_amount, estCost: c.est_cost, verdict: c.verdict, belowFloor: q.supply_amount < c.floor_price } });
+    await cx.emit({ type: "QUOTE_APPROVED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { supply: q.supply_amount, estCost: c.est_cost, verdict: c.verdict, belowFloor: q.supply_amount < c.floor_price, rfqId: q.rfq_id } });
     if (a.send) await sendQuote(cx, q);
     return { status: a.send ? "SENT" : "APPROVED" };
 });
@@ -380,11 +395,12 @@ export const approveQuote = command({
 export const sendApprovedQuote = command({
   name: "quote.send",
   roles: ["office", "ceo"],
-  args: v.obj({ quoteId: v.id("quo_"), expectedVersion: v.int({ min: 1 }) }),
+  args: v.obj({ quoteId: v.id("quo_"), expectedVersion: v.int({ min: 1 }), hypothesisAck: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
     const q = await quoteRow(cx.tx, a.quoteId);
     if (q.version !== a.expectedVersion) throw new AppError("VERSION_CONFLICT", "다른 사용자가 먼저 수정했습니다. 새로고침 후 다시 시도해주세요.");
     if (q.status !== "APPROVED") throw stateError("승인된 견적만 발송할 수 있습니다.");
+    await assertSendable(cx, a.quoteId, a.hypothesisAck);
     await sendQuote(cx, q);
     return { status: "SENT" };
 });

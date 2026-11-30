@@ -29,6 +29,8 @@ export interface SheetSku {
   heightMm: number;
   /** 원판 1장 매입 단가 (원) */
   unitCost: number;
+  /** 단가 확인 상태: 실제 매입 단가로 확인(CONFIRMED) / 데모·추정값(HYPOTHESIS) */
+  priceStatus?: "HYPOTHESIS" | "CONFIRMED";
 }
 
 /** 재고에 있는 재사용 잔재 1장 */

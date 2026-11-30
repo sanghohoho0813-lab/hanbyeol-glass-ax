@@ -13,7 +13,7 @@ import { AppError, conflict, notFound } from "@/lib/shared/errors";
 import type { DataClass, Role } from "@/lib/shared/roles";
 import { parse, type Parser } from "@/lib/shared/v";
 import { todaySeoul } from "@/lib/engine/calendar";
-import { bindActor, type Actor } from "./context";
+import { bindActor, elevated, type Actor } from "./context";
 import { getDb, type Tx } from "./sql";
 import { newId } from "./ids";
 
@@ -102,9 +102,11 @@ export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, 
   const db = await getDb();
   return db.transaction(async (tx) => {
     await bindActor(tx, actor);
-    const prev = (await tx.query<{ request_hash: string; response: { result: R; events: string[] }; command: string }>(`select request_hash, response, command from command_log where company_id = $1 and idem_key = $2`, [actor.companyId, meta.idemKey]))[0];
+    // 요청 번호 기록은 저장 응답(대표 명령의 원가 결과 포함)을 담고 있어 앱 역할이 읽지 못한다 → 서버가 내부 권한으로 확인
+    // 같은 번호라도 다른 사람이 보낸 요청이면 저장된 응답을 돌려주지 않는다
+    const prev = (await elevated(tx, () => tx.query<{ request_hash: string; response: { result: R; events: string[] }; command: string; member_id: string }>(`select request_hash, response, command, member_id from command_log where company_id = $1 and idem_key = $2`, [actor.companyId, meta.idemKey])))[0];
     if (prev) {
-      if (prev.request_hash !== reqHash || prev.command !== def.name) throw new AppError("IDEMPOTENCY_MISMATCH", "같은 요청 번호로 다른 내용이 왔습니다. 화면을 새로고침한 뒤 다시 시도해주세요.");
+      if (prev.member_id !== actor.memberId || prev.request_hash !== reqHash || prev.command !== def.name) throw new AppError("IDEMPOTENCY_MISMATCH", "같은 요청 번호로 다른 내용이 왔습니다. 화면을 새로고침한 뒤 다시 시도해주세요.");
       return { result: prev.response.result, replayed: true, events: prev.response.events };
     }
     const now = meta.now ?? new Date();
@@ -139,7 +141,7 @@ export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, 
     const result = await def.run(cx, args);
     for (const h of afterHooks) await h(cx);
     const events = cx.events.map((e) => e.type);
-    await tx.query(`insert into command_log (company_id, idem_key, member_id, command, request_hash, response, created_at) values ($1,$2,$3,$4,$5,$6,$7)`, [
+    await elevated(tx, () => tx.query(`insert into command_log (company_id, idem_key, member_id, command, request_hash, response, created_at) values ($1,$2,$3,$4,$5,$6,$7)`, [
       actor.companyId,
       meta.idemKey,
       actor.memberId,
@@ -147,7 +149,7 @@ export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, 
       reqHash,
       JSON.stringify({ result, events }),
       now.toISOString(),
-    ]);
+    ]));
     return { result, replayed: false, events };
   });
 }

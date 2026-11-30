@@ -64,7 +64,7 @@ interface ED {
   proofs: Proof[];
   byClass: { evidence_class: string; status: string; n: number }[];
   byType: { event_type: string; n: number }[];
-  baselines: { kpi_key: string; period_from: string; period_to: string; value: number; sample_n: number; method: string; source: string; data_class: string; created_at: string }[];
+  baselines: { kpi_key: string; scope?: string; period_from: string; period_to: string; value: number; sample_n: number; method: string; source: string; data_class: string; created_at: string }[];
   readiness: { key: string; label: string; ok: boolean; note: string }[];
   kpis: KpiValue[];
   pilot: PilotSettings;
@@ -220,6 +220,7 @@ function Evidence() {
                       intro="도입 전(또는 비교 기간) 실제 기록으로 계산한 값만 넣으세요. 추정·목표값은 Baseline이 아닙니다."
                       fields={[
                         { k: "kpiKey", label: "KPI", type: "select", options: KPI_CONTRACTS.map((c) => [c.key, c.name]) },
+                        { k: "scope", label: "비교 범위", type: "text", initial: "ALL", hint: "원판 사용원가는 재질 코드(예: CL8), 견적 처리시간은 접수 경로(PORTAL·PHONE …)별로 기록해야 개선율을 계산합니다. 나머지는 ALL" },
                         { k: "periodFrom", label: "측정 시작일", type: "date" },
                         { k: "periodTo", label: "측정 종료일", type: "date", today: true },
                         { k: "value", label: "값", type: "number" },
@@ -238,7 +239,10 @@ function Evidence() {
                     {d.baselines.map((b, i) => (
                       <li key={i} className="rounded-xl border border-line p-3 text-[0.82rem]">
                         <div className="flex items-center justify-between gap-2">
-                          <b>{KPI_CONTRACTS.find((c) => c.key === b.kpi_key)?.name ?? b.kpi_key}</b>
+                          <b>
+                            {KPI_CONTRACTS.find((c) => c.key === b.kpi_key)?.name ?? b.kpi_key}
+                            {b.scope && b.scope !== "ALL" && <span className="font-normal text-ink-3"> · {b.scope}</span>}
+                          </b>
                           <Badge tone={b.data_class === "DEMO" ? "warn" : "ok"}>{b.data_class === "DEMO" ? "데모 기준값" : b.data_class}</Badge>
                         </div>
                         <p className="num mt-0.5">
@@ -285,7 +289,8 @@ function Evidence() {
                     variant="secondary"
                     icon={<Download size={15} />}
                     onClick={() =>
-                      downloadCsv(`proof-events-${new Date().toISOString().slice(0, 10)}`, d.proofs as unknown as Record<string, unknown>[], [
+                      downloadCsv(`${d.sampleClass === "DEMO" ? "DEMO-가상데이터-" : ""}proof-events-${new Date().toISOString().slice(0, 10)}`, d.proofs.map((x) => ({ ...x, comparison: (x.kpi as { comparisonClass?: string })?.comparisonClass === "SIMULATION" ? "계산값(시뮬레이션) — 실측 아님" : "", sample_note: d.sampleClass === "DEMO" ? "데모 가상 데이터 — 실증 성과 아님" : "" })) as unknown as Record<string, unknown>[], [
+                        ["sample_note", "데이터 성격"],
                         ["id", "ID"],
                         ["event_type", "유형"],
                         ["case_no", "사건번호"],
@@ -306,6 +311,7 @@ function Evidence() {
                         ["action", "Action"],
                         ["result", "Result"],
                         ["kpi", "KPI"],
+                        ["comparison", "비교 기준"],
                         ["data_source", "데이터 원천"],
                         ["created_at", "기록 시각"],
                         ["result_confirmed_at", "결과 확인 시각"],
@@ -331,6 +337,11 @@ function Evidence() {
                           <Badge tone={CLASS_TONE[p.evidence_class]}>{EVIDENCE_LABEL[p.evidence_class] ?? p.evidence_class}</Badge>
                           <SB map={PROOF_STATUS} v={p.status === "RESULT_CONFIRMED" ? "RESULT" : p.status} />
                           {p.outcome && OUTCOME[p.outcome] && <Badge tone={OUTCOME[p.outcome][1]}>{OUTCOME[p.outcome][0]}</Badge>}
+                          {(p.kpi as { comparisonClass?: string })?.comparisonClass === "SIMULATION" && (
+                            <Badge tone="theme" title="일반 방식과의 차이는 같은 조각으로 계산한 비교값입니다 (실측 절감액 아님)">
+                              비교 기준: 계산값(시뮬레이션)
+                            </Badge>
+                          )}
                           <span className="ml-auto text-[0.72rem] text-ink-3">{dt(p.created_at)}</span>
                         </div>
                         <dl className="mt-2 grid gap-x-4 gap-y-1 text-[0.8rem] @3xl/main:grid-cols-[110px_1fr]">

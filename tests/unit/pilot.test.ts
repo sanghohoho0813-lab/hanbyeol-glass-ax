@@ -4,7 +4,7 @@ import { PHASES, PILOT_DEFAULTS, RESULT_RULES, natureOf, nextActions, pilotOf, p
 import type { KpiValue } from "@/lib/engine/kpi";
 
 const kv = (o: Partial<KpiValue> & { key: KpiValue["key"] }): KpiValue => ({ value: null, sample: 0, excluded: {}, sufficient: false, baseline: null, delta: null, dataClass: "LIVE", ...o }) as KpiValue;
-const READY_KEYS = ["LIVE_DATA", "BASELINE", "SAMPLE", "CONFIG", "COST", "CLOSEOUT", "DELIVERY_COST", "INSPECTION", "OWNER"];
+const READY_KEYS = ["LIVE_DATA", "BASELINE", "SAMPLE", "CONFIG", "COST", "SKU_PRICE", "CLOSEOUT", "DELIVERY_COST", "INSPECTION", "OWNER"];
 const ready = (ok: string[]) => READY_KEYS.map((k) => ({ key: k, ok: ok.includes(k), note: k }));
 
 describe("파일럿 조건", () => {
@@ -35,7 +35,7 @@ describe("12주 계획 (v5.0: W1~2 / W3~4 / W5~8 / W9~12)", () => {
   });
   it("종료 조건 충족 = DONE · 현재 주차 = CURRENT · 지난 단계 미충족 = BEHIND", () => {
     const pilot = { ...PILOT_DEFAULTS, startDate: "2026-11-02" };
-    const { week, phases } = planOf(ready(["BASELINE", "CONFIG", "COST", "OWNER"]), pilot, "2026-11-30");
+    const { week, phases } = planOf(ready(["BASELINE", "CONFIG", "COST", "SKU_PRICE", "OWNER"]), pilot, "2026-11-30");
     expect(week).toBe(5);
     expect(phases.map((p) => p.state)).toEqual(["DONE", "BEHIND", "CURRENT", "UPCOMING"]);
     expect(phases[1].exitStatus.find((x) => x.key === "LIVE_DATA")!.ok).toBe(false);
@@ -88,7 +88,8 @@ describe("다음 행동", () => {
     expect(a.length).toBe(3);
     expect(a.map((x) => x.key)).toEqual(["BASELINE", "CONFIG", "COST"]);
     expect(nextActions(ready(READY_KEYS))).toEqual([]);
-    expect(nextActions(ready(["BASELINE", "CONFIG", "COST", "OWNER"])).map((x) => x.key)).toEqual(["LIVE_DATA", "INSPECTION", "DELIVERY_COST"]);
+    expect(nextActions(ready(["BASELINE", "CONFIG", "COST", "OWNER"])).map((x) => x.key)).toEqual(["SKU_PRICE", "LIVE_DATA", "INSPECTION"]);
+    expect(nextActions(ready(["BASELINE", "CONFIG", "COST", "SKU_PRICE", "OWNER"])).map((x) => x.key)).toEqual(["LIVE_DATA", "INSPECTION", "DELIVERY_COST"]);
   });
 });
 

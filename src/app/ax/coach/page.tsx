@@ -81,7 +81,8 @@ export default function CoachPage() {
                         <SB map={MISSION_STATUS} v={m.status} />
                       </div>
                       <p className="mt-1.5 text-[0.82rem] text-ink-2">{m.reason}</p>
-                      <p className="mt-1 text-[0.76rem] text-ink-3">기대 효과: {m.expected_effect}</p>
+                      <p className="mt-1 text-[0.76rem] text-ink-3">기대 효과(미검증): {m.expected_effect}</p>
+                      <p className="mt-0.5 text-[0.7rem] text-ink-3">고른 방법: {m.kind === "REORDER_DUE" ? "통계(평균 주문 간격)" : "규칙(현재 업무 기록)"} · AI 모델 아님</p>
                       <p className="mt-1 text-[0.72rem] text-ink-3">완료 조건: {m.verify_event.split("|").map((t) => EVENT_LABEL[t] ?? t).join(" 또는 ")} (본인 기록)</p>
                       {m.status === "VERIFIED" && <p className="mt-1 text-[0.76rem] font-semibold text-ok">검증 {dt(m.verified_at)}</p>}
                       {m.status === "EXPIRED" && <p className="mt-1 text-[0.74rem] text-ink-3">{m.dismissed_reason}</p>}
@@ -104,7 +105,7 @@ export default function CoachPage() {
             }
           </Q>
         </Card>
-        <Section title="코치 실행 기록" sub="노출 → 채택 → 실행(실제 업무 이벤트) → 결과(실행 뒤 14일 안의 수주·입금·재요청·약속일 안 출하). 다른 사람이 처리했거나 대상이 사라지면 '만료'." right={<Tabs value={days} onChange={setDays} items={[{ id: "7", label: "7일" }, { id: "14", label: "14일" }, { id: "30", label: "30일" }]} />}>
+        <Section title="코치 실행 기록" sub="노출 → 채택 → 실행(실제 업무 이벤트) → 결과(실행 뒤 정해진 기간 안의 수주·입금·재요청·약속일 안 출하). 다른 사람이 처리했거나 대상이 사라지면 '만료'. 결과가 '성공'이어도 추천 덕분이라는 뜻은 아닙니다(인과 아님)." right={<Tabs value={days} onChange={setDays} items={[{ id: "7", label: "7일" }, { id: "14", label: "14일" }, { id: "30", label: "30일" }]} />}>
           <Q q={report} rows={4}>
             {(r) => (
               <>

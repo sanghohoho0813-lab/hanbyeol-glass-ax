@@ -44,14 +44,14 @@ export const IMPORT_KINDS: Record<ImportKind, { label: string; desc: string; rol
   },
   SHEET_STOCK: {
     label: "원판 재고",
-    desc: "현재 보유 원판 (재질·규격·수량·장당 단가)",
+    desc: "현재 보유 원판 (재질·규격·수량 · 장당 단가는 대표만)",
     roles: ["ceo", "office"],
     fields: [
       { key: "material", label: "재질 코드", required: true, type: "text", maxLen: 20, synonyms: ["재질", "재질코드", "품목", "원판", "material"], hint: "예: CL8 (설정 → 재질 목록의 코드)" },
       { key: "widthMm", label: "가로(mm)", required: true, type: "int", min: 300, max: 6000, synonyms: ["가로", "폭", "width", "w"] },
       { key: "heightMm", label: "세로(mm)", required: true, type: "int", min: 300, max: 4000, synonyms: ["세로", "높이", "길이", "height", "h"] },
       { key: "qty", label: "수량(장)", required: true, type: "int", min: 1, max: 5000, synonyms: ["수량", "재고", "재고수량", "장수", "qty", "quantity"] },
-      { key: "unitCost", label: "장당 단가(원)", required: true, type: "int", min: 0, max: 10_000_000, synonyms: ["단가", "장당단가", "매입단가", "unitcost", "cost"] },
+      { key: "unitCost", label: "장당 단가(원)", type: "int", min: 0, max: 10_000_000, synonyms: ["단가", "장당단가", "매입단가", "unitcost", "cost"], hint: "대표 계정만 반영 · 비우거나 사무실 계정이면 원판 규격의 기준 단가" },
       { key: "lotNo", label: "LOT 번호", type: "text", maxLen: 60, synonyms: ["lot", "lot번호", "로트", "로트번호", "lotno"], hint: "비우면 자동 번호" },
       { key: "receivedOn", label: "입고일", type: "date", synonyms: ["입고일", "입고일자", "날짜", "date"], hint: "YYYY-MM-DD · 비우면 오늘" },
       { key: "supplier", label: "공급사", type: "text", maxLen: 80, synonyms: ["공급사", "매입처", "거래처", "supplier"] },

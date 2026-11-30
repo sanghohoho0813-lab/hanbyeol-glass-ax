@@ -193,7 +193,7 @@ function AcceptButton({ d }: { d: RD }) {
     const o = await confirm.run<{ orderId: string }>("order.confirm", { quoteId: qt.id, poNo: po, siteName: site, shipTo });
     if (o) {
       setOpen(false);
-      toast("ok", "발주가 확정되었습니다. 진행 상황을 실시간으로 확인할 수 있습니다.");
+      toast("ok", "발주가 확정되었습니다. 진행 상황은 기록되는 대로 이 화면에서 확인할 수 있습니다.");
       router.push(href(`/portal/orders/${o.orderId}`));
     }
   }

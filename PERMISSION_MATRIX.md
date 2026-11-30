@@ -149,7 +149,7 @@
 <!-- GEN:db -->
 | 표 | 대표 (hb_app) | 사무실·생산 (hb_staff) | 거래처 (hb_customer) |
 |---|---|---|---|
-| `companies` | 회사 행 전체 | 읽기·쓰기 | 회사 행 · 열 제외: biz_no, info |
+| `companies` | 회사 행 전체 | 읽기·쓰기 | 회사 행 · 열 제외: biz_no, info, settings |
 | `customers` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: grade, owner_member_id, note |
 | `customer_contacts` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 |
 | `members` | 회사 행 전체 | 읽기·쓰기 | 회사 행 · 열 제외: password_hash, failed_logins, locked_until |
@@ -193,6 +193,7 @@
 | `kpi_baselines` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `import_batches` | 회사 행 전체 | 읽기·쓰기 | **접근 불가** |
 | `file_access_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
+| `evidence_processed` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `audit_log` | 회사 행 전체 | 추가만 | 추가만 (읽기 불가) |
-| `command_log` | 회사 행 전체 | 읽기·쓰기 | 회사 행 |
+| `command_log` | 회사 행 전체 | **접근 불가** | 회사 행 |
 <!-- /GEN:db -->

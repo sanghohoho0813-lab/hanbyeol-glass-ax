@@ -352,7 +352,7 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
 }
 
 function Skus() {
-  const q = useQuery<{ skus: { id: string; materialId: string; widthMm: number; heightMm: number; unitCost: number | null }[]; materials: { id: string; name: string }[] }>("inventory.overview", {});
+  const q = useQuery<{ skus: { id: string; materialId: string; widthMm: number; heightMm: number; unitCost: number | null; priceStatus?: string }[]; materials: { id: string; name: string }[] }>("inventory.overview", {});
   const { me } = useSession();
   // 원판 규격·기준 단가 수정은 대표만 (영업·생산은 규격만 보고 단가는 서버가 보내지 않음)
   const can = me?.role === "ceo";
@@ -361,7 +361,7 @@ function Skus() {
       {(d) => (
         <Section
           title={can ? "원판 규격 · 기준 단가" : "원판 규격"}
-          sub={can ? "견적 계산의 원판 단가 · 실제 정산은 입고 LOT 단가" : "단가는 대표 전용입니다 (견적 계산은 서버가 단가를 적용)"}
+          sub={can ? "견적 계산의 원판 단가 · 실제 정산은 입고 LOT 단가 · '확인 전' 단가는 데모·추정값(가설)이며 이 단가로 들어온 원판은 원판 사용원가 실적에서 뺍니다" : "단가는 대표 전용입니다 (견적 계산은 서버가 단가를 적용)"}
           right={
             can && (
               <CmdForm
@@ -373,6 +373,7 @@ function Skus() {
                   { k: "widthMm", label: "가로 mm", type: "number", initial: 3660 },
                   { k: "heightMm", label: "세로 mm", type: "number", initial: 2440 },
                   { k: "unitCost", label: "장당 기준 단가 (원)", type: "number" },
+                  { k: "priceConfirmed", label: "실제 매입 단가(거래명세서·견적서)로 확인함", type: "toggle", initial: false },
                   { k: "active", label: "사용", type: "toggle", initial: true },
                 ]}
                 done="저장했습니다."
@@ -389,7 +390,10 @@ function Skus() {
                     {s.widthMm}×{s.heightMm}
                   </span>
                 </span>
-                {can && <span className="num">{won(s.unitCost)}</span>}
+                <span className="flex items-center gap-2">
+                  <Badge tone={s.priceStatus === "CONFIRMED" ? "ok" : "warn"}>{s.priceStatus === "CONFIRMED" ? "단가 확인" : "단가 확인 전(가설)"}</Badge>
+                  {can && <span className="num">{won(s.unitCost)}</span>}
+                </span>
               </li>
             ))}
           </ul>

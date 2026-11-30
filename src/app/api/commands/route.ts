@@ -6,6 +6,7 @@ import { isDemo } from "@/server/mode";
 import { RULES, limit } from "@/server/rateLimit";
 import { commandByName } from "@/server/registry";
 import { autoIntake } from "@/server/system";
+import { signOutMember } from "@/server/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,10 @@ export async function POST(req: NextRequest) {
     if (!def) throw new AppError("NOT_FOUND", "알 수 없는 명령입니다.");
     const idemKey = req.headers.get("idempotency-key") ?? "";
     const r = await executeCommand(def, actor, body.args ?? {}, { idemKey, requestId: crypto.randomUUID(), isDemo: isDemo() });
+    // 비밀번호 초기화·계정 중지: 그 사람의 기존 로그인을 모두 끝낸다
+    const signOut = (r.result as { signOut?: boolean } | null)?.signOut;
+    const target = (body.args as { memberId?: unknown } | undefined)?.memberId;
+    if (signOut && typeof target === "string") await signOutMember(target);
     // 거래처 견적 요청 → 내부 AX 자동 접수 (제조가능성·최적화·원가·납기 계산 → 초안 견적)
     let intake: unknown = null;
     if (!r.replayed && ["rfq.submit", "rfq.update", "order.reorder"].includes(def.name)) {

@@ -107,7 +107,8 @@ export const receiveLot = command({
     const dup = await cx.tx.query(`select id from sheet_lots where lot_no = $1`, [a.lotNo]);
     if (dup.length) throw new AppError("DUPLICATE", "같은 LOT 번호가 이미 입고되었습니다.");
     const id = newId("lot");
-    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+    // 단가 출처: 대표가 넣은 실제 단가(ENTERED) / 원판 규격의 기준 단가(SKU_DEFAULT — 규격 단가가 확인 전이면 실적 원가로 쓰지 않음)
+    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, price_source: a.unitCost === undefined ? "SKU_DEFAULT" : "ENTERED", data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
     await addMove(cx, { skuId: a.skuId, kind: "RECEIPT", dOnHand: a.qty, dReserved: 0, refType: "lot", refId: id, lotId: id });
     await cx.audit("sheet_lot", id, null, { ...a, unitCost: a.unitCost === undefined ? "기준 단가" : a.unitCost });
     await cx.emit({ type: "SHEET_RECEIVED", entityType: "sheet_lot", entityId: id, payload: { skuId: a.skuId, qty: a.qty } });

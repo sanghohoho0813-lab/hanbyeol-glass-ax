@@ -26,8 +26,9 @@ export class ConfigError extends Error {}
 export function databaseUrl(): string {
   const url = process.env.DATABASE_URL?.trim();
   if (url) return url;
-  if (process.env.NODE_ENV === "production" && process.env.VERCEL) {
-    throw new ConfigError("DATABASE_URL이 설정되지 않았습니다. Vercel 환경변수에 Supabase Postgres 연결 문자열을 넣어주세요.");
+  // 운영 서버(Vercel 또는 APP_MODE=live)에서 DB 주소가 빠지면 로컬 파일 DB로 조용히 바꾸지 않는다
+  if ((process.env.NODE_ENV === "production" && process.env.VERCEL) || (process.env.NODE_ENV === "production" && process.env.APP_MODE?.trim().toLowerCase() === "live")) {
+    throw new ConfigError("DATABASE_URL이 설정되지 않았습니다. 운영 배포에는 Supabase Postgres 연결 문자열이 필요합니다.");
   }
   return `pglite:${path.join(os.homedir(), ".hanbyeol-glass-ax", `pg-${process.env.APP_MODE === "live" ? "live" : "demo"}`)}`;
 }

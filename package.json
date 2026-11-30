@@ -2,7 +2,7 @@
   "name": "hanbyeol-glass-ax",
   "version": "0.1.0",
   "private": true,
-  "description": "HANBYEOL GLASS AX — (주)한별강화 지능형 유리 수주·다단계 생산 최적화 Business AX + B2B 거래처 플랫폼 (개발: 미래에이아이랩)",
+  "description": "HANBYEOL GLASS AX — (주)한별강화 규칙·최적화 기반 유리 수주·다단계 생산관리 Business AX + B2B 거래처 플랫폼 (개발: 미래에이아이랩)",
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",

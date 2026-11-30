@@ -1,8 +1,8 @@
 "use client";
 /**
- * 튜토리얼(화면 안내) · 시연 모드(업무 흐름 이야기)
+ * 투어(화면 안내) · 화면별 설명(업무 흐름 이야기 — 데이터를 바꾸지 않음) · 시연 코스는 DemoCourse.tsx(실제 명령 실행)
  * - 같은 데이터·같은 화면 위에 설명 카드와 강조 테두리를 띄운다 (가짜 화면 없음)
- * - 시연 모드의 숫자·이름은 데모 시나리오 기준이며 실제 성과가 아님을 카드에 표시한다
+ * - 화면별 설명의 숫자·이름은 데모 시나리오 기준이며 실제 성과가 아님을 카드에 표시한다
  * - ←/→ 이동, ESC 종료 · 경로 이동 시 대상이 나타날 때까지 기다린다 (최대 4초)
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -37,7 +37,7 @@ const TOUR: Step[] = [
 
 const PRESENT: Step[] = [
   { route: "/ax/why", target: "why-constraint", title: "1. 왜 이 시스템인가", body: "판유리 가공업의 손실은 '주문 전에 원가·생산능력을 계산할 근거가 없는 것'에서 시작한다는 가설에서 출발합니다. (가설 — 한별강화 현장 확인 전)", as: "ceo" },
-  { route: "/ax", target: "today-queue", title: "2. 오늘의 업무", body: "견적 대기 3건 중 1건은 제조 불가(BLOCK) 판정입니다. 안전 규칙 위반은 승인 단계에서도 우회할 수 없습니다." },
+  { route: "/ax", target: "today-queue", title: "2. 오늘의 업무", body: "견적 대기 중 제조 불가(BLOCK) 판정 건은 따로 표시됩니다. 안전 규칙 위반은 승인 단계에서도 우회할 수 없습니다." },
   { route: "/ax/quotes", target: "quote-list", title: "3. 견적 요청이 들어오면", body: "접수 순간 같은 사건번호(HB-…)로 묶이고, 제조가능성·원판 배치·원가·납기·기존 주문과의 통합 생산 여부가 계산되어 있습니다." },
   { route: "/ax/quotes?open=first", target: "quote-decision", title: "4. 수주 판단 근거", body: "추천 판매가·최저가·예상 마진·출하 가능일과 단독 생산 vs 통합 생산 비교를 근거와 함께 보여줍니다. 승인하면 그 시점 계산이 스냅샷으로 저장됩니다." },
   { route: "/ax/production", target: "prod-merge", title: "5. 발주 확정 → 생산계획", body: "같은 재질의 계획 전 주문을 한 번에 묶어 원판·잔재 배치와 강화로 적재를 계산합니다. 긴급 주문은 다른 주문 납기 영향까지 미리 봅니다." },
@@ -46,7 +46,7 @@ const PRESENT: Step[] = [
   { route: "/ax/finance", target: "finance-flow", title: "8. 출하 · 청구 · 입금", body: "출하·인수·청구·입금은 서로 다른 상태로 관리합니다. 출하했지만 청구하지 않은 건, 기한이 지난 미수금이 따로 보입니다." },
   { route: "/ax/profit", target: "profit-closeout", title: "9. 예상 원가 vs 실제 원가", body: "주문이 끝나면 견적 때 예상한 원가와 실제 사용 원판·공정·재작업·운송비를 비교합니다. 5건 이상 쌓이면 원가 설정 보정을 제안합니다(대표 승인 필요)." },
   { route: "/ax/coach", target: "coach-missions", title: "10. AX 코치", body: "하루 최대 3개 미션. 실제 업무 이벤트(예: 견적 발송)가 본인 계정으로 기록될 때만 '검증 완료'가 됩니다." },
-  { route: "/ax/evidence?tab=basis", target: "evidence-proofs", title: "11. Proof Event", body: "모든 판단·실행·결과가 사건번호별로 연결된 증거로 쌓입니다. 이 데모의 증거는 모두 DEMO로 표시되며 실증 성과로 쓸 수 없습니다." },
+  { route: "/ax/evidence?tab=basis", target: "evidence-proofs", title: "11. Proof Event", body: "견적 판단·원판 배치·재작업·원가 정산·긴급 재계획 5가지 판단과 그 결과가 사건번호로 연결된 증거로 쌓입니다. 이 데모의 증거는 모두 DEMO로 표시되며 실증 성과로 쓸 수 없습니다." },
 ];
 
 export function Tour() {
@@ -89,7 +89,14 @@ export function Tour() {
 
   // 처음 들어온 내부 사용자에게 투어를 권한다 (자동 실행하지 않음)
   useEffect(() => {
-    if (me && me.role !== "customer" && !prefs.tourDone && path === "/ax" && !script) {
+    // 시연 코스 진행 중에는 안내 권유를 띄우지 않는다 (코스 카드와 겹치지 않게)
+    let courseActive = false;
+    try {
+      courseActive = !!sessionStorage.getItem("hb-course");
+    } catch {
+      courseActive = false;
+    }
+    if (me && me.role !== "customer" && !prefs.tourDone && path === "/ax" && !script && !courseActive) {
       const t = setTimeout(() => setOffer(true), 1200);
       return () => clearTimeout(t);
     }
@@ -202,7 +209,7 @@ export function Tour() {
       <div role="dialog" aria-modal="true" aria-label={step.title} className={cx("sheet-in absolute w-[min(94vw,380px)] rounded-2xl bg-surface p-4 shadow-2xl")} style={cardStyle}>
         <div className="flex items-start justify-between gap-2">
           <p className="text-[0.72rem] font-bold text-ink-3">
-            {script === "present" ? "시연 모드" : "화면 안내"} · {i + 1}/{steps.length}
+            {script === "present" ? "화면별 설명" : "화면 투어"} · {i + 1}/{steps.length}
           </p>
           <button type="button" onClick={close} className="hov press -mr-1 -mt-1 rounded-lg p-1 text-ink-3 hover:bg-[#eef0f3]" aria-label="안내 닫기">
             <X size={18} />

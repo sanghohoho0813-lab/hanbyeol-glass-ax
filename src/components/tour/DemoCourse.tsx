@@ -38,14 +38,14 @@ interface Step {
 const WHO: Record<Who, [string, "info" | "theme" | "warn" | "dark"]> = { customer: ["거래처 포털", "info"], office: ["한별강화 · 영업", "theme"], production: ["한별강화 · 생산", "warn"], ceo: ["한별강화 · 대표", "dark"] };
 
 const STEPS: Step[] = [
-  { who: "customer", seconds: 25, title: "1. 거래처가 규격을 올려 견적을 요청", body: "현장 담당자가 포털에서 강화 도어 4장(구멍 2개)과 로이·투명 강화 접합 난간 6장을 요청합니다. 전화·팩스 대신 규격이 그대로 들어옵니다.", route: () => "/portal", target: "portal-new-request", action: { label: "견적 요청 보내기", step: "request", after: (c) => `/portal/rfq/${c.rfqId}`, target: "portal-reply-by" } },
+  { who: "customer", seconds: 25, title: "1. 거래처가 규격을 올려 견적을 요청", body: "현장 담당자가 포털에서 강화 도어 4장(구멍 2개)과 로이·투명 강화 접합 난간 6장을 요청합니다. 전화·팩스 대신 규격이 그대로 들어옵니다. 이 카드의 ‘견적 요청 보내기’를 누르면 준비된 규격으로 화면과 같은 요청이 실제로 접수됩니다.", route: () => "/portal", target: "portal-new-request", action: { label: "견적 요청 보내기", step: "request", after: (c) => `/portal/rfq/${c.rfqId}`, target: "portal-reply-by" } },
   { who: "office", seconds: 25, title: "2. 접수 즉시 담당자·회신 기한", body: "같은 사건번호로 접수함에 들어오고, 담당자와 업무시간 기준 회신 기한이 자동으로 정해집니다. 접수 순간 제조가능성·원판 배치·납기 계산도 끝나 있습니다.", route: () => "/ax", target: "inbox" },
-  { who: "office", seconds: 35, title: "3. 제조가능성 판단과 견적 근거", body: "제조조건 검사(차단·주의) → 원판 배치 최적화 → 강화로 적재 → 유한용량 일정을 계산합니다. 영업 화면에는 원가·원재료 단가 없이 추천가·하한가·마진 등급만 서버가 보냅니다.", route: (c) => `/ax/quotes/${c.rfqId}`, target: "quote-decision", action: { label: "승인·발송", step: "approve" } },
+  { who: "office", seconds: 35, title: "3. 제조가능성 판단과 견적 근거", body: "제조 가능 여부(안 되는 규격은 승인 자체가 막힘) → 원판 자르는 배치 → 강화로 적재 → 설비별 하루 작업량을 넘지 않는 일정 순서로 계산합니다. 영업 담당 화면에는 원가가 아예 오지 않고, 추천가·최저가와 마진 등급만 보입니다.", route: (c) => `/ax/quotes/${c.rfqId}`, target: "quote-decision", action: { label: "승인·발송", step: "approve" } },
   { who: "customer", seconds: 20, title: "4. 거래처가 견적을 확인하고 발주", body: "견적서·출하 가능일을 확인하고 수락·발주합니다. 같은 사건번호로 내부 주문이 생깁니다.", route: (c) => `/portal/rfq/${c.rfqId}`, target: "portal-quote", action: { label: "수락·발주", step: "order", after: (c) => `/portal/orders/${c.orderId}` } },
-  { who: "production", seconds: 30, title: "5. 생산계획: 원판·잔재 최적 배치", body: "재질별로 원판·잔재 배치와 강화로 적재를 계산합니다. 같은 조건의 일반 방식(선반형)과 원판 수·사용률을 비교하고 배치를 자동 검증합니다.", route: () => "/ax/production", action: { label: "생산계획 수립", step: "plan", after: (c) => `/ax/production/plans/${c.planIds?.[0]}`, target: "plan-layout" } },
-  { who: "production", seconds: 25, title: "6. 재단 → 강화 → 접합 실적", body: "재단은 입고 순서(FIFO)로 원판 LOT를 소비하고 잔재를 만듭니다. 강화는 판 단위로, 접합은 제품 단위로 기록하며 부분 생산·재제작 수량은 서버가 재질별로 다시 계산합니다.", route: (c) => `/ax/orders/${c.orderId}`, target: "order-lines", action: { label: "현장 실적 기록", step: "produce" } },
+  { who: "production", seconds: 30, title: "5. 생산계획: 원판·잔재 최적 배치", body: "재질별로 원판·남은 자투리(잔재) 배치와 강화로 적재를 계산합니다. 같은 조각을 단순하게 줄 세워 자르는 방식과 원판 수·사용률을 비교합니다 (계산값 비교 — 현장 실측 아님). 배치는 겹침·범위를 자동으로 검사합니다.", route: () => "/ax/production", action: { label: "생산계획 수립", step: "plan", after: (c) => `/ax/production/plans/${c.planIds?.[0]}`, target: "plan-layout" } },
+  { who: "production", seconds: 25, title: "6. 재단 → 강화 → 접합 실적", body: "재단하면 먼저 들어온 원판부터 재고에서 빠지고 남은 자투리가 잔재로 등록됩니다. 강화·접합 실적을 기록하면 일부만 만들었거나 다시 만들어야 하는 수량을 시스템이 재질별로 자동으로 맞춥니다.", route: (c) => `/ax/orders/${c.orderId}`, target: "order-lines", action: { label: "현장 실적 기록", step: "produce" } },
   { who: "production", seconds: 15, title: "7. 품질 검사", body: "검사 수량은 마지막 공정을 마친 수량까지만 허용됩니다. 불합격이 있으면 재작업 지시가 자동으로 생깁니다.", route: (c) => `/ax/orders/${c.orderId}`, target: "order-lines", action: { label: "검사 기록 (전량 합격)", step: "inspect" } },
-  { who: "office", seconds: 15, title: "8. 출하 (실제 운송비 기록)", body: "출하·인수·청구·입금은 서로 다른 단계입니다. 실제 운송비가 원가 정산에 들어갑니다.", route: () => "/ax/finance", target: "finance-flow", action: { label: "출하", step: "ship" } },
+  { who: "office", seconds: 15, title: "8. 출하 (운송비 기록)", body: "5톤 윙바디로 출하하고 운송비(가상 68,000원)를 기록합니다. 출하·인수·청구·입금은 서로 다른 단계이고, 기록한 운송비가 원가 정산에 들어갑니다.", route: () => "/ax/finance", target: "finance-flow", action: { label: "출하", step: "ship" } },
   { who: "customer", seconds: 20, title: "9. 거래처: 진행 단계 확인 → 인수 확인", body: "거래처는 전화 없이 9단계 진행 상황과 출하를 확인하고, 현장에서 인수를 확인합니다.", route: (c) => `/portal/orders/${c.orderId}`, action: { label: "인수 확인", step: "deliver" } },
   { who: "ceo", seconds: 30, title: "10. 대표: 예상 원가 vs 실제 원가", body: "전량 인수와 동시에 주문이 종료되고, 견적 때 예상한 원가와 실제 원판 LOT·공정·운송비 원가를 비교합니다. 원가·마진은 대표 화면에만 있습니다. 같은 사건번호로 요청부터 정산까지 이어진 이력을 확인하세요.", route: (c) => `/ax/orders/${c.orderId}`, target: "profit-closeout" },
 ];
@@ -245,9 +245,21 @@ export function DemoCourse() {
         <p className="mt-1.5 text-[0.84rem] leading-relaxed text-ink-2">{step.body}</p>
         {st.ctx.caseNo && <p className="num mt-1.5 text-[0.74rem] font-semibold text-ink-3">사건번호 {st.ctx.caseNo} — 처음부터 끝까지 같은 번호</p>}
         {err && (
-          <p className="mt-2 rounded-lg bg-bad-soft px-2.5 py-1.5 text-[0.78rem] font-semibold text-bad" role="alert" data-testid="course-error">
+          <div className="mt-2 rounded-lg bg-bad-soft px-2.5 py-1.5 text-[0.78rem] font-semibold text-bad" role="alert" data-testid="course-error">
             {err}
-          </p>
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => {
+                close();
+                setErr(null);
+                window.dispatchEvent(new Event("hb:course"));
+              }}
+              data-testid="course-restart"
+            >
+              처음부터 다시
+            </button>
+          </div>
         )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {step.action ? (

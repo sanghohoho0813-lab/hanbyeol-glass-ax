@@ -128,19 +128,32 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
             <p className="text-ink-3">원가 기반 지표 — 값·Baseline은 대표 화면에서 확인</p>
           ) : k.baseline ? (
             <p className="text-ink-2">
-              Baseline {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건)</span>
+              Baseline {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건{k.baseline.dataClass !== "LIVE" ? " · 데모 기준값 — 비교에 쓰지 않음" : ""})</span>
             </p>
           ) : (
             <p className="text-ink-3">Baseline 미기록 → 개선율 표시 안 함</p>
           )}
-          {k.delta !== null ? (
+          {/* 개선율은 서버가 운영 데이터·운영 Baseline·같은 범위·표본 충족일 때만 보낸다 (데모·가설 기준값으로는 계산하지 않음) */}
+          {k.delta !== null && k.dataClass === "LIVE" ? (
             <p className={cx("mt-0.5 font-bold", good ? "text-ok" : "text-bad")}>
               Baseline 대비 {k.delta > 0 ? "+" : ""}
-              {pct(k.delta)} {k.dataClass === "DEMO" && <span className="font-normal text-ink-3">(데모 데이터 — 성과 아님)</span>}
+              {pct(k.delta)}
             </p>
-          ) : k.baseline ? (
-            <p className="mt-0.5 text-ink-3">표본 부족 → 개선율 표시 안 함</p>
+          ) : k.deltaNote ? (
+            <p className="mt-0.5 text-ink-3">{k.deltaNote}</p>
           ) : null}
+          {k.breakdown?.some((b) => b.delta !== null && b.delta !== undefined) && (
+            <ul className="mt-1 space-y-0.5 text-ink-2">
+              {k.breakdown
+                .filter((b) => b.delta !== null && b.delta !== undefined)
+                .map((b) => (
+                  <li key={b.label}>
+                    {b.label}: {fmt(b.value)} · Baseline 대비 {b.delta! > 0 ? "+" : ""}
+                    {pct(b.delta!)}
+                  </li>
+                ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

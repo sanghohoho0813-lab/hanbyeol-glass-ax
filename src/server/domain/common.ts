@@ -70,8 +70,8 @@ export async function materials(tx: Tx): Promise<Material[]> {
 
 export async function skus(tx: Tx): Promise<SheetSku[]> {
   // 원판 단가는 계산용 (영업·생산 DB 역할은 단가 열을 읽을 수 없다 → 서버 정의 계산)
-  const rows = await elevated(tx, () => tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number }>(`select id, material_id, width_mm, height_mm, unit_cost from sheet_skus where active order by material_id, width_mm desc`));
-  return rows.map((r) => ({ id: r.id, materialId: r.material_id, widthMm: r.width_mm, heightMm: r.height_mm, unitCost: r.unit_cost }));
+  const rows = await elevated(tx, () => tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number; price_status: string }>(`select id, material_id, width_mm, height_mm, unit_cost, price_status from sheet_skus where active order by material_id, width_mm desc`));
+  return rows.map((r) => ({ id: r.id, materialId: r.material_id, widthMm: r.width_mm, heightMm: r.height_mm, unitCost: r.unit_cost, priceStatus: r.price_status as "HYPOTHESIS" | "CONFIRMED" }));
 }
 
 /** 원판 규격별 재고·예약·가용 */

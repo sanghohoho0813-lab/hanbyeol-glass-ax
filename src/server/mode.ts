@@ -11,7 +11,8 @@ export type AppMode = "demo" | "live";
 export function appMode(): AppMode {
   const m = process.env.APP_MODE?.trim().toLowerCase();
   if (m === "live" || m === "demo") return m;
-  if (process.env.NODE_ENV === "production" && process.env.VERCEL) throw new ConfigError("APP_MODE(demo 또는 live)가 설정되지 않았습니다.");
+  // 운영 빌드(next start)에서는 어느 서버든 배포 종류를 반드시 정해야 한다 — 빠뜨려서 데모로 뜨지 않게 (Vercel 밖 Docker·VM 포함)
+  if (process.env.NODE_ENV === "production") throw new ConfigError("APP_MODE(demo 또는 live)가 설정되지 않았습니다.");
   return "demo";
 }
 
