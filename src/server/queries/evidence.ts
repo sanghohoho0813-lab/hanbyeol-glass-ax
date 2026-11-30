@@ -8,6 +8,7 @@ import { costOk, redactKpis, redactProofs } from "./redact";
 import { elevated } from "../context";
 import type { Tx } from "../sql";
 import { CALIBRATION_MIN_N } from "../domain/finance";
+import { RESULT_RULES, RESULT_WINDOW_DAYS, nextActions, pilotOf, planOf, summaryChanges } from "@/lib/engine/pilot";
 
 /** 이 배포에서 실증 표본으로 쓰는 분류: 데모 회사는 DEMO(표시), 운영 회사는 LIVE만 */
 export async function sampleClass(tx: Tx): Promise<"DEMO" | "LIVE"> {
@@ -158,7 +159,7 @@ export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo"
 async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) {
   const tx = q.tx;
   const cls = await sampleClass(tx);
-  const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null]);
+  const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, outcome, entity_type, entity_id, command_id, correlation_id, source_event_seq, result_event_seq, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null]);
   const byClass = await tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events group by 1,2`);
   const byType = await tx.query<{ event_type: string; n: number }>(`select event_type, count(*)::int as n from proof_events group by 1`);
   const baselines = await tx.query(`select kpi_key, period_from, period_to, value, sample_n, method, source, data_class, created_at from kpi_baselines order by created_at desc`);
@@ -167,7 +168,7 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) 
   const cutWithoutInspect = Number((await tx.query<{ n: number }>(`select count(*)::int as n from orders o where o.status in ('READY_TO_SHIP','PARTIALLY_SHIPPED','SHIPPED','CLOSED') and o.data_class = $1 and not exists (select 1 from inspections i where i.order_id = o.id)`, [cls]))[0].n);
   const configStatus = (await tx.query<{ status: string; version_no: number }>(`select status, version_no from factory_configs where active limit 1`))[0];
   const costSource = (await tx.query<{ source: string; version_no: number }>(`select source, version_no from cost_params where active limit 1`))[0];
-  const settings = (await tx.query<{ settings: { axOwner?: string } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
+  const settings = (await tx.query<{ settings: { axOwner?: string; pilot?: unknown } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
   const kp = await computeKpis(tx, addDays(q.today, -89), q.today);
   const readiness = [
     { key: "LIVE_DATA", label: "운영(LIVE) 데이터로 기록 중", ok: cls === "LIVE", note: cls === "LIVE" ? "운영 배포" : "데모 배포 — 실증 성과로 쓸 수 없음" },
@@ -181,6 +182,8 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) 
     { key: "OWNER", label: "AX Owner 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
   ];
   const isCeo = costOk(q.actor.role);
+  const pilot = pilotOf(settings.pilot);
+  const kpisOut = redactKpis(q.actor.role, kp);
   return {
     sampleClass: cls,
     proofs: redactProofs(q.actor.role, proofs as { event_type: string }[]),
@@ -189,23 +192,55 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) 
     // 원판 사용원가 기준값은 원가 정보 → 대표만 값 표시
     baselines: isCeo ? baselines : (baselines as { kpi_key: string }[]).map((b) => (b.kpi_key === "KPI1_SHEET_COST_PER_M2" ? { ...b, value: null } : b)),
     readiness,
-    kpis: redactKpis(q.actor.role, kp),
-    plan: twelveWeekPlan(readiness),
+    kpis: kpisOut,
+    pilot,
+    plan: planOf(readiness, pilot, q.today),
+    summary: { changes: summaryChanges(kpisOut), actions: nextActions(readiness), funnel: await coachFunnel(tx, q.today, q.actor.role === "ceo" ? null : q.actor.memberId, q.now) },
   };
 }
 
-function twelveWeekPlan(readiness: { key: string; ok: boolean }[]) {
-  const ok = (k: string) => readiness.find((r) => r.key === k)?.ok ?? false;
-  return [
-    { week: "Week 0", title: "Baseline Lock", items: ["현재 견적 방식·처리시간 측정 (견적 요청 접수~발송)", "최근 3개월 원판 매입·사용량 집계", "제조조건·원가표 공장 확인 → 설정 v2 승인"], done: ok("BASELINE") && ok("CONFIG") && ok("COST") },
-    { week: "Week 1~4", title: "도입·첫 Proof Event", items: ["모든 견적을 시스템으로 계산·발송", "생산계획을 배치 엔진으로 확정·재단 실적 기록", "AX Owner 주간 점검"], done: ok("LIVE_DATA") && ok("OWNER") },
-    { week: "Week 5~8", title: "Business Lift", items: ["KPI-1 원판 사용원가 표본 10건 이상", "KPI-2 결정 견적 20건 이상", "통합 생산 적용 사례 기록"], done: ok("SAMPLE") },
-    { week: "Week 9~12", title: "Enterprise Value / Judge Pack", items: ["예상-실제 원가 정산 5건 이상 → 원가 보정 1회", "Proof Event 묶음 보고서", "정부·투자자용 Story 분리 작성"], done: ok("CLOSEOUT") },
-  ];
+/**
+ * AX 코치 추천 추적: 노출 → 채택 → 실행 → 결과 (같은 추천 ID로 이어서 센다 · 단계끼리 합산하지 않음)
+ * 7일·14일 결과: 실행한 지 7일(14일)이 지난 추천 중 결과가 확인된 비율
+ */
+export async function coachFunnel(tx: Tx, today: string, memberId: string | null, now: Date, days = 28) {
+  const from = addDays(today, -(days - 1));
+  const rows = await tx.query<{ status: string; adopted_at: Date | string | null; verified_at: Date | string | null; result_status: string | null; kind: string; dismissed_reason: string }>(
+    `select status, adopted_at, verified_at, result_status, kind, dismissed_reason from coach_missions where day between $1 and $2 and ($3::text is null or member_id = $3)`,
+    [from, today, memberId],
+  );
+  const age = (t: Date | string | null) => (t ? (now.getTime() - new Date(t).getTime()) / 86_400_000 : -1);
+  const executed = rows.filter((r) => r.status === "VERIFIED");
+  const withRule = executed.filter((r) => RESULT_RULES[r.kind]);
+  const after = (d: number) => {
+    const xs = withRule.filter((r) => age(r.verified_at) >= d);
+    const known = xs.filter((r) => r.result_status === "SUCCESS" || r.result_status === "FAILURE");
+    return { eligible: xs.length, known: known.length, success: known.filter((r) => r.result_status === "SUCCESS").length };
+  };
+  const reasons = new Map<string, number>();
+  for (const r of rows.filter((x) => x.status === "EXPIRED" || x.status === "DISMISSED")) reasons.set(r.dismissed_reason || "사유 없음", (reasons.get(r.dismissed_reason || "사유 없음") ?? 0) + 1);
+  return {
+    from,
+    to: today,
+    windowDays: RESULT_WINDOW_DAYS,
+    shown: rows.length,
+    adopted: rows.filter((r) => r.adopted_at || r.status === "VERIFIED").length,
+    executed: executed.length,
+    result: {
+      success: executed.filter((r) => r.result_status === "SUCCESS").length,
+      failure: executed.filter((r) => r.result_status === "FAILURE").length,
+      pending: executed.filter((r) => r.result_status === "PENDING").length,
+      noResult: executed.filter((r) => r.result_status === "NO_RESULT").length,
+      notApplicable: executed.filter((r) => r.result_status === "NOT_APPLICABLE").length,
+    },
+    d7: after(7),
+    d14: after(14),
+    notDone: [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, n]) => ({ reason, n })),
+  };
 }
 
 export const coachToday = query({ name: "coach.today", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (q) => {
-  const missions = await q.tx.query(`select id, kind, target_type, target_id, case_no, title, reason, expected_effect, route, verify_event, status, shown_at, adopted_at, verified_at, dismissed_reason from coach_missions where member_id = $1 and day = $2 order by shown_at`, [q.actor.memberId, q.today]);
+  const missions = await q.tx.query(`select id, kind, target_type, target_id, case_no, title, reason, expected_effect, route, verify_event, status, shown_at, adopted_at, verified_at, dismissed_reason, result_status, result_note, result_at from coach_missions where member_id = $1 and day = $2 order by shown_at`, [q.actor.memberId, q.today]);
   return { missions };
 });
 
@@ -213,7 +248,7 @@ export const coachReport = query({ name: "coach.report", roles: ["ceo", "office"
   const member = q.actor.role === "ceo" ? (a.memberId ?? null) : q.actor.memberId;
   const from = addDays(q.today, -(a.days - 1));
   const rows = await q.tx.query<{ member_id: string; name: string; status: string; n: number }>(`select cm.member_id, m.name, cm.status, count(*)::int as n from coach_missions cm join members m on m.id = cm.member_id where cm.day between $1 and $2 and ($3::text is null or cm.member_id = $3) group by 1,2,3`, [from, q.today, member]);
-  const list = await q.tx.query(`select cm.id, cm.day, cm.kind, cm.title, cm.status, cm.reason, cm.verified_at, cm.verify_event_seq, cm.dismissed_reason, m.name as member_name, de.type as verify_type from coach_missions cm join members m on m.id = cm.member_id left join domain_events de on de.seq = cm.verify_event_seq where cm.day between $1 and $2 and ($3::text is null or cm.member_id = $3) order by cm.day desc, cm.shown_at desc limit 200`, [from, q.today, member]);
+  const list = await q.tx.query(`select cm.id, cm.day, cm.kind, cm.title, cm.status, cm.reason, cm.verified_at, cm.verify_event_seq, cm.dismissed_reason, cm.result_status, cm.result_note, cm.result_at, m.name as member_name, de.type as verify_type from coach_missions cm join members m on m.id = cm.member_id left join domain_events de on de.seq = cm.verify_event_seq where cm.day between $1 and $2 and ($3::text is null or cm.member_id = $3) order by cm.day desc, cm.shown_at desc limit 200`, [from, q.today, member]);
   const byMember = new Map<string, { name: string; shown: number; adopted: number; verified: number; expired: number; dismissed: number }>();
   for (const r of rows) {
     const m = byMember.get(r.member_id) ?? { name: r.name, shown: 0, adopted: 0, verified: 0, expired: 0, dismissed: 0 };
@@ -227,5 +262,5 @@ export const coachReport = query({ name: "coach.report", roles: ["ceo", "office"
     if (r.status === "DISMISSED") m.dismissed += r.n;
     byMember.set(r.member_id, m);
   }
-  return { from, to: q.today, days: a.days, members: [...byMember.entries()].map(([id, m]) => ({ id, ...m, adoptRate: m.shown ? m.adopted / m.shown : 0, verifyRate: m.shown ? m.verified / m.shown : 0 })), list };
+  return { from, to: q.today, days: a.days, members: [...byMember.entries()].map(([id, m]) => ({ id, ...m, adoptRate: m.shown ? m.adopted / m.shown : 0, verifyRate: m.shown ? m.verified / m.shown : 0 })), list, funnel: await coachFunnel(q.tx, q.today, member, q.now, a.days) };
 });

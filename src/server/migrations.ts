@@ -895,6 +895,39 @@ alter table order_lines drop constraint if exists order_lines_qty_nonneg;
 alter table order_lines add constraint order_lines_qty_nonneg check (cut_qty >= 0 and tempered_qty >= 0 and laminated_qty >= 0 and passed_qty >= 0 and failed_qty >= 0 and shipped_qty >= 0 and shipped_qty <= qty)
 `,
   },
+  {
+    // v5.0 §7 추적성: 업무 이벤트에 명령 이름·요청 번호, Proof Event에 대상·명령·연결 ID·결과 판정,
+    // AX 코치 추천에 결과 단계(노출 → 채택 → 실행 → 결과)
+    name: "008_proof_trace",
+    sql: `
+alter table domain_events add column if not exists command text;
+alter table domain_events add column if not exists command_id text;
+alter table proof_events add column if not exists entity_type text;
+alter table proof_events add column if not exists entity_id text;
+alter table proof_events add column if not exists command_id text;
+alter table proof_events add column if not exists correlation_id text;
+alter table proof_events add column if not exists outcome text not null default 'PENDING';
+alter table proof_events add column if not exists result_event_seq bigint;
+alter table proof_events drop constraint if exists proof_events_outcome_check;
+alter table proof_events add constraint proof_events_outcome_check check (outcome in ('PENDING','SUCCESS','PARTIAL','FAILURE','RECORDED','CANCELLED'));
+update proof_events p set entity_type = e.entity_type, entity_id = e.entity_id from domain_events e where e.seq = p.source_event_seq and p.entity_id is null;
+update proof_events set correlation_id = case_no where correlation_id is null;
+update proof_events set outcome = case
+  when evidence_class = 'CANCELLED' then 'CANCELLED'
+  when status = 'OPEN' then 'PENDING'
+  when event_type = 'QUOTE_DECISION' then case when coalesce((kpi->>'won')::boolean, false) then 'SUCCESS' else 'FAILURE' end
+  when event_type = 'NESTING_PLAN' then case when coalesce((kpi->>'extraSheets')::numeric, 0) > 0 then 'PARTIAL' else 'SUCCESS' end
+  else 'RECORDED' end
+where outcome = 'PENDING';
+alter table coach_missions add column if not exists result_status text;
+alter table coach_missions drop constraint if exists coach_missions_result_check;
+alter table coach_missions add constraint coach_missions_result_check check (result_status is null or result_status in ('PENDING','SUCCESS','FAILURE','NO_RESULT','NOT_APPLICABLE'));
+alter table coach_missions add column if not exists result_at timestamptz;
+alter table coach_missions add column if not exists result_note text not null default '';
+alter table coach_missions add column if not exists result_event_seq bigint;
+create index if not exists proof_events_corr on proof_events(company_id, correlation_id)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1119,7 +1152,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v7";
+export const SECURITY_VERSION = "security_v8";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

@@ -30,7 +30,7 @@ const TOUR: Step[] = [
   { route: "/ax", target: "today-insights", title: "근거가 붙은 제안", body: "모든 제안에는 판단 근거(규칙·통계·최적화 결과)를 함께 적었습니다. 학습된 AI 모델이 아니라 규칙과 계산 결과입니다." },
   { route: "/ax/quotes", target: "quote-list", title: "견적 요청 → 자동 계산", body: "거래처 포털·전화·이메일로 들어온 요청이 같은 목록에 모입니다. 접수 즉시 제조가능성·원가·납기·통합 생산을 계산해 둡니다." },
   { route: "/ax/optimize", target: "lab-compare", title: "같은 조건으로 비교", body: "같은 조각·같은 원판·같은 칼날 두께로 일반 방식(선반형)과 최적화 배치를 나란히 계산합니다. 배치 결과는 겹침·범위·회전 규칙을 자동 검증합니다." },
-  { route: "/ax/evidence", target: "evidence-readiness", title: "성과는 실측으로만", body: "Baseline이 없으면 개선율을 표시하지 않습니다. 데모·연습 기록은 실증 표본에서 제외됩니다." },
+  { route: "/ax/evidence?tab=summary", target: "evidence-readiness", title: "성과는 실측으로만", body: "Baseline이 없으면 개선율을 표시하지 않습니다. 데모·연습 기록은 실증 표본에서 제외됩니다." },
   { route: "/ax", target: "device-switch", title: "PC · Mobile · PC+Mobile", body: "같은 로그인·같은 데이터로 실제 390px 모바일 화면을 옆에 띄웁니다. 한쪽에서 저장하면 다른 쪽도 갱신됩니다." },
 ];
 
@@ -45,7 +45,7 @@ const PRESENT: Step[] = [
   { route: "/ax/finance", target: "finance-flow", title: "8. 출하 · 청구 · 입금", body: "출하·인수·청구·입금은 서로 다른 상태로 관리합니다. 출하했지만 청구하지 않은 건, 기한이 지난 미수금이 따로 보입니다." },
   { route: "/ax/profit", target: "profit-closeout", title: "9. 예상 원가 vs 실제 원가", body: "주문이 끝나면 견적 때 예상한 원가와 실제 사용 원판·공정·재작업·운송비를 비교합니다. 5건 이상 쌓이면 원가 설정 보정을 제안합니다(대표 승인 필요)." },
   { route: "/ax/coach", target: "coach-missions", title: "10. AX 코치", body: "하루 최대 3개 미션. 실제 업무 이벤트(예: 견적 발송)가 본인 계정으로 기록될 때만 '검증 완료'가 됩니다." },
-  { route: "/ax/evidence", target: "evidence-proofs", title: "11. Proof Event", body: "모든 판단·실행·결과가 사건번호별로 연결된 증거로 쌓입니다. 이 데모의 증거는 모두 DEMO로 표시되며 실증 성과로 쓸 수 없습니다." },
+  { route: "/ax/evidence?tab=basis", target: "evidence-proofs", title: "11. Proof Event", body: "모든 판단·실행·결과가 사건번호별로 연결된 증거로 쌓입니다. 이 데모의 증거는 모두 DEMO로 표시되며 실증 성과로 쓸 수 없습니다." },
 ];
 
 export function Tour() {

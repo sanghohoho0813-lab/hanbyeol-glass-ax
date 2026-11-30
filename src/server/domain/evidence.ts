@@ -3,13 +3,17 @@
  *
  * Proof Event: 업무 이벤트(domain_events)에서 자동으로 만든다 — "완료 버튼"이 아니라 실제 업무 이벤트가 근거.
  *   Trigger → Decision(근거·방법) → Human Approval → Action → Result → KPI Delta → Data Source → User/Time
- * AX Coach: 사용자별 오늘 할 일 최대 3개. 노출(SHOWN) → 채택(ADOPTED: 바로 이동) → 검증(VERIFIED: 정해진 업무 이벤트 발생).
+ * AX Coach: 사용자별 오늘 할 일 최대 3개. 노출(SHOWN) → 채택(ADOPTED: 바로 이동) → 실행(VERIFIED: 정해진 업무 이벤트 발생)
+ *   → 결과(result_status: 실행 뒤 14일 안의 결과 이벤트 — 수주·입금·재요청·약속일 안 전량 출하).
  *   다른 사람이 처리했거나 대상이 사라지면 만료(EXPIRED). 완료 버튼으로는 VERIFIED가 되지 않는다.
+ * 추적 필드(v5.0 §7): 대상(entity) · 명령 요청 번호(commandId) · 연결 ID(correlationId = 사건번호/계획번호) · 결과 판정(outcome)
  * 거래처 역할은 실증·코치 표에 접근할 수 없으므로, 거래처가 만든 이벤트는 내부 사용자의 다음 명령(또는 동기화 명령)에서 처리한다.
  */
 import type { DataClass, EvidenceClass } from "@/lib/shared/roles";
 import { v } from "@/lib/shared/v";
-import { addDays, calendarDaysBetween } from "@/lib/engine/calendar";
+import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar";
+import { PILOT_DEFAULTS, RESULT_RULES, RESULT_WINDOW_DAYS, pilotOf } from "@/lib/engine/pilot";
+import { AppError } from "@/lib/shared/errors";
 import { elevated } from "../context";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
@@ -26,6 +30,8 @@ interface EventRow {
   payload: Record<string, unknown>;
   data_class: DataClass;
   created_at: Date | string;
+  command?: string | null;
+  command_id?: string | null;
 }
 
 export function evidenceClassOf(dc: DataClass, confirmed: boolean): EvidenceClass {
@@ -54,11 +60,13 @@ async function memberName(tx: Tx, id: string | null): Promise<string> {
 export async function syncEvidence(tx: Tx, companyId: string, now: Date) {
   const from = await lastSeq(tx, companyId);
   const events = await tx.query<EventRow>(`select * from domain_events where seq > $1 order by seq limit 500`, [from]);
-  if (!events.length) return 0;
   for (const e of events) {
     await proofFromEvent(tx, companyId, e, now);
     await verifyMissions(tx, e, now);
+    await resolveMissionResults(tx, e);
   }
+  await closeMissionResults(tx, now);
+  if (!events.length) return 0;
   const last = events[events.length - 1].seq;
   await tx.query(`insert into counters (company_id, key, value) values ($1, $2, $3) on conflict (company_id, key) do update set value = greatest(counters.value, excluded.value)`, [companyId, PROOF_KEY, last]);
   return events.length;
@@ -66,7 +74,9 @@ export async function syncEvidence(tx: Tx, companyId: string, now: Date) {
 
 async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date) {
   const p = e.payload ?? {};
-  const base = { company_id: companyId, case_no: e.case_no, user_id: e.actor_member_id, source_event_seq: e.seq, created_at: new Date(e.created_at) };
+  const base = { company_id: companyId, case_no: e.case_no, user_id: e.actor_member_id, source_event_seq: e.seq, created_at: new Date(e.created_at), entity_type: e.entity_type, entity_id: e.entity_id, command_id: e.command_id ?? null, correlation_id: e.case_no };
+  const settle = (id: string, result: string, outcome: string, kpi: Record<string, unknown>, cls: string) =>
+    tx.query(`update proof_events set result = $2, status = 'RESULT_CONFIRMED', result_confirmed_at = $3, kpi = kpi || $4::jsonb, evidence_class = $5, outcome = $6, result_event_seq = $7 where id = $1`, [id, result, new Date(e.created_at).toISOString(), JSON.stringify(kpi), cls, outcome, e.seq]);
   switch (e.type) {
     case "QUOTE_SENT": {
       const q = (await tx.query<{ supply_amount: number; approved_by: string | null; rfq_created: Date | string; verdict: string; est_cost: number; est_margin_rate: number; result: { decision: { reasons: { text: string; level: string }[] } } }>(
@@ -98,7 +108,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       const pr = await openProof(tx, "QUOTE_DECISION", e.case_no);
       if (!pr) return;
       const result = e.type === "ORDER_CONFIRMED" ? `수주 확정 ${Number(p.supply ?? 0).toLocaleString()}원` : e.type === "QUOTE_REJECTED" ? `미수주 (거래처 거절: ${String(p.reason ?? "")})` : "미수주 (유효기간 만료)";
-      await tx.query(`update proof_events set result = $2, status = 'RESULT_CONFIRMED', result_confirmed_at = $3, kpi = kpi || $4::jsonb, evidence_class = $5 where id = $1`, [pr.id, result, new Date(e.created_at).toISOString(), JSON.stringify({ won: e.type === "ORDER_CONFIRMED" }), evidenceClassOf(e.data_class, true)]);
+      await settle(pr.id, result, e.type === "ORDER_CONFIRMED" ? "SUCCESS" : "FAILURE", { won: e.type === "ORDER_CONFIRMED" }, evidenceClassOf(e.data_class, true));
       return;
     }
     case "PLAN_BUILT": {
@@ -109,6 +119,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         id: newId("prf"),
         ...base,
         case_no: String(p.planNo ?? ""),
+        correlation_id: String(p.planNo ?? ""),
         event_type: "NESTING_PLAN",
         trigger: `생산계획 ${String(p.planNo)} (${(p.orders as string[] | undefined)?.length ?? 0}개 주문)`,
         decision: `최적화 배치 원판 ${sheets}장 (같은 조각·같은 조건 일반 방식 계산 ${baseSheets}장) · 잔재 ${Number(p.remnantsUsed ?? 0)}장 사용`,
@@ -125,13 +136,14 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
     case "CUT_DONE": {
       const pr = await openProof(tx, "NESTING_PLAN", String(p.planNo ?? ""));
       if (!pr) return;
-      await tx.query(`update proof_events set result = $2, status = 'RESULT_CONFIRMED', result_confirmed_at = $3, kpi = kpi || $4::jsonb, evidence_class = $5 where id = $1`, [
+      // 계획대로 소비했으면 SUCCESS, 원판을 추가로 썼으면 PARTIAL (계획과 실제가 달랐음)
+      await settle(
         pr.id,
         `재단 완료 · 실제 소비 원판 ${Number(p.actualSheets ?? 0)}장 (계획 ${Number(p.plannedSheets ?? 0)}장${Number(p.extraSheets ?? 0) ? `, 추가 ${p.extraSheets}장` : ""}) · 잔재 ${Number(p.remnantsCreated ?? 0)}장 생성`,
-        new Date(e.created_at).toISOString(),
-        JSON.stringify({ actualSheets: p.actualSheets, extraSheets: p.extraSheets }),
+        Number(p.extraSheets ?? 0) > 0 ? "PARTIAL" : "SUCCESS",
+        { actualSheets: p.actualSheets, extraSheets: p.extraSheets },
         evidenceClassOf(e.data_class, true),
-      ]);
+      );
       return;
     }
     case "DEFECT_FOUND": {
@@ -162,8 +174,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       const act = done.reduce((s, x) => s + (x.actual_cost ?? x.est_cost), 0);
       const result = `재작업 종료 · 완료 ${done.reduce((s, x) => s + x.qty, 0)}장${rows.length > done.length ? ` · 취소 ${rows.length - done.length}건` : ""} · 비용 ${act.toLocaleString()}원 (예상 ${est.toLocaleString()}원${done.some((x) => x.actual_cost === null) ? ", 일부 실제 비용 미기록" : ""})`;
       const open = await tx.query<{ id: string }>(`select id from proof_events where event_type = 'QUALITY_REWORK' and case_no is not distinct from $1 and status = 'OPEN'`, [e.case_no]);
-      for (const pr of open)
-        await tx.query(`update proof_events set result = $2, status = 'RESULT_CONFIRMED', result_confirmed_at = $3, kpi = kpi || $4::jsonb, evidence_class = $5 where id = $1`, [pr.id, result, new Date(e.created_at).toISOString(), JSON.stringify({ reworkEstCost: est, reworkActualCost: act }), evidenceClassOf(e.data_class, true)]);
+      for (const pr of open) await settle(pr.id, result, rows.length > done.length ? "PARTIAL" : "SUCCESS", { reworkEstCost: est, reworkActualCost: act }, evidenceClassOf(e.data_class, true));
       return;
     }
     case "ORDER_CLOSED":
@@ -179,7 +190,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         action: "원가 정산",
         result: `실제원가 ${act.toLocaleString()}원 · 차이 ${(act - est >= 0 ? "+" : "") + (act - est).toLocaleString()}원 (${est ? (((act - est) / est) * 100).toFixed(1) : "-"}%)${Number(p.missing ?? 0) ? ` · 미기록 항목 ${p.missing}개` : ""}`,
       };
-      if (pr) await tx.query(`update proof_events set result = $2, kpi = $3 where id = $1`, [pr.id, row.result, JSON.stringify({ estCost: est, actualCost: act })]);
+      if (pr) await tx.query(`update proof_events set result = $2, kpi = $3, result_event_seq = $4 where id = $1`, [pr.id, row.result, JSON.stringify({ estCost: est, actualCost: act }), e.seq]);
       else
         await insertRow(tx, "proof_events", {
           id: newId("prf"),
@@ -192,6 +203,9 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
           evidence_class: evidenceClassOf(e.data_class, true),
           status: "RESULT_CONFIRMED",
           result_confirmed_at: new Date(e.created_at),
+          // 원가 정산은 성공·실패가 아니라 사실 기록 (예상-실제 차이)
+          outcome: "RECORDED",
+          result_event_seq: e.seq,
         });
       return;
     }
@@ -213,8 +227,17 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       });
       return;
     }
+    case "SHIPMENT_DISPATCHED": {
+      // 긴급 재계획의 결과: 그 주문이 전량 출하된 날이 약속일 안인가
+      if (p.orderStatus !== "SHIPPED" || !e.case_no) return;
+      const pr = await openProof(tx, "RUSH_REPLAN", e.case_no);
+      if (!pr) return;
+      const ot = await onTimeOf(tx, e.case_no, e.created_at);
+      await settle(pr.id, `전량 출하 ${ot.shipDay} · 약속 출하일 ${ot.promised ?? "-"} → ${ot.ok ? "약속일 준수" : "약속일 지남"}`, ot.ok ? "SUCCESS" : "FAILURE", { onTime: ot.ok }, evidenceClassOf(e.data_class, true));
+      return;
+    }
     case "ORDER_CANCELLED": {
-      await tx.query(`update proof_events set evidence_class = 'CANCELLED' where case_no = $1 and status = 'OPEN'`, [e.case_no]);
+      await tx.query(`update proof_events set evidence_class = 'CANCELLED', outcome = 'CANCELLED', result_event_seq = $2 where case_no = $1 and status = 'OPEN'`, [e.case_no, e.seq]);
       return;
     }
   }
@@ -248,10 +271,67 @@ async function verifyMissions(tx: Tx, e: EventRow, now: Date) {
   const open = await tx.query<{ id: string; member_id: string; verify_event: string; target_id: string }>(`select id, member_id, verify_event, target_id from coach_missions where status in ('SHOWN','ADOPTED') and target_id = any($1)`, [[...targets]]);
   for (const m of open) {
     if (!m.verify_event.split("|").includes(e.type)) continue;
-    if (m.member_id === e.actor_member_id) await tx.query(`update coach_missions set status = 'VERIFIED', verified_at = $2, verify_event_seq = $3 where id = $1`, [m.id, new Date(e.created_at).toISOString(), e.seq]);
+    if (m.member_id === e.actor_member_id)
+      await tx.query(`update coach_missions set status = 'VERIFIED', verified_at = $2, verify_event_seq = $3, result_status = case when kind = any($4) then 'PENDING' else 'NOT_APPLICABLE' end where id = $1`, [m.id, new Date(e.created_at).toISOString(), e.seq, Object.keys(RESULT_RULES)]);
     else await tx.query(`update coach_missions set status = 'EXPIRED', dismissed_reason = $2 where id = $1`, [m.id, e.actor_role === "customer" ? "거래처가 먼저 처리" : "다른 담당자가 처리"]);
   }
   void now;
+}
+
+/** 주문(사건번호)의 약속 출하일과 이벤트 날짜(서울) 비교 */
+async function onTimeOf(tx: Tx, caseNo: string, at: Date | string): Promise<{ ok: boolean; promised: string | null; shipDay: string }> {
+  const o = (await tx.query<{ promised_date: string | null }>(`select promised_date from orders where case_no = $1 limit 1`, [caseNo]))[0];
+  const shipDay = todaySeoul(new Date(at));
+  const promised = o?.promised_date ?? null;
+  return { ok: !!promised && shipDay <= promised, promised, shipDay };
+}
+
+const RESULT_NOTE: Record<string, string> = {
+  ORDER_CONFIRMED: "수주 확정",
+  QUOTE_REJECTED: "거래처 거절 (미수주)",
+  QUOTE_EXPIRED: "유효기간 만료 (미수주)",
+  RFQ_SUBMITTED: "거래처 재요청 접수",
+  PAYMENT_RECORDED: "입금 기록",
+  INVOICE_VOIDED: "청구 취소",
+};
+
+/** 실행(VERIFIED)된 추천의 결과: 실행 뒤에 생긴 결과 이벤트만 인정 (같은 사건번호 또는 같은 대상) */
+async function resolveMissionResults(tx: Tx, e: EventRow) {
+  const shippedAll = e.type === "SHIPMENT_DISPATCHED" && e.payload?.orderStatus === "SHIPPED";
+  const kinds = Object.entries(RESULT_RULES)
+    .filter(([, r]) => r.success.includes(e.type) || r.failure.includes(e.type) || (r.onTime && shippedAll))
+    .map(([k]) => k);
+  if (!kinds.length) return;
+  const ids = [e.customer_id, e.entity_id].filter((x): x is string => !!x);
+  const rows = await tx.query<{ id: string; kind: string; case_no: string | null; target_id: string; verified_at: Date | string }>(
+    `select id, kind, case_no, target_id, verified_at from coach_missions where status = 'VERIFIED' and result_status = 'PENDING' and kind = any($1) and ((case_no is not null and case_no = $2) or target_id = any($3))`,
+    [kinds, e.case_no, ids],
+  );
+  for (const m of rows) {
+    const rule = RESULT_RULES[m.kind];
+    if (rule.match === "case" ? !e.case_no || m.case_no !== e.case_no : !ids.includes(m.target_id)) continue;
+    if (new Date(e.created_at).getTime() < new Date(m.verified_at).getTime()) continue;
+    let status: "SUCCESS" | "FAILURE";
+    let note: string;
+    if (rule.onTime) {
+      const ot = await onTimeOf(tx, e.case_no!, e.created_at);
+      status = ot.ok ? "SUCCESS" : "FAILURE";
+      note = `전량 출하 ${ot.shipDay} · 약속 ${ot.promised ?? "-"}${ot.ok ? "" : " (지남)"}`;
+    } else {
+      status = rule.success.includes(e.type) ? "SUCCESS" : "FAILURE";
+      note = RESULT_NOTE[e.type] ?? e.type;
+    }
+    await tx.query(`update coach_missions set result_status = $2, result_at = $3, result_note = $4, result_event_seq = $5 where id = $1`, [m.id, status, new Date(e.created_at).toISOString(), note, e.seq]);
+  }
+}
+
+/** 결과 판정 기간이 지난 추천은 '결과 없음' · 이전 버전에서 실행된 추천은 결과 단계 채움 */
+async function closeMissionResults(tx: Tx, now: Date) {
+  await tx.query(`update coach_missions set result_status = case when kind = any($1) then 'PENDING' else 'NOT_APPLICABLE' end where status = 'VERIFIED' and result_status is null`, [Object.keys(RESULT_RULES)]);
+  await tx.query(
+    `update coach_missions set result_status = 'NO_RESULT', result_at = $1, result_note = $2 where status = 'VERIFIED' and result_status = 'PENDING' and verified_at < $1::timestamptz - make_interval(days => $3)`,
+    [now.toISOString(), `실행 뒤 ${RESULT_WINDOW_DAYS}일 안에 결과 이벤트 없음`, RESULT_WINDOW_DAYS],
+  );
 }
 
 /** 서울 시각 HH:mm (오늘이 아니면 MM-DD HH:mm) */
@@ -393,6 +473,30 @@ export const adoptMission = command({ name: "coach.adopt", roles: ["ceo", "offic
 export const dismissMission = command({ name: "coach.dismiss", roles: ["ceo", "office", "production"], args: v.obj({ missionId: v.id("msn_"), reason: v.str({ min: 1, max: 200, label: "사유" }) }) }).run(async (cx, a) => {
   await cx.tx.query(`update coach_missions set status = 'DISMISSED', dismissed_reason = $3 where id = $1 and member_id = $2 and status in ('SHOWN','ADOPTED')`, [a.missionId, cx.actor.memberId, a.reason]);
   return { ok: true };
+});
+
+/** 12주 실증 파일럿 조건 (대표) — 저장하면 '현장 합의됨'으로 표시. 저장 전에는 데모 기본값(가설) */
+export const updatePilot = command({
+  name: "pilot.update",
+  roles: ["ceo"],
+  args: v.obj({
+    startDate: v.opt(v.date()),
+    owner: v.str({ min: 1, max: 40, label: "파일럿 담당자" }),
+    scope: v.str({ min: 4, max: 300, label: "대상 업무" }),
+    targetCount: v.int({ min: 1, max: 10_000, label: "대상 수" }),
+    exclusions: v.str({ min: 2, max: 300, label: "제외 조건" }),
+    stopCriteria: v.str({ min: 4, max: 300, label: "중단 기준" }),
+    cadence: v.str({ min: 2, max: 120, label: "측정 주기" }),
+  }),
+}).run(async (cx, a) => {
+  const c = (await cx.tx.query<{ settings: Record<string, unknown> }>(`select settings from companies where id = $1 for update`, [cx.actor.companyId]))[0];
+  if (!c) throw new AppError("NOT_FOUND", "회사를 찾을 수 없습니다.");
+  const before = pilotOf(c.settings.pilot ?? PILOT_DEFAULTS);
+  const pilot = { ...a, startDate: a.startDate ?? null, agreed: true };
+  await cx.tx.query(`update companies set settings = $2, updated_at = now() where id = $1`, [cx.actor.companyId, JSON.stringify({ ...c.settings, pilot })]);
+  await cx.audit("company", cx.actor.companyId, { pilot: before }, { pilot });
+  await cx.emit({ type: "PILOT_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: { startDate: pilot.startDate, targetCount: pilot.targetCount } });
+  return { pilot };
 });
 
 export const syncNow = command({ name: "evidence.sync", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => ({ processed: await elevated(cx.tx, () => syncEvidence(cx.tx, cx.actor.companyId, cx.now)) }));

@@ -119,8 +119,9 @@ export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, 
       events: [],
       command: def.name,
       async emit(e) {
-        const params = [actor.companyId, e.type, e.caseNo ?? null, e.entityType, e.entityId, actor.memberId, actor.role, e.customerId ?? null, JSON.stringify(e.payload ?? {}), cx.dataClass, now.toISOString()];
-        const sql = `insert into domain_events (company_id, type, case_no, entity_type, entity_id, actor_member_id, actor_role, customer_id, payload, data_class, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`;
+        // 명령 이름·요청 번호(멱등키)를 함께 남겨 Proof Event·감사 기록과 같은 요청으로 이어 볼 수 있게 한다
+        const params = [actor.companyId, e.type, e.caseNo ?? null, e.entityType, e.entityId, actor.memberId, actor.role, e.customerId ?? null, JSON.stringify(e.payload ?? {}), cx.dataClass, now.toISOString(), def.name, meta.idemKey];
+        const sql = `insert into domain_events (company_id, type, case_no, entity_type, entity_id, actor_member_id, actor_role, customer_id, payload, data_class, created_at, command, command_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`;
         let seq = 0;
         // 거래처 역할은 업무 이벤트를 읽을 수 없으므로(RLS) RETURNING 없이 추가만 한다
         if (actor.role === "customer") await tx.query(sql, params);

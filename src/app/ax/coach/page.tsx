@@ -29,11 +29,14 @@ interface Mission {
   verified_at: string | null;
   dismissed_reason: string | null;
 }
+const RESULT: Record<string, [string, "ok" | "bad" | "neutral" | "info"]> = { PENDING: ["대기", "info"], SUCCESS: ["성공", "ok"], FAILURE: ["실패", "bad"], NO_RESULT: ["14일 안 결과 없음", "neutral"] };
+
 interface Report {
   from: string;
   to: string;
   members: { id: string; name: string; shown: number; adopted: number; verified: number; expired: number; dismissed: number; adoptRate: number; verifyRate: number }[];
-  list: { id: string; day: string; kind: string; title: string; status: string; reason: string; verified_at: string | null; dismissed_reason: string | null; member_name: string; verify_type: string | null }[];
+  list: { id: string; day: string; kind: string; title: string; status: string; reason: string; verified_at: string | null; dismissed_reason: string | null; member_name: string; verify_type: string | null; result_status: string | null; result_note: string }[];
+  funnel: { shown: number; adopted: number; executed: number; windowDays: number; result: { success: number; failure: number; pending: number; noResult: number; notApplicable: number }; d7: { eligible: number; known: number; success: number }; d14: { eligible: number; known: number; success: number }; notDone: { reason: string; n: number }[] };
 }
 
 export default function CoachPage() {
@@ -101,10 +104,17 @@ export default function CoachPage() {
             }
           </Q>
         </Card>
-        <Section title="코치 실행 기록" sub="제안 → 시작 → 검증(실제 업무 이벤트) 비율. 다른 사람이 처리했거나 대상이 사라지면 '만료'." right={<Tabs value={days} onChange={setDays} items={[{ id: "7", label: "7일" }, { id: "14", label: "14일" }, { id: "30", label: "30일" }]} />}>
+        <Section title="코치 실행 기록" sub="노출 → 채택 → 실행(실제 업무 이벤트) → 결과(실행 뒤 14일 안의 수주·입금·재요청·약속일 안 출하). 다른 사람이 처리했거나 대상이 사라지면 '만료'." right={<Tabs value={days} onChange={setDays} items={[{ id: "7", label: "7일" }, { id: "14", label: "14일" }, { id: "30", label: "30일" }]} />}>
           <Q q={report} rows={4}>
             {(r) => (
               <>
+                <p className="mb-3 rounded-xl bg-surface-2 px-3 py-2 text-[0.8rem] text-ink-2" data-testid="coach-funnel">
+                  노출 <b className="num">{r.funnel.shown}</b> → 채택 <b className="num">{r.funnel.adopted}</b> → 실행 <b className="num">{r.funnel.executed}</b> → 결과 성공 <b className="num text-ok">{r.funnel.result.success}</b> · 실패 <b className="num">{r.funnel.result.failure}</b> · 대기 {r.funnel.result.pending} · 결과 없음 {r.funnel.result.noResult} · 결과 판정 없음 {r.funnel.result.notApplicable}
+                  <span className="block text-[0.74rem] text-ink-3">
+                    실행 7일 지난 {r.funnel.d7.eligible}건 중 결과 확인 {r.funnel.d7.known}건 · 14일 지난 {r.funnel.d14.eligible}건 중 {r.funnel.d14.known}건
+                    {r.funnel.notDone.length > 0 && ` · 미완료 이유: ${r.funnel.notDone.map((x) => `${x.reason} ${x.n}`).join(", ")}`}
+                  </span>
+                </p>
                 {r.members.length === 0 ? (
                   <Empty title="기록이 없습니다." />
                 ) : (
@@ -143,6 +153,12 @@ export default function CoachPage() {
                       <span className="min-w-0">
                         <span className="num text-ink-3">{day(x.day)}</span> · {x.member_name} · {x.title}
                         {x.verify_type && <Badge tone="ok" className="ml-1">{EVENT_LABEL[x.verify_type] ?? x.verify_type}</Badge>}
+                        {x.result_status && RESULT[x.result_status] && (
+                          <Badge tone={RESULT[x.result_status][1]} className="ml-1" title={x.result_note || undefined}>
+                            결과: {RESULT[x.result_status][0]}
+                            {x.result_note ? ` · ${x.result_note}` : ""}
+                          </Badge>
+                        )}
                       </span>
                       <SB map={MISSION_STATUS} v={x.status} />
                     </li>

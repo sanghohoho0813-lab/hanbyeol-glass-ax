@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       const exp = await tx.query<{ id: string; case_no: string; customer_id: string; rfq_id: string }>(`update quotes set status = 'EXPIRED', version = version + 1, updated_at = now() where status in ('SENT','ACCEPTED') and valid_until < $1 returning id, case_no, customer_id, rfq_id`, [today]);
       for (const q of exp) {
         await tx.query(`update rfqs set status = 'EXPIRED', version = version + 1, updated_at = now() where id = $1 and status = 'QUOTED'`, [q.rfq_id]);
-        await tx.query(`insert into domain_events (company_id, type, case_no, entity_type, entity_id, actor_member_id, actor_role, customer_id, data_class) values ($1,'QUOTE_EXPIRED',$2,'quote',$3,'system:cron','office',$4,$5)`, [c.id, q.case_no, q.id, q.customer_id, actor.dataClass]);
+        await tx.query(`insert into domain_events (company_id, type, case_no, entity_type, entity_id, actor_member_id, actor_role, customer_id, data_class, command, command_id) values ($1,'QUOTE_EXPIRED',$2,'quote',$3,'system:cron','office',$4,$5,'cron.daily',$6)`, [c.id, q.case_no, q.id, q.customer_id, actor.dataClass, `cron-${q.id}`]);
       }
       const synced = await syncEvidence(tx, c.id, new Date());
       return { expired: exp.length, synced };

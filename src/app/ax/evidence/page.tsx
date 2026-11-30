@@ -1,11 +1,16 @@
 "use client";
 /**
- * 실증·성과 — 실증 준비 상태 · Money KPI 계약(정의·표본·제외) · Baseline · 12주 실증 계획 · Proof Event
+ * 실증·성과 (v5.0 §7) — 세 부분으로 나눈다
+ *   요약: 핵심 변화 최대 3개(숫자의 성격 표시) · 다음 행동 최대 3개 · 추천 추적(노출→채택→실행→결과)
+ *   측정 근거: KPI 값·계약(정의·표본·제외) · Proof Event(대상·명령·연결 ID·결과 판정) · CSV
+ *   설정·기준값: 실증 준비 상태 · Baseline · 파일럿 조건 · 12주 계획(W1~2 / W3~4 / W5~8 / W9~12)
  * 원칙: Baseline 없으면 개선율 없음 · 실측/업무 재현시험/시뮬레이션/목표값을 섞지 않음 · 데모·연습 기록은 실증 표본 아님
  */
-import { useState } from "react";
-import { CheckCircle2, Circle, Download, RefreshCw } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ArrowRight, CheckCircle2, Circle, Download, RefreshCw } from "lucide-react";
 import { KPI_CONTRACTS, type KpiValue } from "@/lib/engine/kpi";
+import { NATURE_LABEL, type PilotSettings, type PlanPhase, type SummaryChange, type ValueNature } from "@/lib/engine/pilot";
 import { EVIDENCE_LABEL, type EvidenceClass } from "@/lib/shared/roles";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
@@ -15,7 +20,7 @@ import { downloadCsv } from "@/lib/client/csv";
 import { KpiCard, Q, SB, Section } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { CmdForm } from "@/components/forms/CmdForm";
-import { Badge, Button, Card, Empty, Notice, PageHead, Select, cx, type Tone } from "@/components/ui/ui";
+import { Badge, Button, Card, Empty, LinkButton, Notice, PageHead, Select, Tabs, cx, type Tone } from "@/components/ui/ui";
 
 interface Proof {
   id: string;
@@ -32,8 +37,27 @@ interface Proof {
   data_source: string;
   evidence_class: EvidenceClass;
   status: string;
+  outcome: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  command_id: string | null;
+  correlation_id: string | null;
+  source_event_seq: number | null;
+  result_event_seq: number | null;
   created_at: string;
   result_confirmed_at: string | null;
+}
+interface Funnel {
+  from: string;
+  to: string;
+  windowDays: number;
+  shown: number;
+  adopted: number;
+  executed: number;
+  result: { success: number; failure: number; pending: number; noResult: number; notApplicable: number };
+  d7: { eligible: number; known: number; success: number };
+  d14: { eligible: number; known: number; success: number };
+  notDone: { reason: string; n: number }[];
 }
 interface ED {
   sampleClass: string;
@@ -43,13 +67,36 @@ interface ED {
   baselines: { kpi_key: string; period_from: string; period_to: string; value: number; sample_n: number; method: string; source: string; data_class: string; created_at: string }[];
   readiness: { key: string; label: string; ok: boolean; note: string }[];
   kpis: KpiValue[];
-  plan: { week: string; title: string; items: string[]; done: boolean }[];
+  pilot: PilotSettings;
+  plan: { week: number | null; phases: PlanPhase[] };
+  summary: { changes: SummaryChange[]; actions: { key: string; title: string; route: string; note: string }[]; funnel: Funnel };
 }
+
+type TabId = "summary" | "basis" | "setup";
+const TAB_IDS: TabId[] = ["summary", "basis", "setup"];
 
 const TYPE_LABEL: Record<string, string> = { QUOTE_DECISION: "견적 판단", NESTING_PLAN: "원판 배치 계획", QUALITY_REWORK: "품질·재작업", COST_VARIANCE: "원가 정산", RUSH_REPLAN: "긴급 재계획" };
 const CLASS_TONE: Record<string, Tone> = { LIVE_VERIFIED: "ok", LIVE: "info", DEMO: "warn", TEST: "neutral", PRACTICE: "neutral", MIGRATED: "neutral", SIMULATION: "theme", REPLAY_TEST: "theme", CANCELLED: "neutral", UNKNOWN: "neutral" };
+const OUTCOME: Record<string, [string, Tone]> = { PENDING: ["결과 대기", "neutral"], SUCCESS: ["성공", "ok"], PARTIAL: ["부분 (계획과 차이)", "warn"], FAILURE: ["실패", "bad"], RECORDED: ["사실 기록", "info"], CANCELLED: ["취소", "neutral"] };
+const NATURE_TONE: Record<ValueNature, Tone> = { ACTUAL: "ok", EARLY: "info", DEMO: "warn", NONE: "neutral" };
+const PHASE_STATE: Record<PlanPhase["state"], [string, Tone]> = { DONE: ["종료 조건 충족", "ok"], CURRENT: ["진행 중", "info"], BEHIND: ["기간 지남 · 조건 미충족", "bad"], UPCOMING: ["예정", "neutral"] };
 
 export default function EvidencePage() {
+  return (
+    <Suspense>
+      <Evidence />
+    </Suspense>
+  );
+}
+
+function Evidence() {
+  const sp = useSearchParams();
+  const urlTab = sp.get("tab") as TabId | null;
+  const [tab, setTab] = useState<TabId>(urlTab && TAB_IDS.includes(urlTab) ? urlTab : "summary");
+  // 투어·다음 행동 링크가 ?tab= 으로 들어오면 같은 화면에서도 탭을 바꾼다
+  useEffect(() => {
+    if (urlTab && TAB_IDS.includes(urlTab)) setTab(urlTab);
+  }, [urlTab]);
   const [cls, setCls] = useState("");
   const [type, setType] = useState("");
   const q = useQuery<ED>("evidence.overview", { cls: cls || undefined, type: type || undefined });
@@ -73,6 +120,18 @@ export default function EvidencePage() {
             ) : (
               <Notice tone="info" title="운영 배포">LIVE 기록만 실증 표본입니다. 연습 모드 기록·테스트 기록은 제외되고 제외 건수를 함께 표시합니다.</Notice>
             )}
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              items={[
+                { id: "summary", label: "요약" },
+                { id: "basis", label: "측정 근거" },
+                { id: "setup", label: "설정·기준값", count: d.readiness.filter((r) => !r.ok).length },
+              ]}
+            />
+            {tab === "summary" && <SummaryTab d={d} onTab={setTab} />}
+            {tab === "setup" && (
+              <>
             <Section title="실증 준비 상태" sub="모두 충족되어야 개선 효과를 주장할 수 있습니다" tour="evidence-readiness" testid="evidence-readiness">
               <ul className="grid gap-2 @3xl/main:grid-cols-2">
                 {d.readiness.map((r) => (
@@ -86,7 +145,11 @@ export default function EvidencePage() {
                 ))}
               </ul>
             </Section>
-
+            <PilotSection pilot={d.pilot} isCeo={me?.role === "ceo"} />
+              </>
+            )}
+            {tab === "basis" && (
+              <>
             <div className="grid gap-3 @2xl/main:grid-cols-2 @5xl/main:grid-cols-4">
               {d.kpis.map((k) => (
                 <KpiCard key={k.key} k={k} />
@@ -140,6 +203,9 @@ export default function EvidencePage() {
               </div>
             </Section>
 
+              </>
+            )}
+            {tab === "setup" && (
             <div className="grid gap-5 @4xl/main:grid-cols-2">
               <Section
                 title="Baseline (도입 전 기준값)"
@@ -186,24 +252,11 @@ export default function EvidencePage() {
                   </ul>
                 )}
               </Section>
-              <Section title="12주 실증 계획" sub="준비 상태에 따라 자동으로 완료 표시">
-                <ol className="space-y-2">
-                  {d.plan.map((p) => (
-                    <li key={p.week} className={cx("rounded-xl border p-3", p.done ? "border-ok/25 bg-ok-soft/40" : "border-line")}>
-                      <p className="text-[0.86rem] font-bold">
-                        {p.week} · {p.title} {p.done && <Badge tone="ok">충족</Badge>}
-                      </p>
-                      <ul className="mt-1 list-disc pl-5 text-[0.78rem] text-ink-2">
-                        {p.items.map((x) => (
-                          <li key={x}>{x}</li>
-                        ))}
-                      </ul>
-                    </li>
-                  ))}
-                </ol>
-              </Section>
+              <PlanSection plan={d.plan} pilot={d.pilot} />
             </div>
+            )}
 
+            {tab === "basis" && (
             <Section
               title={`Proof Event ${d.proofs.length}건`}
               sub="Trigger → Decision → Why → Human Approval → Action → Result · 사건번호로 원 기록 추적"
@@ -238,6 +291,13 @@ export default function EvidencePage() {
                         ["case_no", "사건번호"],
                         ["evidence_class", "증거 분류"],
                         ["status", "상태"],
+                        ["outcome", "결과 판정"],
+                        ["entity_type", "대상 종류"],
+                        ["entity_id", "대상 ID"],
+                        ["correlation_id", "연결 ID"],
+                        ["command_id", "요청 번호"],
+                        ["source_event_seq", "업무 이벤트 번호"],
+                        ["result_event_seq", "결과 이벤트 번호"],
                         ["trigger", "Trigger"],
                         ["decision", "Decision"],
                         ["decision_method", "판단 방식"],
@@ -270,6 +330,7 @@ export default function EvidencePage() {
                           {p.case_no && <span className="num text-[0.78rem] font-bold text-ink-2">{p.case_no}</span>}
                           <Badge tone={CLASS_TONE[p.evidence_class]}>{EVIDENCE_LABEL[p.evidence_class] ?? p.evidence_class}</Badge>
                           <SB map={PROOF_STATUS} v={p.status === "RESULT_CONFIRMED" ? "RESULT" : p.status} />
+                          {p.outcome && OUTCOME[p.outcome] && <Badge tone={OUTCOME[p.outcome][1]}>{OUTCOME[p.outcome][0]}</Badge>}
                           <span className="ml-auto text-[0.72rem] text-ink-3">{dt(p.created_at)}</span>
                         </div>
                         <dl className="mt-2 grid gap-x-4 gap-y-1 text-[0.8rem] @3xl/main:grid-cols-[110px_1fr]">
@@ -293,15 +354,185 @@ export default function EvidencePage() {
                           <dd className={p.result ? "font-semibold" : "text-ink-3"}>{p.result || "결과 기록 대기"}</dd>
                         </dl>
                         <p className="mt-1.5 text-[0.7rem] text-ink-3">데이터 원천: {p.data_source}</p>
+                        <p className="num mt-0.5 break-all text-[0.68rem] text-ink-3" data-testid="proof-trace">
+                          추적 · 대상 {p.entity_type ?? "-"}:{p.entity_id ?? "-"} · 연결 ID {p.correlation_id ?? "-"} · 요청 번호 {p.command_id ?? "(이전 기록)"} · 업무 이벤트 #{p.source_event_seq ?? "-"}
+                          {p.result_event_seq ? ` → 결과 #${p.result_event_seq}` : ""}
+                        </p>
                       </Card>
                     </li>
                   ))}
                 </ul>
               )}
             </Section>
+            )}
           </div>
         )}
       </Q>
     </div>
+  );
+}
+
+function fmtVal(c: SummaryChange) {
+  if (c.value === null) return "—";
+  return c.unit === "%" ? `${c.value}%` : c.unit === "시간" ? `${c.value}시간` : `${c.value.toLocaleString()}${c.unit === "원/㎡" ? "원/㎡" : c.unit}`;
+}
+
+/** 요약: 핵심 변화 최대 3 · 다음 행동 최대 3 · 추천 추적 */
+function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
+  const f = d.summary.funnel;
+  const cur = d.plan.phases.find((p) => p.state === "CURRENT") ?? d.plan.phases.find((p) => p.state !== "DONE");
+  return (
+    <div className="space-y-5" data-testid="evidence-summary">
+      <Section title="핵심 변화" sub="최대 3개 · 숫자마다 성격(실적·초기 측정·데모)을 표시합니다" tour="evidence-readiness" testid="summary-changes">
+        <ul className="grid gap-3 @3xl/main:grid-cols-3">
+          {d.summary.changes.map((c) => (
+            <li key={c.key} className="flex flex-col rounded-xl border border-line p-3.5">
+              <p className="text-[0.8rem] font-bold text-ink-2">{c.label}</p>
+              <p className="num mt-1 text-[1.4rem] font-extrabold tracking-tight">{fmtVal(c)}</p>
+              <Badge tone={NATURE_TONE[c.nature]} className="mt-1 self-start">
+                {NATURE_LABEL[c.nature]}
+              </Badge>
+              <p className={cx("mt-2 text-[0.76rem]", c.delta !== null ? "font-bold text-ink" : "text-ink-3")}>{c.delta !== null ? `Baseline 대비 ${c.delta > 0 ? "+" : ""}${(c.delta * 100).toFixed(1)}%` : c.why}</p>
+            </li>
+          ))}
+        </ul>
+        {d.summary.changes.every((c) => c.delta === null) && <p className="mt-3 text-[0.8rem] text-ink-3">지금은 개선 효과를 말할 수 있는 지표가 없습니다. 실제 자료가 없을 때 값이 없는 것이 정상입니다.</p>}
+      </Section>
+
+      <Section title="다음 행동" sub="실증 준비에서 아직 안 된 일 · 계획 순서대로 최대 3개" testid="summary-actions">
+        {d.summary.actions.length === 0 ? (
+          <p className="text-[0.84rem] text-ink-3">준비 항목을 모두 충족했습니다. 12주 계획의 비교·평가 단계를 진행하세요.</p>
+        ) : (
+          <ol className="space-y-2">
+            {d.summary.actions.map((a, i) => (
+              <li key={a.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3.5 py-3">
+                <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[0.8rem] font-bold text-white">{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[0.88rem] font-semibold">{a.title}</span>
+                  <span className="block text-[0.74rem] text-ink-3">{a.note}</span>
+                </span>
+                <LinkButton href={a.route} size="sm" icon={<ArrowRight size={15} />}>
+                  바로 가기
+                </LinkButton>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Section>
+
+      <Section title="AX 코치 추천 추적" sub={`최근 ${f.from} ~ ${f.to} · 같은 추천을 노출 → 채택 → 실행 → 결과로 이어서 셉니다 (단계끼리 더하지 않음)`} testid="summary-funnel">
+        <ol className="grid grid-cols-2 gap-2 @3xl/main:grid-cols-4">
+          {[
+            ["노출", f.shown, "오늘 할 일로 보여준 수"],
+            ["채택", f.adopted, "바로 가기로 업무 화면을 연 수"],
+            ["실행", f.executed, "정해진 업무 이벤트가 본인 계정으로 기록된 수"],
+            ["결과 확인", f.result.success + f.result.failure, `성공 ${f.result.success} · 실패 ${f.result.failure} · 대기 ${f.result.pending} · 결과 없음 ${f.result.noResult} · 결과 판정 없음 ${f.result.notApplicable}`],
+          ].map(([k, v, note]) => (
+            <li key={k as string} className="rounded-xl border border-line p-3">
+              <p className="text-[0.74rem] font-bold text-ink-3">{k}</p>
+              <p className="num text-[1.3rem] font-extrabold">{v}</p>
+              <p className="text-[0.7rem] text-ink-3">{note}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-2 text-[0.76rem] text-ink-2">
+          실행 7일 지난 추천 {f.d7.eligible}건 중 결과 확인 {f.d7.known}건 · 14일 지난 추천 {f.d14.eligible}건 중 결과 확인 {f.d14.known}건 (성공 {f.d14.success}) · 결과 판정 기간 {f.windowDays}일
+        </p>
+        {f.notDone.length > 0 && <p className="mt-1 text-[0.74rem] text-ink-3">미완료 이유: {f.notDone.map((x) => `${x.reason} ${x.n}건`).join(" · ")}</p>}
+      </Section>
+
+      {cur && (
+        <Card className="flex flex-wrap items-center gap-3 p-4">
+          <span className="min-w-0 flex-1 text-[0.84rem]">
+            <b>12주 실증</b> · {d.plan.week === null ? "시작일 미정" : d.plan.week === 0 ? "시작 전" : `${d.plan.week}주째`} · 다음 단계 <b>{cur.label} {cur.title}</b>
+            {!d.pilot.agreed && <span className="text-ink-3"> · 파일럿 조건은 아직 데모 기본값(가설)</span>}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => onTab("setup")}>
+            계획 보기
+          </Button>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function PilotSection({ pilot, isCeo }: { pilot: PilotSettings; isCeo: boolean }) {
+  const rows: [string, string][] = [
+    ["시작일", pilot.startDate ?? "미정"],
+    ["파일럿 담당자", pilot.owner || "미지정"],
+    ["대상 업무", pilot.scope],
+    ["대상 수", `${pilot.targetCount}건`],
+    ["제외 조건", pilot.exclusions],
+    ["중단 기준", pilot.stopCriteria],
+    ["측정 주기", pilot.cadence],
+  ];
+  return (
+    <Section
+      title="파일럿 조건"
+      sub="12주 실증의 담당자·업무·대상 수·제외 조건·중단 기준·측정 주기"
+      testid="pilot-settings"
+      right={
+        <>
+          <Badge tone={pilot.agreed ? "ok" : "warn"}>{pilot.agreed ? "현장 합의 저장됨" : "데모 기본값 · 가설"}</Badge>
+          {isCeo && (
+            <CmdForm
+              name="pilot.update"
+              title="파일럿 조건"
+              button="조건 수정"
+              done="파일럿 조건을 저장했습니다."
+              intro="현장 담당자와 합의한 내용으로 바꾸세요. 저장하면 '현장 합의 저장됨'으로 표시됩니다."
+              fields={[
+                { k: "startDate", label: "시작일 (비우면 미정)", type: "date", optional: true, initial: pilot.startDate ?? undefined },
+                { k: "owner", label: "파일럿 담당자", type: "text", initial: pilot.owner },
+                { k: "scope", label: "대상 업무", type: "textarea", initial: pilot.scope },
+                { k: "targetCount", label: "대상 수 (건)", type: "number", initial: pilot.targetCount },
+                { k: "exclusions", label: "제외 조건", type: "textarea", initial: pilot.exclusions },
+                { k: "stopCriteria", label: "중단 기준", type: "textarea", initial: pilot.stopCriteria },
+                { k: "cadence", label: "측정 주기", type: "text", initial: pilot.cadence },
+              ]}
+            />
+          )}
+        </>
+      }
+    >
+      <dl className="grid gap-x-4 gap-y-1.5 text-[0.82rem] @3xl/main:grid-cols-[120px_1fr]">
+        {rows.map(([k, val]) => (
+          <div key={k} className="contents">
+            <dt className="font-semibold text-ink-3">{k}</dt>
+            <dd className={pilot.agreed ? "" : "text-ink-2"}>{val}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}
+
+function PlanSection({ plan, pilot }: { plan: ED["plan"]; pilot: PilotSettings }) {
+  return (
+    <Section title="12주 실증 계획" sub={`${plan.week === null ? "시작일 미정" : plan.week === 0 ? "시작 전" : `${plan.week}주째`} · 종료 조건은 실증 준비 상태로 자동 확인 · 현장 상황에 맞게 바꿀 수 있음`} testid="pilot-plan">
+      <ol className="space-y-2">
+        {plan.phases.map((p) => (
+          <li key={p.key} className={cx("rounded-xl border p-3", p.state === "DONE" ? "border-ok/25 bg-ok-soft/40" : p.state === "CURRENT" ? "border-[var(--t-active)]/40" : p.state === "BEHIND" ? "border-bad/30" : "border-line")}>
+            <p className="flex flex-wrap items-center gap-2 text-[0.86rem] font-bold">
+              {p.label} · {p.title} <Badge tone={PHASE_STATE[p.state][1]}>{PHASE_STATE[p.state][0]}</Badge>
+            </p>
+            <ul className="mt-1 list-disc pl-5 text-[0.78rem] text-ink-2">
+              {p.tasks.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-[0.74rem]">
+              <span className="font-semibold text-ink-3">종료 조건 </span>
+              {p.exitStatus.map((x) => (
+                <span key={x.key} className={cx("mr-2 inline-flex items-center gap-1", x.ok ? "text-ok" : "text-ink-3")}>
+                  {x.ok ? <CheckCircle2 size={13} aria-hidden /> : <Circle size={13} aria-hidden />} {x.label}
+                </span>
+              ))}
+            </p>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-2 text-[0.72rem] text-ink-3">측정 주기: {pilot.cadence} · 실제 실증은 시스템 구현으로 대체할 수 없습니다.</p>
+    </Section>
   );
 }

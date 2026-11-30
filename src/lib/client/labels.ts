@@ -115,6 +115,7 @@ export const EVENT_LABEL: Record<string, string> = {
   COST_PARAMS_CHANGED: "원가 설정 변경",
   FACTORY_CONFIG_CHANGED: "제조조건 변경",
   SETTINGS_UPDATED: "설정 변경",
+  PILOT_UPDATED: "파일럿 조건 저장",
   MEMBER_CREATED: "사용자 추가",
   MEMBER_UPDATED: "사용자 수정",
   PASSWORD_RESET: "비밀번호 초기화",
