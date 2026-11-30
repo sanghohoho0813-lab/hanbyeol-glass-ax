@@ -236,7 +236,8 @@ export async function demoLogin(memberId: string, userAgent: string): Promise<{ 
  * - 서명 키: DEMO_SESSION_SECRET(있으면) → 배포 id. 데모 계정은 원래 누구나 원클릭으로 들어갈 수 있으므로 이 토큰으로 더 얻는 권한은 없다
  */
 function demoKey(): string {
-  return createHash("sha256").update(`hb-demo-session|${process.env.DEMO_SESSION_SECRET ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_URL ?? "local"}`).digest("base64url");
+  // 빈 문자열은 건너뛴다 (|| ) · 설정이 없으면 배포 id — 공개될 수 있는 값이므로 이 토큰은 "데모 계정 원클릭 입장"보다 강한 권한을 주지 않는다
+  return createHash("sha256").update(`hb-demo-session|${process.env.DEMO_SESSION_SECRET?.trim() || process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_URL || "local"}`).digest("base64url");
 }
 function signDemoToken(memberId: string, exp: number): string {
   const body = `dm.${memberId}.${exp}`;
@@ -250,6 +251,8 @@ function verifyDemoToken(token: string): { memberId: string; exp: number } | nul
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   if (Number(m[2]) <= Date.now()) return null;
+  // 만료를 멀리 적은 토큰은 거부 (발급 기간 14일 + 하루 여유)
+  if (Number(m[2]) > Date.now() + (SESSION_DAYS + 1) * 86_400_000) return null;
   return { memberId: m[1], exp: Number(m[2]) };
 }
 

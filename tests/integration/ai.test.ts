@@ -59,7 +59,7 @@ describe("AI 버튼: 허용된 역할에서 실제 데이터로 결과를 낸다
 
   it("견적 분석 — 견적마다 결과가 다르고(판정·추천), 제조 불가는 '제작 불가 회신'", async () => {
     const blocked = rfqs.find((x) => x.verdict === "BLOCKED");
-    const ok = rfqs.find((x) => x.verdict && x.verdict !== "BLOCKED");
+    const ok = rfqs.find((x) => x.verdict && x.verdict !== "BLOCKED" && ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(x.status));
     expect(blocked && ok).toBeTruthy();
     const a = await ai("ceo", "QUOTE_DECISION_ANALYSIS", { targetId: blocked!.id });
     const b = await ai("ceo", "QUOTE_DECISION_ANALYSIS", { targetId: ok!.id });
@@ -70,16 +70,34 @@ describe("AI 버튼: 허용된 역할에서 실제 데이터로 결과를 낸다
     expect(a.draft?.text).toMatch(/제작이 어렵습니다/);
   });
 
+  it("견적 분석 — 이미 발송·수주된 견적은 단계에 맞는 문구 · 초안 금액은 실제 견적 금액", async () => {
+    const sent = rfqs.find((x) => x.status === "QUOTED");
+    const ordered = rfqs.find((x) => x.status === "CONVERTED");
+    expect(sent && ordered).toBeTruthy();
+    const s = await ai("office", "QUOTE_DECISION_ANALYSIS", { targetId: sent!.id });
+    expect(s.top?.title).toMatch(/발송한 견적/);
+    expect(s.draft?.text).toMatch(/검토 부탁드립니다/);
+    const amount = (await sys<{ supply_amount: number }>(`select supply_amount from quotes where rfq_id = $1 order by revision desc limit 1`, [sent!.id]))[0].supply_amount;
+    expect(s.draft?.text).toContain(Math.round(Number(amount)).toLocaleString("ko-KR"));
+    const o = await ai("office", "QUOTE_DECISION_ANALYSIS", { targetId: ordered!.id });
+    expect(o.top?.title).toMatch(/수주 완료/);
+    expect(o.draft?.text).not.toMatch(/견적을 보내드립니다/);
+  });
+
   it("생산계획 분석 — 계획 전 주문을 재질로 묶은 후보", async () => {
     const r = await ai("production", "PRODUCTION_MERGE_ANALYSIS");
     shape(r, "PRODUCTION_MERGE_ANALYSIS");
-    if (r.status === "OK") expect(r.top?.title).toMatch(/재질 주문 \d+건/);
+    // 데모 데이터에는 계획 전 주문이 있다 → 실제 결과여야 한다 (데이터 없음으로 통과하지 않게)
+    expect(r.status).toBe("OK");
+    expect(r.top?.title).toMatch(/재질 주문 \d+건|먼저 계획/);
   });
 
   it("불량 원인 분석 — 원인·유형 집계와 표본 크기 안내", async () => {
     const r = await ai("production", "QUALITY_CAUSE_ANALYSIS");
     shape(r, "QUALITY_CAUSE_ANALYSIS");
-    if (r.status === "OK") expect(r.reasons.some((x) => /원인|유형|공정 중/.test(x.text))).toBe(true);
+    // 데모 데이터에는 불합격 검사가 있다 → 실제 결과여야 한다
+    expect(r.status).toBe("OK");
+    expect(r.reasons.some((x) => /원인|유형|공정 중/.test(x.text))).toBe(true);
   });
 
   it("문의 회신 초안 — 초안만 만들고 보내지 않는다 (메시지 수 그대로)", async () => {
@@ -117,13 +135,29 @@ describe("AI 버튼: 권한", () => {
       await expect(ai(who, id, extra)).rejects.toThrow(/권한/);
     });
 
-  it("등록부의 역할과 서버 처리가 같다 (모든 기능 × 모든 역할)", () => {
-    for (const d of Object.values(AI_ACTIONS)) expect(d.roles.length).toBeGreaterThan(0);
+  it("등록부의 역할과 서버 처리가 같다 (모든 기능 × 모든 역할을 실제로 호출)", async () => {
     expect(Object.keys(AI_ACTIONS).length).toBeGreaterThanOrEqual(3);
     expect(Object.keys(AI_ACTIONS).length).toBeLessThanOrEqual(6);
+    const okRfq = rfqs.find((x) => x.verdict && x.verdict !== "BLOCKED")!.id;
+    const extra: Record<AiActionId, Record<string, unknown>> = {
+      AX_TODAY_BRIEFING: {},
+      QUOTE_DECISION_ANALYSIS: { targetId: okRfq },
+      PRODUCTION_MERGE_ANALYSIS: {},
+      QUALITY_CAUSE_ANALYSIS: {},
+      INQUIRY_REPLY_DRAFT: { targetId: inquiryId },
+      PORTAL_PRODUCT_FINDER: { input: { use: "WINDOW" } },
+    };
+    const roleOf: Record<string, string> = { ceo: "ceo", office: "office", production: "production", custA: "customer" };
+    for (const d of Object.values(AI_ACTIONS))
+      for (const who of Object.keys(roleOf)) {
+        const allowed = d.roles.includes(roleOf[who] as never);
+        const run = ai(who, d.id, extra[d.id]);
+        if (allowed) await expect(run, `${who} ${d.id}`).resolves.toMatchObject({ actionId: d.id });
+        else await expect(run, `${who} ${d.id}`).rejects.toThrow(/권한/);
+      }
   });
 
-  it("다른 거래처의 문의로 초안을 만들 수 없다 (거래처는 기능 자체가 없음 · 내부는 행 보안 그대로)", async () => {
+  it("거래처는 회신 초안 기능 자체를 쓸 수 없다 (다른 거래처 문의 포함)", async () => {
     await expect(ai("custB", "INQUIRY_REPLY_DRAFT", { targetId: inquiryId })).rejects.toThrow(/권한/);
   });
 });

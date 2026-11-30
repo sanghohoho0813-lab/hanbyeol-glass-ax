@@ -31,7 +31,9 @@ export default function PortalHome() {
     <Q q={q} rows={8}>
       {(d) => {
         const toDecide = d.quotes.filter((x) => x.status === "SENT" && !x.expired);
-        const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status));
+        // 보류·출하 예정이 약속일보다 늦은 주문을 먼저 (간편 보기에서 앞 2건만 바로 보여도 놓치지 않게)
+        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : o.planned_ship_date && o.promised_date && o.planned_ship_date > o.promised_date ? 1 : 2);
+        const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status)).sort((a, b) => attention(a) - attention(b));
         const pending = d.rfqs.filter((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status));
         const declined = d.rfqs.filter((r) => r.status === "DECLINED");
         return (
@@ -41,7 +43,7 @@ export default function PortalHome() {
                 <p className="text-[0.8rem] font-bold text-tink">㈜한별강화 강화·배강도·접합유리 가공</p>
                 <h1 className="mt-0.5 text-[1.6rem] font-extrabold tracking-tight">어떤 유리가 필요하세요?</h1>
                 <p className="mt-0.5 text-[0.84rem] text-ink-3" data-testid="portal-benefit">
-                  {simple ? "품목을 고르고 규격만 적으면 견적을 보내드립니다." : "규격(치수·수량·가공)이나 도면을 보내면 제작 가능 여부·견적·출하 가능일을 회신받고, 생산·출하 진행을 전화 없이 확인합니다."}
+                  {simple ? "품목을 고르고 규격을 적으면 제작 가능 여부와 견적을 회신드립니다." : "규격(치수·수량·가공)이나 도면을 보내면 제작 가능 여부·견적·출하 가능일을 회신받고, 생산·출하 진행을 전화 없이 확인합니다."}
                 </p>
               </div>
               {!readOnly && (
@@ -96,24 +98,15 @@ export default function PortalHome() {
               ) : (
                 <div className="space-y-3">
                   {(simple ? active.slice(0, 2) : active).map((o) => (
-                    <PortalLink key={o.id} href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="num text-[0.76rem] font-bold text-ink-3">{o.case_no}</p>
-                          <p className="truncate text-[0.98rem] font-bold">{o.site_name || "현장 미기재"}</p>
-                        </div>
-                        <div className="text-right">
-                          <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
-                          <p className="mt-1 text-[0.74rem] text-ink-3">출하 예정 {day(o.planned_ship_date ?? o.promised_date)}</p>
-                        </div>
-                      </div>
-                      <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />
-                    </PortalLink>
+                    <OrderCard key={o.id} o={o} />
                   ))}
                   {simple && active.length > 2 && (
-                    <PortalLink href="/portal/history" className="hov press flex min-h-[48px] items-center justify-between rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3 text-[0.9rem] font-semibold" testid="portal-orders-all">
-                      진행 중 주문 전체 {active.length}건 보기 <ArrowRight size={16} aria-hidden />
-                    </PortalLink>
+                    // 간편 보기: 나머지 주문도 같은 카드(진행 단계·출하 예정·보류 안내)로 이 자리에서 펼친다
+                    <Disclose label={`진행 중 주문 ${active.length - 2}건 더 보기`} hint="같은 진행 단계·출하 예정일" testid="portal-orders-more">
+                      {active.slice(2).map((o) => (
+                        <OrderCard key={o.id} o={o} />
+                      ))}
+                    </Disclose>
                   )}
                 </div>
               )}
@@ -175,5 +168,23 @@ export default function PortalHome() {
         );
       }}
     </Q>
+  );
+}
+
+function OrderCard({ o }: { o: Home["orders"][number] }) {
+  return (
+    <PortalLink href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="num text-[0.76rem] font-bold text-ink-3">{o.case_no}</p>
+          <p className="truncate text-[0.98rem] font-bold">{o.site_name || "현장 미기재"}</p>
+        </div>
+        <div className="text-right">
+          <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
+          <p className="mt-1 text-[0.74rem] text-ink-3">출하 예정 {day(o.planned_ship_date ?? o.promised_date)}</p>
+        </div>
+      </div>
+      <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />
+    </PortalLink>
   );
 }

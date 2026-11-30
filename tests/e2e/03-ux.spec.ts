@@ -187,6 +187,8 @@ test("보기 방식: 간편하게 보기 — 핵심만 펼치고 나머지는 '�
   await expect(page.locator("html")).toHaveAttribute("data-view", "simple");
   await expect(page.getByTestId("simple-today")).toBeVisible();
   await expect(page.getByTestId("q-toplan")).toHaveCount(0);
+  // 경고는 간편 보기에서도 접지 않는다 (데모 데이터에는 납기 지연 위험 주문이 있다)
+  await expect(page.getByTestId("simple-risk").filter({ hasText: "납기 지연" })).toBeVisible();
   await page.getByTestId("today-more-toggle").click();
   await expect(page.getByTestId("q-toplan")).toBeVisible();
   // 새로고침 · 다른 화면으로 이동해도 간편 보기 유지

@@ -4,7 +4,7 @@
  * - live: 실제 운영. 최초 설정(빈 DB)부터 시작. 데모 기능은 서버에서 거부.
  * DB의 system_meta.deployment_kind 와 다르면 모든 요청을 거부한다 (운영 DB에 데모 서버가 붙거나 그 반대 방지 · 자동 전환 없음).
  */
-import { ConfigError } from "./sql";
+import { ConfigError, dbIntegrationAttached } from "./sql";
 
 export type AppMode = "demo" | "live";
 
@@ -26,10 +26,12 @@ export const isDemo = () => appMode() === "demo";
  * - DATABASE_URL이 있으면 이 규칙을 쓰지 않는다 (실제 DB에 데모가 붙는 것을 막기 위해 APP_MODE를 반드시 요구)
  */
 export function zeroConfigDemo(): boolean {
-  return !!process.env.VERCEL && !process.env.APP_MODE?.trim() && !process.env.DATABASE_URL?.trim();
+  // DB 연동(예: Vercel의 Supabase·Postgres 연동이 넣는 POSTGRES_URL·SUPABASE_URL)이 붙어 있으면 실제 DB를 쓰려던 것 → 조용히 데모로 뜨지 않는다
+  return !!process.env.VERCEL && !process.env.APP_MODE?.trim() && !process.env.DATABASE_URL?.trim() && !dbIntegrationAttached();
 }
 
 /** 데모가 서버 메모리 임시 DB에서 도는 중인지 (화면에 정직하게 알린다) */
 export function ephemeralDemoDb(): boolean {
   return !!process.env.VERCEL && !process.env.DATABASE_URL?.trim() && isDemo();
 }
+

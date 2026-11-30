@@ -253,7 +253,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
 
               <div className="min-w-0 space-y-5">
                 {d.canPrice && (
-                  <Section title="금액">
+                  <Section primary title="금액">
                     <KV
                       cols={1}
                       items={[
@@ -289,7 +289,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     </ul>
                   )}
                 </Section>
-                <Section title="출하 · 청구">
+                <Section primary title="출하 · 청구">
                   {d.shipments.length === 0 ? (
                     <p className="text-[0.84rem] text-ink-3">출하 기록이 없습니다.</p>
                   ) : (

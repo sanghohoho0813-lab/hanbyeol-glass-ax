@@ -18,7 +18,7 @@ export type ProductKind = "TEMPERED" | "HEAT_STRENGTHENED" | "LAMINATED";
 export const PORTAL_PRODUCTS: { kind: ProductKind; slug: string; name: string; short: string; uses: string[]; capKey: string; thickKey: string }[] = [
   { kind: "TEMPERED", slug: "tempered", name: "강화유리", short: "고온 가열 후 급랭해 강도를 높인 유리 · 깨지면 작은 알갱이로 부서집니다", uses: ["창호", "출입문·샤워부스", "가구·인테리어"], capKey: "TEMPER", thickKey: "TEMPER" },
   { kind: "HEAT_STRENGTHENED", slug: "heat-strengthened", name: "배강도유리", short: "강화보다 천천히 식혀 평활도를 지키며 강도를 높인 유리", uses: ["커튼월·외장", "접합유리 원판"], capKey: "HS", thickKey: "HS" },
-  { kind: "LAMINATED", slug: "laminated", name: "접합유리", short: "유리 사이에 PVB·SGP 중간막을 넣어 붙인 안전유리 · 깨져도 파편을 잡아 줍니다", uses: ["난간", "천장·지붕", "방범·방음"], capKey: "LAMINATED", thickKey: "LAMINATE_PLY" },
+  { kind: "LAMINATED", slug: "laminated", name: "접합유리", short: "유리 사이에 PVB·SGP 중간막을 넣어 붙인 유리 · 파손 시 파편이 중간막에 붙어 흩어짐을 줄입니다", uses: ["난간", "천장·지붕", "방범"], capKey: "LAMINATED", thickKey: "LAMINATE_PLY" },
 ];
 
 interface Cap {
@@ -86,6 +86,11 @@ export function ProductCatalog({ compact }: { compact?: boolean }) {
               {!compact && <ProductArt kind={p.kind} />}
               <p className={cx("text-[1.05rem] font-extrabold", !compact && "mt-3")}>{p.name}</p>
               <p className="mt-1 text-[0.82rem] text-ink-2">{p.short}</p>
+              {compact && (
+                <p className="num mt-1.5 text-[0.76rem] font-semibold text-ink-3">
+                  두께 {th?.length ? `${th.join("·")}mm` : "—"} · 최대 {lim ? `${lim.maxShortMm.toLocaleString()}×${lim.maxLongMm.toLocaleString()}mm` : "—"}
+                </p>
+              )}
               {!compact && (
                 <>
                   <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[0.78rem]">

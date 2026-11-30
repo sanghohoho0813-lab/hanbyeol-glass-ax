@@ -134,7 +134,7 @@ test("Q16 AI 버튼: 보라색 버튼 → 실제 작동 방식 표시 · TOP1 ·
 
   // 영업: 견적 분석 — 원가·마진율 없이 결과 · 안내 문구 초안
   await loginAs(page, "office");
-  const rfq = (await api<{ id: string; verdict: string | null }[]>(page, "rfq.list")).body.data.find((r) => r.verdict && r.verdict !== "BLOCKED")!;
+  const rfq = (await api<{ id: string; verdict: string | null; status: string }[]>(page, "rfq.list")).body.data.find((r) => r.verdict && r.verdict !== "BLOCKED" && ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status))!;
   await page.goto(`/ax/quotes/${rfq.id}`);
   await page.getByTestId("ai-QUOTE_DECISION_ANALYSIS").click();
   await expect(page.getByTestId("ai-draft")).toContainText("견적을 보내드립니다");

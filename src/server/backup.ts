@@ -108,6 +108,9 @@ export function packBackup(b: BackupFile): Buffer {
   return gzipSync(Buffer.from(JSON.stringify(b)), { level: 6 });
 }
 
+/** 백업 형식 v1 이후에 생긴 표 — 예전 백업에는 없어도 된다 */
+const LATER_TABLES = new Set(["evidence_processed", "ai_action_log"]);
+
 export function unpackBackup(buf: Uint8Array): BackupFile {
   let b: BackupFile;
   try {
@@ -117,8 +120,11 @@ export function unpackBackup(buf: Uint8Array): BackupFile {
   }
   if (b.format !== "hanbyeol-glass-ax-backup" || b.version !== 1) throw new AppError("VALIDATION", "HANBYEOL GLASS AX 백업 파일이 아닙니다.");
   for (const t of BACKUP_TABLES) {
-    // 이전 버전 백업에는 나중에 생긴 표가 없을 수 있다 (표 자체가 없으면 건너뜀 · 있으면 반드시 일치)
-    if (!(t in b.tables) && b.counts[t] === undefined && b.sha256[t] === undefined) continue;
+    // 이전 버전 백업에는 나중에 생긴 표(LATER_TABLES)만 없을 수 있다 — 그 밖의 표가 빠진 백업은 손상·편집으로 보고 거부
+    if (!(t in b.tables) && b.counts[t] === undefined && b.sha256[t] === undefined) {
+      if (LATER_TABLES.has(t)) continue;
+      throw new AppError("VALIDATION", `백업에 표가 없습니다: ${t} (파일이 잘렸거나 편집됨)`);
+    }
     const rows = b.tables[t] ?? [];
     if (rows.length !== b.counts[t]) throw new AppError("VALIDATION", `백업 행 수 불일치: ${t}`);
     if (createHash("sha256").update(JSON.stringify(rows)).digest("hex") !== b.sha256[t]) throw new AppError("VALIDATION", `백업 무결성 확인 실패: ${t} (파일이 수정되었거나 손상됨)`);

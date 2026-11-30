@@ -31,12 +31,17 @@ export function instanceId(): string {
 
 export class ConfigError extends Error {}
 
+/** Vercel의 DB 연동이 넣는 변수가 있으면 실제 DB를 쓰려던 것 (DATABASE_URL만 빠진 경우) — 임시 데모 DB로 조용히 바꾸지 않는다 */
+export function dbIntegrationAttached(): boolean {
+  return ["POSTGRES_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL_NON_POOLING", "SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL"].some((k) => !!process.env[k]?.trim());
+}
+
 export function databaseUrl(): string {
   const url = process.env.DATABASE_URL?.trim();
   if (url) return url;
   const mode = process.env.APP_MODE?.trim().toLowerCase();
   // Vercel 데모: 공유 DB 없이 올리면 서버 메모리 임시 DB (Vercel 함수는 홈 폴더에 쓸 수 없다). 운영(live)은 절대 이 길로 오지 않는다
-  if (process.env.VERCEL && (mode === "demo" || !mode)) return "pglite:memory";
+  if (process.env.VERCEL && (mode === "demo" || (!mode && !dbIntegrationAttached()))) return "pglite:memory";
   // 운영 서버(Vercel 또는 APP_MODE=live)에서 DB 주소가 빠지면 로컬 파일 DB로 조용히 바꾸지 않는다
   if ((process.env.NODE_ENV === "production" && process.env.VERCEL) || (process.env.NODE_ENV === "production" && process.env.APP_MODE?.trim().toLowerCase() === "live")) {
     throw new ConfigError("DATABASE_URL이 설정되지 않았습니다. 운영 배포에는 Supabase Postgres 연결 문자열이 필요합니다.");

@@ -132,7 +132,9 @@ export function DemoBar() {
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D47A4A]/20 px-2.5 py-0.5 font-bold text-[#F2B48F]" title="이 화면의 회사·거래처·주문·금액은 모두 가상의 데모 데이터입니다.">
             <span className="h-1.5 w-1.5 rounded-full bg-[#F2B48F]" aria-hidden /> 데모<span className="hidden sm:inline"> · 가상 데이터</span>
           </span>
-          <span className="hidden min-w-0 flex-1 truncate text-[#aab2bd] xl:inline">실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값</span>
+          <span className="hidden min-w-0 flex-1 truncate text-[#aab2bd] xl:inline" title={temporaryDb ? "공유 DB 없이 서버 메모리 임시 DB로 동작 — 서버가 새로 시작되면 처음 데모 상태로 돌아갑니다" : undefined}>
+            {temporaryDb && <b className="mr-1 text-[#F2B48F]">임시 서버 ·</b>}실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값
+          </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <div role="group" aria-label="화면 전환 (로그인 없이)" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-white/10 p-0.5" data-testid="demo-switch">
               <button type="button" onClick={() => void go("internal")} disabled={!!busy} aria-pressed={side === "internal"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "internal" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-ax" title="한별강화 내부 AX 업무 화면 (마지막에 고른 역할, 처음엔 대표)">

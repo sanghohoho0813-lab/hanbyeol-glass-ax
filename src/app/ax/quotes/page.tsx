@@ -166,8 +166,9 @@ function Quotes() {
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[0.8rem]">
                           {r.verdict && <SB map={VERDICT} v={r.verdict} />}
                           {canPrice && r.verdict !== "BLOCKED" && r.supply_amount !== null && <span className="num font-bold">{won(r.supply_amount)}</span>}
-                          {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className="num text-ink-3">마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
+                          {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className={cx("num", r.est_margin_rate != null && r.est_margin_rate < 0.08 ? "font-semibold text-bad" : "text-ink-3")}>마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
                           {r.ship_date && <span className="text-ink-3">출하 {day(r.ship_date)}</span>}
+                          {r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="text-[0.74rem] font-semibold text-warn">희망 {day(r.requested_date)} 초과</span>}
                         </div>
                       </Link>
                     </li>

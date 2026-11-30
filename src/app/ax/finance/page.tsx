@@ -154,7 +154,7 @@ function ShipmentModal({ order, onClose }: { order: FD["ready"][number]; onClose
 
 function Shipments({ d, priceOk }: { d: FD; priceOk: boolean }) {
   return (
-    <Section title="출하 기록" sub="출하 시 실제 운송비를 기록하면 원가 정산에 반영됩니다 (미기록이면 추정·표시)">
+    <Section primary title="출하 기록" sub="출하 시 실제 운송비를 기록하면 원가 정산에 반영됩니다 (미기록이면 추정·표시)">
       {d.shipments.length === 0 ? (
         <Empty title="출하 기록이 없습니다." />
       ) : (
@@ -385,6 +385,8 @@ function MonthClose() {
   const q = useQuery<CloseD>("close.check", { month });
   return (
     <Section
+      primary
+     
       title="월 마감 점검"
       sub="기록에서 다시 계산해 서로 맞는지 대조합니다. 안내 항목(회색)은 마감을 막지 않습니다."
       right={

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { appMode } from "@/server/mode";
+import { appMode, ephemeralDemoDb } from "@/server/mode";
 import { AppError } from "@/lib/shared/errors";
 import { restoreBackup, unpackBackup } from "@/server/backup";
 import { assertSameOrigin, clientIp, errorResponse, json } from "@/server/http";
@@ -13,6 +13,8 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   try {
     assertSameOrigin(req);
+    // 설정 없는 공개 데모(서버 메모리 임시 DB)에서는 복원 금지 — 새로 뜬 서버의 빈 DB에 누군가 만든 백업을 먼저 넣을 수 있기 때문
+    if (ephemeralDemoDb()) throw new AppError("FORBIDDEN", "이 데모 서버에서는 백업 복원을 쓸 수 없습니다.");
     limit(RULES.setup, `restore:${clientIp(req)}`);
     const form = await req.formData();
     const code = process.env.SETUP_CODE?.trim();

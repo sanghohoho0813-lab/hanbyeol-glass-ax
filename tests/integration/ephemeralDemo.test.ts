@@ -80,6 +80,42 @@ describe("임시 DB 데모 — 서버가 나뉘어도 같은 데모", () => {
     expect(await A.actorFromToken(`dm.${parts[1]}.${Date.now() - 1000}.${parts[3]}`)).toBeNull();
   }, 600_000);
 
+  it("만료를 멀리 적은 서명 토큰은 거부 (발급 기간 14일 + 하루)", async () => {
+    await freshServer();
+    const ceo = (await ids()).find((m) => m.role === "ceo")!;
+    const s = await A.demoLogin(ceo.id, "test");
+    const [, mid] = s.token.split(".");
+    // 같은 키로 만든 것처럼 보이게 만들 수 없으므로, 서명은 맞고 만료만 먼 토큰을 직접 만든다 (테스트 환경의 키 = "local")
+    const { createHash, createHmac } = await import("node:crypto");
+    const key = createHash("sha256").update("hb-demo-session|local").digest("base64url");
+    const far = Date.now() + 365 * 86_400_000;
+    const body = `dm.${mid}.${far}`;
+    const tok = `${body}.${createHmac("sha256", key).update(body).digest("base64url").slice(0, 32)}`;
+    expect(await A.actorFromToken(tok)).toBeNull();
+    const near = Date.now() + 86_400_000;
+    const body2 = `dm.${mid}.${near}`;
+    const tok2 = `${body2}.${createHmac("sha256", key).update(body2).digest("base64url").slice(0, 32)}`;
+    expect((await A.actorFromToken(tok2))?.memberId).toBe(ceo.id);
+  }, 600_000);
+
+  it("백업 복원: 예전 버전에 없던 표 외의 표가 빠진 백업은 거부 (잘린·편집된 백업)", async () => {
+    await freshServer();
+    const B = await import("@/server/backup");
+    const companyId = (await C.asSystem((tx) => tx.query<{ id: string }>(`select id from companies limit 1`)))[0].id;
+    const full = await B.dumpCompany(companyId);
+    expect(() => B.unpackBackup(B.packBackup(full))).not.toThrow();
+    const strip = (t: string) => {
+      const b = JSON.parse(JSON.stringify(full));
+      delete b.tables[t];
+      delete b.counts[t];
+      delete b.sha256[t];
+      return B.packBackup(b);
+    };
+    expect(() => B.unpackBackup(strip("payments"))).toThrow(/표가 없습니다: payments/);
+    expect(() => B.unpackBackup(strip("audit_log"))).toThrow(/표가 없습니다/);
+    expect(() => B.unpackBackup(strip("ai_action_log"))).not.toThrow();
+  }, 600_000);
+
   it("공유 DB 데모·운영에서는 서명 토큰을 인정하지 않는다 (DB 세션만)", async () => {
     await freshServer();
     const ceo = (await ids()).find((m) => m.role === "ceo")!;

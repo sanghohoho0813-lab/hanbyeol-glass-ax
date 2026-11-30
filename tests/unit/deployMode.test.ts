@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { appMode, ephemeralDemoDb, zeroConfigDemo } from "@/server/mode";
 import { ConfigError, databaseUrl } from "@/server/sql";
 
-function env(v: Partial<Record<"VERCEL" | "APP_MODE" | "DATABASE_URL" | "NODE_ENV", string>>) {
-  for (const k of ["VERCEL", "APP_MODE", "DATABASE_URL", "NODE_ENV"] as const) vi.stubEnv(k, v[k] ?? "");
+const KEYS = ["VERCEL", "APP_MODE", "DATABASE_URL", "NODE_ENV", "POSTGRES_URL", "SUPABASE_URL"] as const;
+function env(v: Partial<Record<(typeof KEYS)[number], string>>) {
+  for (const k of KEYS) vi.stubEnv(k, v[k] ?? "");
 }
 
 afterEach(() => vi.unstubAllEnvs());
@@ -44,6 +45,15 @@ describe("배포 모드", () => {
     env({ NODE_ENV: "production" });
     expect(zeroConfigDemo()).toBe(false);
     expect(() => appMode()).toThrow(ConfigError);
+  });
+
+  it("Vercel DB 연동 변수(POSTGRES_URL·SUPABASE_URL)만 있고 DATABASE_URL·APP_MODE가 없으면 임시 데모로 뜨지 않고 거부", () => {
+    for (const k of ["POSTGRES_URL", "SUPABASE_URL"] as const) {
+      env({ VERCEL: "1", NODE_ENV: "production", [k]: "x" });
+      expect(zeroConfigDemo()).toBe(false);
+      expect(() => appMode()).toThrow(ConfigError);
+      expect(() => databaseUrl()).toThrow(ConfigError);
+    }
   });
 
   it("공유 DB를 쓰는 데모는 임시 DB 안내를 하지 않는다", () => {

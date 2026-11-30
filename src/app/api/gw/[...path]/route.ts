@@ -9,6 +9,7 @@
  */
 import type { NextRequest } from "next/server";
 import { assertSameOrigin, errorResponse, json } from "@/server/http";
+import { ephemeralDemoDb } from "@/server/mode";
 import * as authLogin from "../../auth/login/route";
 import * as authLogout from "../../auth/logout/route";
 import * as authMe from "../../auth/me/route";
@@ -64,12 +65,14 @@ const ROUTES: Record<string, Mod> = {
 /** 경로 → 처리 모듈 + 동적 값 (files/<id>만 동적) */
 function resolveRoute(path: string[]): { mod: Mod; params: Record<string, string> } | null {
   const key = path.join("/");
-  if (ROUTES[key]) return { mod: ROUTES[key], params: {} };
+  if (Object.hasOwn(ROUTES, key)) return { mod: ROUTES[key], params: {} };
   if (path.length === 2 && path[0] === "files") return { mod: fileOne as unknown as Mod, params: { id: path[1] } };
   return null;
 }
 
 async function dispatch(method: "GET" | "POST", req: NextRequest, ctx: { params: Promise<{ path?: string[] }> }) {
+  // 단일 진입점은 설정 없는 임시 DB 데모에서만 쓴다 — 공유 DB·운영에서는 원래 경로만 (방화벽 경로 규칙 우회 방지)
+  if (!(process.env.HB_SINGLE_API === "1" || safeEphemeral())) return json({ error: "not found" }, 404);
   const { path = [] } = await ctx.params;
   const r = resolveRoute(path);
   if (!r) return json({ error: "not found" }, 404);
@@ -84,6 +87,14 @@ async function dispatch(method: "GET" | "POST", req: NextRequest, ctx: { params:
   const h = r.mod[method];
   if (!h) return json({ error: "method not allowed" }, 405, { Allow: Object.keys(r.mod).filter((k) => k === "GET" || k === "POST").join(", ") });
   return h(req, { params: Promise.resolve(r.params) });
+}
+
+function safeEphemeral(): boolean {
+  try {
+    return ephemeralDemoDb();
+  } catch {
+    return false;
+  }
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path?: string[] }> }) {

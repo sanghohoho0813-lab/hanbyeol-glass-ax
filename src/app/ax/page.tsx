@@ -280,7 +280,8 @@ function SimpleToday({ d, priceOk }: { d: Dash; priceOk: boolean }) {
         { label: "재작업", value: q.reworkOpen, sub: "불합격 처리 대기", href: "/ax/quality", tone: q.reworkOpen ? "bad" : undefined },
         { label: "출하 대기", value: q.readyToShip, sub: "검사 합격 · 출하 가능", href: "/ax/finance", tone: undefined },
       ];
-  const risks = d.insights.filter((i) => i.level === "risk").slice(0, 2);
+  // 간편 보기에서도 경고(위험·주의)는 접지 않는다 — 납기 지연·불량률 등 (정보성 제안만 '전체 현황'으로)
+  const risks = d.insights.filter((i) => i.level === "risk" || i.level === "warn").sort((a, b) => (a.level === "risk" ? 0 : 1) - (b.level === "risk" ? 0 : 1));
   const overdue = priceOk ? (q.overdueReplies ?? 0) : 0;
   return (
     <div className="space-y-3" data-testid="simple-today">
@@ -305,10 +306,11 @@ function SimpleToday({ d, priceOk }: { d: Dash; priceOk: boolean }) {
         ))}
       </section>
       {risks.map((it, i) => (
-        <Link key={i} href={it.route} className="hov press flex gap-3 rounded-[var(--radius-card)] border border-bad/25 bg-bad-soft/50 p-3.5" data-testid="simple-risk">
-          <Siren size={18} className="mt-0.5 shrink-0 text-bad" aria-hidden />
+        <Link key={i} href={it.route} className={cx("hov press flex gap-3 rounded-[var(--radius-card)] border p-3.5", it.level === "risk" ? "border-bad/25 bg-bad-soft/50" : "border-warn/25 bg-warn-soft/50")} data-testid="simple-risk">
+          {it.level === "risk" ? <Siren size={18} className="mt-0.5 shrink-0 text-bad" aria-hidden /> : <AlertTriangle size={18} className="mt-0.5 shrink-0 text-warn" aria-hidden />}
           <span className="min-w-0">
             <span className="block text-[0.9rem] font-bold text-ink">{it.title}</span>
+            <span className="mt-0.5 block text-[0.8rem] text-ink-2">{it.detail}</span>
             <span className="mt-0.5 block text-[0.68rem] font-semibold text-ink-3">근거 · {it.basis}</span>
           </span>
         </Link>

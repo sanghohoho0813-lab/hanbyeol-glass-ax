@@ -73,23 +73,48 @@ async function quoteAnalysis(qx: Qx, rfqId: string): Promise<AiResult> {
   const risks: string[] = [];
   for (const x of r.decision.reasons) if (x.level === "RISK" || x.level === "BLOCK") risks.push(x.text);
   if (r.configStatus !== "CONFIRMED") risks.push(`제조조건 v${r.configVersion}이 공장 확인 전(가설)입니다 — 발송 전 확인 필요`);
-  if (r.schedule.requestedDate && r.schedule.keepPlan.shipDate > r.schedule.requestedDate) risks.push(`출하 가능일 ${r.schedule.keepPlan.shipDate}이 거래처 희망일 ${r.schedule.requestedDate}보다 늦습니다`);
   if (r.schedule.shortage.length) risks.push(`원판 부족 ${r.schedule.shortage.length}종 — 입고 계획 확인`);
   const alt = r.decision.alternatives.slice(0, 3).map((a) => ({ text: `${a.title} — ${a.detail}`, basis: "견적 엔진 대안" }));
-  const topTitle = v === "BLOCKED" ? "제작 불가로 회신하세요" : v === "RECOMMEND" ? `추천가 ${won(r.price.recommended)} · 출하 ${r.schedule.keepPlan.shipDate}로 승인·발송` : v === "CONDITIONAL" ? "조건을 확인한 뒤 승인 (대안 참고)" : "근거를 검토한 뒤 결정";
-  const draft = v === "BLOCKED"
-    ? `${rfq.customer_name} 담당자님, 요청하신 ${rfq.case_no} 건은 현재 저희 가공 조건으로 제작이 어렵습니다. 사유: ${r.decision.reasons.filter((x) => x.level === "BLOCK").map((x) => x.text).join(" / ") || "가공 범위 초과"}. 규격 조정이 가능하시면 다시 견적드리겠습니다.`
-    : `${rfq.customer_name} 담당자님, ${rfq.case_no} 견적을 보내드립니다. 공급가 ${won(r.price.recommended)}(부가세 별도), 출하 가능일 ${r.schedule.keepPlan.shipDate}입니다.${r.schedule.requestedDate && r.schedule.keepPlan.shipDate > r.schedule.requestedDate ? ` 희망하신 ${r.schedule.requestedDate}보다 늦어지는 점 양해 부탁드립니다.` : ""} 확인 후 포털에서 수락해 주시면 바로 생산에 들어갑니다.`;
+  // 사람이 조정한 견적이 있으면 그 금액·출하일을 쓴다 (초안이 실제 견적과 달라지지 않게) · 진행 단계별로 문구를 바꾼다
+  const latest = (d.quotes as { status: string; supply_amount: number | null; ship_date: string | null; valid_until: string | null; revision: number }[])[0];
+  const order = d.order as { promised_date: string | null } | null;
+  const rfqStatus = (d.rfq as { status: string }).status;
+  const price = latest?.supply_amount ?? r.price.recommended;
+  const ship = latest?.ship_date ?? r.schedule.keepPlan.shipDate;
+  const adjusted = !!latest && latest.supply_amount != null && Math.round(latest.supply_amount) !== Math.round(r.price.recommended);
+  const stage = order || rfqStatus === "CONVERTED" ? "ORDERED" : rfqStatus === "QUOTED" || ["SENT", "ACCEPTED"].includes(latest?.status ?? "") ? "SENT" : rfqStatus === "DECLINED" ? "DECLINED" : "OPEN";
+  const late = !!(r.schedule.requestedDate && ship > r.schedule.requestedDate);
+  let topTitle: string;
+  let draft: string;
+  let action: { label: string; route: string };
+  if (stage === "ORDERED") {
+    topTitle = "수주 완료 — 생산·출하 진행을 확인하세요";
+    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 발주 확인했습니다.${order?.promised_date ? ` 약속 출하일은 ${order.promised_date}입니다.` : ""} 진행 상황은 포털에서 단계별로 확인하실 수 있습니다.`;
+    action = { label: "주문 진행 보기", route: `/ax/quotes/${rfqId}` };
+  } else if (stage === "SENT") {
+    topTitle = "발송한 견적 — 거래처 결정 대기 (유효기간 안에 후속 연락)";
+    draft = `${rfq.customer_name} 담당자님, 보내드린 ${rfq.case_no} 견적(공급가 ${won(price)} 부가세 별도, 출하 가능일 ${ship}${latest?.valid_until ? `, 유효 ${latest.valid_until}까지` : ""}) 검토 부탁드립니다. 조정이 필요한 부분이 있으면 말씀해 주세요.`;
+    action = { label: "견적 화면", route: `/ax/quotes/${rfqId}` };
+  } else if (stage === "DECLINED" || v === "BLOCKED") {
+    topTitle = stage === "DECLINED" ? "제작 불가로 회신한 요청입니다" : "제작 불가로 회신하세요";
+    draft = `${rfq.customer_name} 담당자님, 요청하신 ${rfq.case_no} 건은 현재 저희 가공 조건으로 제작이 어렵습니다. 사유: ${r.decision.reasons.filter((x) => x.level === "BLOCK").map((x) => x.text).join(" / ") || "가공 범위 초과"}. 규격 조정이 가능하시면 다시 검토하겠습니다.`;
+    action = { label: "제작 불가 회신", route: `/ax/quotes/${rfqId}` };
+  } else {
+    topTitle = v === "RECOMMEND" ? `${adjusted ? "조정한 견적가" : "추천가"} ${won(price)} · 출하 ${ship}로 승인·발송` : v === "CONDITIONAL" ? "조건을 확인한 뒤 승인 (대안 참고)" : "근거를 검토한 뒤 결정";
+    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 견적을 보내드립니다. 공급가 ${won(price)}(부가세 별도), 출하 가능일 ${ship}입니다.${late ? ` 희망하신 ${r.schedule.requestedDate}보다 늦어지는 점 양해 부탁드립니다.` : ""} 확인 후 포털에서 수락해 주시면 생산 일정에 반영합니다.`;
+    action = { label: "승인·발송 버튼으로", route: `/ax/quotes/${rfqId}` };
+  }
+  if (late && !risks.some((x) => x.includes("희망일"))) risks.push(`출하 가능일 ${ship}이 거래처 희망일 ${r.schedule.requestedDate}보다 늦습니다`);
   return {
     ...base(id, qx),
     status: "OK",
-    top: { title: topTitle, reason: `판정 ${VERDICT_LABEL[v] ?? v}${r.cost.basis === "MERGED" ? " · 기존 주문과 통합 생산 기준" : ""}` },
+    top: { title: topTitle, reason: `판정 ${VERDICT_LABEL[v] ?? v}${r.cost.basis === "MERGED" ? " · 기존 주문과 통합 생산 기준" : ""}${adjusted ? ` · 견적 ${latest!.revision}차에서 금액 조정됨` : ""}` },
     reasons: [...reasons, ...alt],
     risks,
     missing: rfq.requested_date ? [] : ["거래처 희망 출하일이 비어 있습니다 — 납기 비교 불가"],
-    actions: [{ label: v === "BLOCKED" ? "제작 불가 회신" : "승인·발송 버튼으로", route: `/ax/quotes/${rfqId}` }],
-    draft: { label: "거래처 안내 문구 초안 (금액·날짜는 계산값 · 보내기 전 확인)", text: draft },
-    sources: ["견적 엔진 계산 결과 (제조가능성·원판 배치·강화로·유한용량 일정)", `제조조건 v${r.configVersion} (${r.configStatus === "CONFIRMED" ? "공장 확인" : "가설"})`],
+    actions: [action],
+    draft: { label: "거래처 안내 문구 초안 (금액·날짜는 현재 견적 값 · 보내기 전 확인)", text: draft },
+    sources: ["견적 엔진 계산 결과 (제조가능성·원판 배치·강화로·유한용량 일정)", "현재 견적(차수·금액·출하일·상태)", `제조조건 v${r.configVersion} (${r.configStatus === "CONFIRMED" ? "공장 확인" : "가설"})`],
     limits: [...COMMON_LIMITS, "가격은 추천값입니다 — 최종 가격은 사람이 정합니다."],
   };
 }
@@ -103,7 +128,8 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
     for (const l of o.lines) {
       const left = Math.max(0, l.needCut - l.planned);
       if (!left) continue;
-      const mat = (l.spec as { plies?: { materialId: string }[] })?.plies?.[0]?.materialId ?? "?";
+      // 접합 품목은 판마다 재질이 다를 수 있다 → 재질 조합으로 묶는다
+      const mat = [...new Set(((l.spec as { plies?: { materialId: string }[] })?.plies ?? []).map((p) => p.materialId))].sort().join("+") || "?";
       const g = byMat.get(mat) ?? { pieces: 0, orders: [] };
       g.pieces += left;
       if (!g.orders.some((x) => x.caseNo === o.case_no)) g.orders.push({ caseNo: o.case_no, late: o.late, promised: o.promised_date });
@@ -119,7 +145,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
   return {
     ...base(id, qx),
     status: "OK",
-    top: { title: `${mat} 재질 주문 ${g.orders.length}건을 한 계획으로 묶기`, reason: `${g.orders.map((o) => o.caseNo).join(", ")} · 남은 조각 ${g.pieces}장${g.orders.some((o) => o.late) ? " · 납기 지연 위험 주문 포함" : ""}` },
+    top: { title: g.orders.length > 1 ? `${mat} 재질 주문 ${g.orders.length}건을 한 계획으로 묶기` : `${g.orders[0].caseNo} (${mat}) 먼저 계획`, reason: `${g.orders.map((o) => o.caseNo).join(", ")} · 남은 조각 ${g.pieces}장${g.orders.some((o) => o.late) ? " · 납기 지연 위험 주문 포함" : ""}` },
     reasons: [
       ...groups.slice(0, 4).map(([m, x]) => ({ text: `${m}: 주문 ${x.orders.length}건 · 조각 ${x.pieces}장${x.orders.some((o) => o.late) ? " · 지연 위험 있음" : ""}`, basis: "같은 재질끼리 원판 배치를 함께 계산하면 원판·강화로 횟수를 줄일 여지가 있음 (계산 결과로 확인)" })),
       { text: `강화로 적재 대기 ${loadsWaiting}회`, basis: "계획된 강화로 로드" },
@@ -179,10 +205,10 @@ async function inquiryDraft(qx: Qx, inquiryId: string): Promise<AiResult> {
     facts.push({ text: `${inq.case_no} 진행 단계: ${stage}`, basis: "거래처 화면과 같은 진행 단계" });
     if (ship) facts.push({ text: `출하 예정 ${ship}`, basis: "유한용량 일정 계산 (계획 출하일)" });
     body = /납기|언제|출하|일정|배송/.test(text)
-      ? `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건은 현재 '${stage}' 단계이며 출하 예정일은 ${ship ?? "확정 전"}입니다. 일정이 바뀌면 바로 알려드리겠습니다.`
+      ? `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건은 현재 '${stage}' 단계이며 출하 예정일은 ${ship ?? "확정 전"}입니다 (생산 일정에 따라 바뀔 수 있습니다). 변경이 생기면 포털과 담당자를 통해 안내드리겠습니다.`
       : `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건 확인했습니다. 현재 '${stage}' 단계입니다. 말씀하신 내용("${text.slice(0, 40)}${text.length > 40 ? "…" : ""}")은 담당자가 확인 후 상세히 답변드리겠습니다.`;
   } else {
-    body = `${inq.customer_name} 담당자님, 문의("${inq.subject}") 잘 받았습니다. 확인 후 오늘 중으로 답변드리겠습니다.`;
+    body = `${inq.customer_name} 담당자님, 문의("${inq.subject}") 잘 받았습니다. 담당자가 확인한 뒤 답변드리겠습니다.`;
   }
   return {
     ...base(id, qx),
@@ -200,14 +226,14 @@ async function inquiryDraft(qx: Qx, inquiryId: string): Promise<AiResult> {
 
 // ─────────────── 거래처: 품목 찾기 ───────────────
 const USE_RULE: Record<ProductUse, { kind: "TEMPERED" | "HEAT_STRENGTHENED" | "LAMINATED"; name: string; why: string; cap: string }> = {
-  RAILING: { kind: "LAMINATED", name: "접합유리", why: "난간은 일반적으로 깨져도 떨어지지 않도록 접합유리(각 판 강화 또는 배강도)를 씁니다.", cap: "LAMINATED" },
+  RAILING: { kind: "LAMINATED", name: "접합유리", why: "난간에는 일반적으로 파손 시 파편이 중간막에 붙어 있도록 접합유리(각 판 강화 또는 배강도)를 검토합니다. 적용 기준은 설계자가 확인합니다.", cap: "LAMINATED" },
   SHOWER: { kind: "TEMPERED", name: "강화유리", why: "샤워부스·욕실은 일반적으로 깨질 때 작은 알갱이로 부서지는 강화유리를 씁니다.", cap: "TEMPER" },
   DOOR: { kind: "TEMPERED", name: "강화유리", why: "출입문은 일반적으로 강화유리를 씁니다. 손잡이·경첩 구멍은 강화 전에 가공합니다.", cap: "TEMPER" },
   WINDOW: { kind: "TEMPERED", name: "강화유리", why: "창호는 크기·위치에 따라 일반 판유리 또는 강화유리를 씁니다. 강화가 필요한 경우 견적을 요청하세요.", cap: "TEMPER" },
   FACADE: { kind: "HEAT_STRENGTHENED", name: "배강도유리", why: "커튼월·외장은 평활도가 중요해 배강도유리를 많이 쓰고, 안전이 필요한 위치는 접합과 함께 씁니다.", cap: "HS" },
-  ROOF: { kind: "LAMINATED", name: "접합유리", why: "천장·지붕은 일반적으로 깨져도 떨어지지 않는 접합유리를 씁니다.", cap: "LAMINATED" },
+  ROOF: { kind: "LAMINATED", name: "접합유리", why: "천장·지붕에는 일반적으로 파손 시 파편이 중간막에 붙어 있도록 접합유리를 검토합니다. 적용 기준은 설계자가 확인합니다.", cap: "LAMINATED" },
   FURNITURE: { kind: "TEMPERED", name: "강화유리", why: "가구 상판·선반·인테리어는 일반적으로 강화유리를 씁니다.", cap: "TEMPER" },
-  SECURITY: { kind: "LAMINATED", name: "접합유리", why: "방범·방음은 중간막이 있는 접합유리를 씁니다 (중간막 종류는 견적 때 선택).", cap: "LAMINATED" },
+  SECURITY: { kind: "LAMINATED", name: "접합유리", why: "방범 목적에는 일반적으로 중간막이 있는 접합유리를 검토합니다. 방범·방음 성능은 중간막 종류·두께에 따라 다르며, 지금 고를 수 있는 중간막은 견적 요청 때 확인됩니다.", cap: "LAMINATED" },
 };
 
 async function productFinder(qx: Qx, input: { use?: string; widthMm?: number; heightMm?: number }): Promise<AiResult> {
@@ -239,7 +265,7 @@ async function productFinder(qx: Qx, input: { use?: string; widthMm?: number; he
     risks,
     missing,
     actions: [{ label: `${rule.name}으로 견적 요청서 열기`, route: `/portal/request?kind=${rule.kind}` }],
-    sources: ["입력한 용도·크기", "한별강화 공개 가공 범위 (두께·크기 한계)"],
+    sources: ["입력한 용도·크기", "한별강화 공개 가공 범위 (크기 한계)"],
     limits: ["일반적인 쓰임에 따른 안내입니다 — 안전·법규 적합성은 설계자 확인이 필요하고, 제작 가능 여부와 금액은 견적에서 확정됩니다.", "학습된 AI가 아니라 정해진 규칙입니다."],
   };
 }

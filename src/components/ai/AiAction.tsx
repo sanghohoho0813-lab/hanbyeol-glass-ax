@@ -9,7 +9,9 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, Copy, Info, Sparkles } from "lucide-react";
 import { call } from "@/lib/client/api";
-import { AI_ACTIONS, type AiActionId, type AiResult } from "@/lib/shared/aiRegistry";
+import { AI_ACTIONS, type AiActionId, type AiMethod, type AiResult } from "@/lib/shared/aiRegistry";
+
+const METHOD_LABEL: Record<AiMethod, string> = { RULE: "규칙", STATISTICAL: "통계 집계", OPTIMIZATION: "최적화 계산", TEMPLATE: "문장 틀" };
 import { Modal } from "@/components/ui/overlay";
 import { Button, ErrorBox, LoadingBlock, cx } from "@/components/ui/ui";
 
@@ -91,12 +93,12 @@ export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApply
       {/* 실제 작동 방식 — 항상 맨 위 */}
       <p className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-ai-line bg-ai-soft px-3 py-1 text-[0.76rem] font-bold text-ai-strong" data-testid="ai-mode">
         <Sparkles size={14} aria-hidden /> {r.modeLabel}
-        <span className="font-semibold text-ink-3">· {r.method.join("·")} · {r.version}{r.dataClass === "DEMO" ? " · 데모 데이터" : ""}</span>
+        <span className="font-semibold text-ink-3">· {r.method.map((m) => METHOD_LABEL[m] ?? m).join("·")} · {r.version}{r.dataClass === "DEMO" ? " · 데모 데이터" : ""}</span>
       </p>
 
       {r.status === "NO_DATA" && !r.top ? (
         <div className="rounded-[var(--radius-card)] border border-line bg-surface-2 p-4">
-          <p className="font-bold">분석할 데이터가 아직 없습니다</p>
+          <p className="font-bold">{r.risks.length ? "새로 처리할 항목은 없지만 확인할 위험이 있습니다" : "분석할 데이터가 아직 없습니다"}</p>
           {r.missing.map((m) => (
             <p key={m} className="mt-1 text-ink-2">{m}</p>
           ))}
@@ -104,7 +106,7 @@ export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApply
       ) : (
         r.top && (
           <section aria-label="추천" className="rounded-[var(--radius-card)] border border-ai-line bg-ai-soft/60 p-4" data-testid="ai-top">
-            <p className="text-[0.74rem] font-bold text-ai-strong">가장 먼저</p>
+            <p className="text-[0.74rem] font-bold text-ai-strong">추천</p>
             <p className="mt-0.5 text-[1.05rem] font-extrabold leading-snug text-ink">{r.top.title}</p>
             <p className="mt-1 text-ink-2">{r.top.reason}</p>
           </section>

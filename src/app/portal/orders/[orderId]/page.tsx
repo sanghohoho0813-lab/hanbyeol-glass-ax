@@ -96,7 +96,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
               </div>
             </Section>
             {d.shipments.length > 0 && (
-              <Section title="출하">
+              <Section primary title="출하">
                 <ul className="space-y-2">
                   {d.shipments.map((s) => (
                     <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line px-3 py-2.5 text-[0.86rem]">
@@ -125,7 +125,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
               </Section>
             )}
             {d.invoices.length > 0 && (
-              <Section title="청구 · 입금">
+              <Section primary title="청구 · 입금">
                 <ul className="divide-y divide-line">
                   {d.invoices.map((i) => (
                     <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.86rem]">
