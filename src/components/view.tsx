@@ -6,7 +6,7 @@
  * - StepBar: 업무의 현재 단계 · 남은 단계
  * 중요한 경고·필수 고지·권한·실제/데모 구분은 Disclose 안에 넣지 않는다.
  */
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronDown, LayoutList, Sparkle } from "lucide-react";
 import { useView } from "@/lib/client/view";
 import { cx } from "@/components/ui/ui";
@@ -39,6 +39,35 @@ export function ViewToggle({ compact, className }: { compact?: boolean; classNam
     </div>
     </div>
   );
+}
+
+/** 이 안의 Section은 접지 않는다 (이미 '더 보기'를 펼친 영역 안 — 두 번 펼치게 하지 않음) */
+const OpenScope = createContext(false);
+export const useOpenScope = () => useContext(OpenScope);
+export function OpenSections({ children }: { children: ReactNode }) {
+  return <OpenScope.Provider value>{children}</OpenScope.Provider>;
+}
+
+/**
+ * 간편하게 보기에서 Section 접기 상태 — 기본 보기·핵심(primary)·펼친 영역 안은 항상 펼침
+ * 투어·시연 대상(names)이면 revealTarget으로 자동으로 펼친다
+ */
+export function useFold(primary: boolean | undefined, names: (string | undefined)[]): { folded: boolean; open: () => void; close: () => void; canFold: boolean } {
+  const { simple } = useView();
+  const scoped = useOpenScope();
+  const [open, setOpen] = useState(false);
+  const key = names.filter(Boolean).join("|");
+  useEffect(() => {
+    if (!key) return;
+    const list = key.split("|");
+    const on = (e: Event) => {
+      if (list.includes(String((e as CustomEvent).detail))) setOpen(true);
+    };
+    window.addEventListener("hb:reveal", on);
+    return () => window.removeEventListener("hb:reveal", on);
+  }, [key]);
+  const canFold = simple && !primary && !scoped;
+  return { folded: canFold && !open, open: () => setOpen(true), close: () => setOpen(false), canFold };
 }
 
 /** 안내 투어·시연 코스가 강조할 대상이 접힌 영역 안에 있으면 먼저 펼친다 */
@@ -87,7 +116,7 @@ export function Disclose({ label, hint, count, children, testid, forceOpen, reve
       </button>
       {open && (
         <div id={id} className="mt-3 space-y-5">
-          {children}
+          <OpenSections>{children}</OpenSections>
         </div>
       )}
     </div>

@@ -145,7 +145,7 @@ function Lab({ materials }: { materials: Inv["materials"] }) {
             </Card>
           ) : (
             <>
-              <Section title={`${r.material.name} · 조각 ${r.pieces}개`} sub={`${r.source} · 칼날 ${r.conditions.kerfMm}mm · 트림 ${r.conditions.trimMm}mm · 원판 ${r.conditions.sheetSizes.join(", ")} · 회전 ${r.conditions.rotation ? "허용" : "금지"}`} testid="lab-result">
+              <Section primary title={`${r.material.name} · 조각 ${r.pieces}개`} sub={`${r.source} · 칼날 ${r.conditions.kerfMm}mm · 트림 ${r.conditions.trimMm}mm · 원판 ${r.conditions.sheetSizes.join(", ")} · 회전 ${r.conditions.rotation ? "허용" : "금지"}`} testid="lab-result">
                 <div className="-mx-5 overflow-x-auto border-y border-line">
                   <table className="tbl min-w-[620px]">
                     <thead>

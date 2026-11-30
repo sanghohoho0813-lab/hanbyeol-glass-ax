@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, Search } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import { useView } from "@/lib/client/view";
 import type { MarginGrade } from "@/lib/engine/salesView";
 import { CHANNEL_LABEL, ORDER_STATUS_LABEL, ORDER_TONE, RFQ_STATUS, VERDICT } from "@/lib/client/labels";
 import { ago, day, pct, won } from "@/lib/client/format";
@@ -59,6 +60,7 @@ function Quotes() {
   const [tab, setTab] = useState<TabId>(() => (TABS.some((t) => t.id === sp.get("status")) ? (sp.get("status") as TabId) : "open"));
   const [text, setText] = useState("");
   const q = useQuery<Row[]>("rfq.list", {});
+  const { simple } = useView();
   const canPrice = me?.role !== "production";
   const isCeo = me?.role === "ceo";
   const canCreate = me?.role === "ceo" || me?.role === "office";
@@ -98,7 +100,7 @@ function Quotes() {
               <Empty title="해당하는 요청이 없습니다." />
             ) : (
               <>
-                <div className="hidden overflow-x-auto @4xl/main:block">
+                <div className={cx("hidden overflow-x-auto", !simple && "@4xl/main:block")}>
                   <table className="tbl">
                     <thead>
                       <tr>
@@ -149,7 +151,7 @@ function Quotes() {
                     </tbody>
                   </table>
                 </div>
-                <ul className="divide-y divide-line @4xl/main:hidden">
+                <ul className={cx("divide-y divide-line", !simple && "@4xl/main:hidden")}>
                   {rows.map((r) => (
                     <li key={r.id}>
                       <Link href={`/ax/quotes/${r.id}`} className="hov hov-row press block px-4 py-3" data-testid="quote-card">

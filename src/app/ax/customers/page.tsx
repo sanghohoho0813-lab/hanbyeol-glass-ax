@@ -5,6 +5,7 @@ import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Plus, Search } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
+import { useView } from "@/lib/client/view";
 import { CUSTOMER_STATUS, SEGMENT_LABEL } from "@/lib/client/labels";
 import { ago, day, man, pct, won } from "@/lib/client/format";
 import { Q, SB } from "@/components/common";
@@ -49,6 +50,7 @@ function Customers() {
   const [tab, setTab] = useState<"list" | "inquiries">(sp.get("tab") === "inquiries" ? "inquiries" : "list");
   const [text, setText] = useState("");
   const q = useQuery<Row[]>("customer.list", {});
+  const { simple } = useView();
   const rows = useMemo(() => (q.data ?? []).filter((r) => !text || r.name.includes(text) || r.code.includes(text)), [q.data, text]);
   return (
     <div>
@@ -76,7 +78,7 @@ function Customers() {
                 <Empty title="거래처가 없습니다." />
               ) : (
                 <>
-                  <div className="hidden overflow-x-auto @4xl/main:block">
+                  <div className={cx("hidden overflow-x-auto", !simple && "@4xl/main:block")}>
                     <table className="tbl">
                       <thead>
                         <tr>
@@ -120,7 +122,7 @@ function Customers() {
                       </tbody>
                     </table>
                   </div>
-                  <ul className="divide-y divide-line @4xl/main:hidden">
+                  <ul className={cx("divide-y divide-line", !simple && "@4xl/main:hidden")}>
                     {rows.map((r) => (
                       <li key={r.id}>
                         <Link href={`/ax/customers/${r.id}`} className="hov hov-row press block px-4 py-3">

@@ -1,7 +1,9 @@
 "use client";
 /** 화면 공통 조합 부품: 조회 상태 처리 · 상태 배지 · 금액 · 간단 차트 · KPI 카드 · 사건 타임라인 */
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useFold } from "@/components/view";
 import { KPI_CONTRACTS, type KpiValue } from "@/lib/engine/kpi";
 import { MARGIN_GRADE_LABEL, type MarginGrade } from "@/lib/engine/salesView";
 import { EVENT_LABEL, lab } from "@/lib/client/labels";
@@ -177,6 +179,7 @@ export function CaseTimeline({ events, title = "사건 이력" }: { events: Even
       {events.length === 0 ? (
         <Empty title="기록이 없습니다." />
       ) : (
+        // allow-side-border: 사건 타임라인의 세로 연결선 (카드 강조가 아닌 실제 타임라인 선 · v5.1 §3.2 허용)
         <ol className="relative mx-5 mb-4 mt-1 border-l-2 border-line pl-4" data-testid="case-timeline">
           {events.map((e) => (
             <li key={e.seq} className="relative pb-3 last:pb-0">
@@ -206,11 +209,49 @@ function describePayload(e: EventRow): string {
   return bits.length ? ` · ${bits.join(" · ")}` : "";
 }
 
-export function Section({ title, sub, right, children, className, tour, testid }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; tour?: string; testid?: string }) {
+/**
+ * 제목이 있는 카드 묶음
+ * 간편하게 보기: 핵심(primary)이 아니면 제목 + 한 줄 요약(sub) + '펼쳐보기'로 접힌다 — 같은 내용·같은 기능, 누르면 그대로 펼침
+ * 중요한 경고·필수 정보가 들어 있으면 primary로 두거나, sub에 핵심 숫자를 적어 접혀도 보이게 한다
+ */
+export function Section({ title, sub, right, children, className, tour, testid, primary }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; tour?: string; testid?: string; primary?: boolean }) {
+  const f = useFold(primary, [tour, testid]);
+  const id = useId();
+  if (f.folded)
+    return (
+      <Card className={className} data-tour={tour} data-testid={testid} data-folded="true">
+        <button type="button" onClick={f.open} aria-expanded={false} aria-controls={id} className="hov press flex min-h-[56px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left" data-testid={testid ? `${testid}-expand` : undefined}>
+          <span className="min-w-0">
+            <span className="block text-[1rem] font-bold leading-snug text-ink">{title}</span>
+            {sub && <span className="mt-0.5 block text-[0.78rem] text-ink-3">{sub}</span>}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-[0.78rem] font-semibold text-ink-2">
+            펼쳐보기 <ChevronDown size={15} aria-hidden />
+          </span>
+        </button>
+      </Card>
+    );
   return (
     <Card className={className} data-tour={tour} data-testid={testid}>
-      <CardHead title={title} sub={sub} right={right} />
-      <div className="px-5 pb-5">{children}</div>
+      <CardHead
+        title={title}
+        sub={sub}
+        right={
+          f.canFold ? (
+            <>
+              {right}
+              <button type="button" onClick={f.close} aria-expanded aria-controls={id} className="hov press inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line px-3 text-[0.76rem] font-semibold text-ink-3">
+                접기 <ChevronDown size={14} className="rotate-180" aria-hidden />
+              </button>
+            </>
+          ) : (
+            right
+          )
+        }
+      />
+      <div id={id} className="px-5 pb-5">
+        {children}
+      </div>
     </Card>
   );
 }

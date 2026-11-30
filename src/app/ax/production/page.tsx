@@ -13,6 +13,7 @@ import { CmdButton, ReasonButton } from "@/components/actions";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
 import { Disclose, revealTarget } from "@/components/view";
+import { AiButton } from "@/components/ai/AiAction";
 import { useView } from "@/lib/client/view";
 
 interface Board {
@@ -49,9 +50,12 @@ function Production() {
         title="생산계획"
         sub={simple ? "계획할 주문 → 재단 → 강화로 순서로 처리하세요. 전체 일정·공정 부하는 아래에서 펼쳐 봅니다." : "발주 확정 주문을 재질별로 묶어 원판·잔재 배치와 강화로 적재를 계산하고, 유한용량 일정으로 출하일을 다시 계산합니다."}
         right={
-          <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done="전체 일정을 다시 계산했습니다.">
-            일정 다시 계산
-          </CmdButton>
+          <>
+            {canPlan && <AiButton actionId="PRODUCTION_MERGE_ANALYSIS" />}
+            <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done="전체 일정을 다시 계산했습니다.">
+              일정 다시 계산
+            </CmdButton>
+          </>
         }
       />
       <Q q={q} rows={8}>
@@ -100,7 +104,7 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
   }
   const matsOf = (o: Board["orders"][number]) => [...new Set(o.lines.flatMap((l) => l.spec.plies.map((p) => p.materialId)))];
   return (
-    <Section title="계획 전 주문" sub={`재단할 조각이 남은 주문 ${pending.length}건 · 같은 재질을 함께 선택하면 한 번에 배치합니다`} tour="prod-merge" testid="plan-builder">
+    <Section primary title="계획 전 주문" sub={`재단할 조각이 남은 주문 ${pending.length}건 · 같은 재질을 함께 선택하면 한 번에 배치합니다`} tour="prod-merge" testid="plan-builder">
       {d.mergeGroups.length > 0 && (
         <div className="mb-4 grid gap-2 @3xl/main:grid-cols-2">
           {d.mergeGroups.map((g) => (
@@ -161,7 +165,7 @@ function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
   const [tab, setTab] = useState<"open" | "cut">("open");
   const list = d.plans.filter((p) => (tab === "open" ? ["PLANNED", "RELEASED"].includes(p.status) : p.status === "CUT"));
   return (
-    <Section title="재단 계획" sub="계획 → 작업 지시(원판 부족 확인) → 재단 완료(원판 소비·잔재 생성)" right={<Tabs value={tab} onChange={setTab} items={[{ id: "open", label: "진행", count: d.plans.filter((p) => ["PLANNED", "RELEASED"].includes(p.status)).length }, { id: "cut", label: "최근 완료" }]} />}>
+    <Section primary title="재단 계획" sub="계획 → 작업 지시(원판 부족 확인) → 재단 완료(원판 소비·잔재 생성)" right={<Tabs value={tab} onChange={setTab} items={[{ id: "open", label: "진행", count: d.plans.filter((p) => ["PLANNED", "RELEASED"].includes(p.status)).length }, { id: "cut", label: "최근 완료" }]} />}>
       {list.length === 0 ? (
         <Empty title={tab === "open" ? "진행 중인 계획이 없습니다." : "최근 14일 완료 기록이 없습니다."} />
       ) : (
@@ -209,7 +213,7 @@ function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
   const waiting = d.loads.filter((l) => l.status === "PLANNED");
   const ready = waiting.filter((l) => l.plan_status === "CUT");
   return (
-    <Section title="강화로 대기" sub={`재단이 끝난 로드 ${ready.length}회 · 재단 전 예약 ${waiting.length - ready.length}회`} tour="furnace-queue">
+    <Section primary title="강화로 대기" sub={`재단이 끝난 로드 ${ready.length}회 · 재단 전 예약 ${waiting.length - ready.length}회`} tour="furnace-queue">
       {waiting.length === 0 ? (
         <Empty title="대기 중인 강화로 작업이 없습니다." />
       ) : (

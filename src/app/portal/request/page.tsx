@@ -1,14 +1,28 @@
 "use client";
 /** 거래처 견적 요청 — 제출 즉시 한별강화 내부 AX가 자동 접수·계산 (거래처에는 결과 견적만 보임) */
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { useSession } from "@/lib/client/session";
-import { RfqForm } from "@/components/forms/RfqForm";
+import { RfqForm, lineOfKind } from "@/components/forms/RfqForm";
 import { usePortal } from "@/components/shell/PortalShell";
 import { useToast } from "@/components/ui/overlay";
 import { Notice } from "@/components/ui/ui";
 
 export default function PortalRequestPage() {
+  return (
+    <Suspense>
+      <PortalRequest />
+    </Suspense>
+  );
+}
+
+const KINDS = ["TEMPERED", "HEAT_STRENGTHENED", "LAMINATED"] as const;
+
+function PortalRequest() {
   const { me } = useSession();
+  const sp = useSearchParams();
+  const kindParam = sp.get("kind");
+  const kind = KINDS.find((k) => k === kindParam);
   const { readOnly, href } = usePortal();
   const router = useRouter();
   const toast = useToast();
@@ -20,6 +34,7 @@ export default function PortalRequestPage() {
       <RfqForm
         internal={false}
         storageKey={`hb.draft.rfq.portal.${me?.id ?? "x"}`}
+        initial={kind ? { lines: [lineOfKind(kind)] } : undefined}
         onDone={(id, caseNo) => {
           toast("ok", `요청 ${caseNo} 접수되었습니다.`);
           router.push(href(`/portal/rfq/${id}`));

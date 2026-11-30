@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Building2, ChevronDown, LayoutDashboard, Play, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import { call } from "@/lib/client/api";
-import { demoAccounts, demoLogin, pickDemo, type DemoSide } from "@/lib/client/demo";
+import { demoAccounts, demoLogin, pickDemo, rememberDemo, setLoggedOut, type DemoSide } from "@/lib/client/demo";
 import { broadcastSession, useSession } from "@/lib/client/session";
 import { ROLE_LABEL, type Role } from "@/lib/shared/roles";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -68,6 +68,16 @@ export function DemoBar() {
   async function loginAs(a: Account) {
     setBusy(a.id);
     try {
+      // 내부 ↔ 거래처를 오갈 때는 화면을 새로 연다 — 이전 역할의 화면이 새 권한으로 다시 조회되며 '권한 없음'이 잠깐 보이는 것을 막는다
+      const crossing = !me || (me.role === "customer") !== (a.role === "customer");
+      if (crossing) {
+        await call("/api/demo/login", { json: { memberId: a.id } });
+        rememberDemo(a);
+        setLoggedOut(false);
+        broadcastSession();
+        window.location.assign(homeOf(a.role));
+        return;
+      }
       await demoLogin(a, reload);
       setOpen(false);
       router.push(homeOf(a.role));
@@ -123,17 +133,17 @@ export function DemoBar() {
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <div role="group" aria-label="화면 전환 (로그인 없이)" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-white/10 p-0.5" data-testid="demo-switch">
               <button type="button" onClick={() => void go("internal")} disabled={!!busy} aria-pressed={side === "internal"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "internal" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-ax" title="한별강화 내부 AX 업무 화면 (마지막에 고른 역할, 처음엔 대표)">
-                <LayoutDashboard size={14} aria-hidden /> AX<span className="hidden md:inline"> 업무 화면</span>
+                <LayoutDashboard size={14} aria-hidden /> AX<span className="hidden xl:inline"> 업무 화면</span>
               </button>
               <button type="button" onClick={() => void go("customer")} disabled={!!busy} aria-pressed={side === "customer"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "customer" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-portal" title="거래처가 쓰는 B2B 포털 (마지막에 고른 거래처, 처음엔 첫 거래처)">
-                <Building2 size={14} aria-hidden /> 거래처<span className="hidden md:inline"> 포털</span>
+                <Building2 size={14} aria-hidden /> 거래처<span className="hidden xl:inline"> 포털</span>
               </button>
             </div>
             <div className="relative" ref={menu}>
               <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18" data-testid="persona-switch">
                 <UserRound size={15} aria-hidden />
-                <span className="hidden max-w-[7.5rem] truncate sm:inline lg:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
-                <span className="sr-only sm:hidden">{me ? `${me.name} · ${ROLE_LABEL[me.role]} (역할 바꾸기)` : "역할 선택"}</span>
+                <span className="hidden max-w-[7.5rem] truncate lg:inline xl:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
+                <span className="sr-only lg:hidden">{me ? `${me.name} · ${ROLE_LABEL[me.role]} (역할 바꾸기)` : "역할 선택"}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
               {open && (
@@ -148,16 +158,16 @@ export function DemoBar() {
               )}
             </div>
             <button type="button" onClick={() => window.dispatchEvent(new Event("hb:tour"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex xl:px-2.5" data-testid="tour-start" aria-label="화면 투어" title="화면 투어">
-              <Sparkles size={15} aria-hidden /> <span className="hidden lg:inline">투어</span>
+              <Sparkles size={15} aria-hidden /> <span className="hidden xl:inline">투어</span>
             </button>
             <button type="button" onClick={() => window.dispatchEvent(new Event("hb:present"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex xl:px-2.5" data-testid="present-start" aria-label="화면별 설명" title="화면별 설명 (데이터를 바꾸지 않음)">
-              <Presentation size={15} aria-hidden /> <span className="hidden lg:inline">설명</span>
+              <Presentation size={15} aria-hidden /> <span className="hidden xl:inline">설명</span>
             </button>
             <button type="button" onClick={() => window.dispatchEvent(new Event("hb:course"))} className="hov press hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#F2B48F] px-2.5 font-bold text-[#1b232c] hover:brightness-105 sm:inline-flex" data-testid="course-start" title="거래처 포털 ↔ 내부 AX를 오가며 한 사건을 끝까지 실행 (3~5분)">
               <Play size={14} aria-hidden /> 시연 코스
             </button>
             <button type="button" onClick={() => setReset(true)} className="hov press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:px-2.5" data-testid="demo-reset" aria-label="데모 초기화">
-              <RotateCcw size={15} aria-hidden /> <span className="hidden lg:inline">초기화</span>
+              <RotateCcw size={15} aria-hidden /> <span className="hidden xl:inline">초기화</span>
             </button>
           </div>
         </div>

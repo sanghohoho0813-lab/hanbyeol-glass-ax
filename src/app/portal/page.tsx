@@ -1,5 +1,5 @@
 "use client";
-/** 거래처 포털 홈 — 결정할 견적 · 진행 중 주문(단계) · 출하 · 진행 중 요청 */
+/** 거래처 포털 홈 — 가공 품목(판매 품목)을 먼저 · 도착한 견적 알림 · 내 거래 현황(결정할 견적 · 진행 중 주문 · 출하 · 보낸 요청) */
 import { ArrowRight, Plus, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
@@ -7,6 +7,7 @@ import { ago, day, dt, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
 import { Steps } from "@/components/portal/Steps";
+import { ProductCatalog } from "@/components/portal/Products";
 import { PortalLink, usePortal } from "@/components/shell/PortalShell";
 import { Badge, Card, Empty, cx } from "@/components/ui/ui";
 import { Disclose } from "@/components/view";
@@ -37,9 +38,10 @@ export default function PortalHome() {
           <div className="space-y-5">
             <div className="rise flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
-                <h1 className="text-[1.6rem] font-extrabold tracking-tight">안녕하세요</h1>
+                <p className="text-[0.8rem] font-bold text-tink">㈜한별강화 강화·배강도·접합유리 가공</p>
+                <h1 className="mt-0.5 text-[1.6rem] font-extrabold tracking-tight">어떤 유리가 필요하세요?</h1>
                 <p className="mt-0.5 text-[0.84rem] text-ink-3" data-testid="portal-benefit">
-                  {simple ? "견적 요청 · 도착한 견적 · 주문 진행을 여기서 바로 확인합니다." : "도면을 올리면 제작 가능 여부·견적·출하일 회신 예정 시각을 바로 받고, 생산·출하 진행을 전화 없이 확인합니다."}
+                  {simple ? "품목을 고르고 규격만 적으면 견적을 보내드립니다." : "규격(치수·수량·가공)이나 도면을 보내면 제작 가능 여부·견적·출하 가능일을 회신받고, 생산·출하 진행을 전화 없이 확인합니다."}
                 </p>
               </div>
               {!readOnly && (
@@ -50,8 +52,21 @@ export default function PortalHome() {
             </div>
 
             {toDecide.length > 0 && (
+              <PortalLink href={`/portal/rfq/${toDecide[0].rfq_id}`} className="hov press flex min-h-[52px] items-center gap-3 rounded-[var(--radius-card)] border border-[var(--t-active)]/40 bg-active-soft px-4 py-3" testid="portal-quote-alert">
+                <span className="min-w-0 flex-1 text-[0.92rem] font-bold text-ink">
+                  견적이 도착했습니다 · {toDecide.length}건 <span className="font-normal text-ink-2">— 금액·출하 가능일을 확인하고 발주하세요</span>
+                </span>
+                <ArrowRight size={17} className="shrink-0 text-tink" aria-hidden />
+              </PortalLink>
+            )}
+
+            <ProductCatalog compact={simple} />
+
+            <h2 className="pt-2 text-[1.15rem] font-extrabold tracking-tight">내 거래 현황</h2>
+
+            {toDecide.length > 0 && (
               <section aria-label="결정할 견적">
-                <h2 className="mb-2 text-[1rem] font-bold">견적이 도착했습니다 · {toDecide.length}건</h2>
+                <h3 className="mb-2 text-[1rem] font-bold">결정할 견적 · {toDecide.length}건</h3>
                 <div className="grid gap-3 @2xl/main:grid-cols-2">
                   {toDecide.map((x) => (
                     <PortalLink key={x.id} href={`/portal/rfq/${x.rfq_id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border-2 border-[var(--t-active)]/40 bg-surface p-4" testid="portal-quote-card">
@@ -73,7 +88,7 @@ export default function PortalHome() {
             )}
 
             <section aria-label="진행 중 주문">
-              <h2 className="mb-2 text-[1rem] font-bold">진행 중 주문 · {active.length}건</h2>
+              <h3 className="mb-2 text-[1rem] font-bold">진행 중 주문 · {active.length}건</h3>
               {active.length === 0 ? (
                 <Card>
                   <Empty title="진행 중인 주문이 없습니다." />
@@ -108,7 +123,7 @@ export default function PortalHome() {
 
             {d.shipments.length > 0 && (
               <section aria-label="출하">
-                <h2 className="mb-2 text-[1rem] font-bold">출하 예정 · 운송 중</h2>
+                <h3 className="mb-2 text-[1rem] font-bold">출하 예정 · 운송 중</h3>
                 <Card>
                   <ul className="divide-y divide-line">
                     {d.shipments.map((s) => (
@@ -130,7 +145,7 @@ export default function PortalHome() {
 
             {(pending.length > 0 || declined.length > 0) && (
               <section aria-label="견적 요청">
-                <h2 className="mb-2 text-[1rem] font-bold">보낸 견적 요청</h2>
+                <h3 className="mb-2 text-[1rem] font-bold">보낸 견적 요청</h3>
                 <Card>
                   <ul className="divide-y divide-line">
                     {[...pending, ...declined].map((r) => (

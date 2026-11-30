@@ -56,7 +56,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
               </p>
             </Card>
             {o.cancel_requested && <Notice tone="warn" title="취소 요청을 보냈습니다">한별강화 담당자가 생산 진행 상황을 확인한 뒤 연락드립니다.</Notice>}
-            <Section title="품목별 진행">
+            <Section primary title="품목별 진행">
               <ul className="space-y-3">
                 {d.lines.map((l) => (
                   <li key={l.id}>

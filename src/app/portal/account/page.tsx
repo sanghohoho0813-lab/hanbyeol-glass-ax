@@ -25,7 +25,7 @@ export default function PortalAccountPage() {
       <Q q={q} rows={5}>
         {(d) => (
           <>
-            <Section title="회사 정보" sub="변경이 필요하면 문의로 알려주세요">
+            <Section primary title="회사 정보" sub="변경이 필요하면 문의로 알려주세요">
               <KV cols={2} items={[["회사명", d.customer.name], ["사업자등록번호", d.customer.biz_no || "—"], ["전화", d.customer.phone || "—"], ["이메일", d.customer.email || "—"], ["주소", d.customer.address || "—"], ["결제 조건", `${d.customer.payment_terms_days}일`]]} />
             </Section>
             <Section title="우리 회사 계정">

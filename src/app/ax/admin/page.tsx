@@ -87,7 +87,7 @@ function Users({ d, isCeo }: { d: AD; isCeo: boolean }) {
   );
   return (
     <div className="space-y-5">
-      <Section title={`내부 사용자 ${internal.length}명`} sub="대표: 전체 · 사무실: 견적·거래처·출하·청구 · 생산: 생산·품질·출하 (판매가·원가·마진 제외)" right={<CreateMemberButton roles={isCeo ? ["office", "production", "ceo"] : ["office", "production"]} />}>
+      <Section primary title={`내부 사용자 ${internal.length}명`} sub="대표: 전체 · 사무실: 견적·거래처·출하·청구 · 생산: 생산·품질·출하 (판매가·원가·마진 제외)" right={<CreateMemberButton roles={isCeo ? ["office", "production", "ceo"] : ["office", "production"]} />}>
         <ul className="divide-y divide-line">
           {internal.map((m) => (
             <Row key={m.id} m={m} />

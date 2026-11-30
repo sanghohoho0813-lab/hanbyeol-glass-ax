@@ -22,6 +22,11 @@
   --color-bad-soft: #fdecea;
   --color-info: #1f5fbf;
   --color-info-soft: #e9f0fc;
+  /* AI 버튼 전용 보라 (v5.1 §4.2) — 테마와 무관하게 고정 · 흰 글씨 대비 7:1 이상 · 카드 장식·편측 띠에는 쓰지 않는다 */
+  --color-ai: #6d28d9;
+  --color-ai-strong: #5b21b6;
+  --color-ai-soft: #f3eefe;
+  --color-ai-line: #d9c9fb;
   --color-g-ops: #5b8def;
   --color-g-growth: #d79a43;
   --color-g-ax: #3c9a75;

@@ -12,6 +12,7 @@ import { CaseNo, DueBadge, GradeBadge, HBars, KpiCard, Q, SB, Section, TableWrap
 import type { MarginGrade } from "@/lib/engine/salesView";
 import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
 import { Disclose, SimpleOnly, revealTarget } from "@/components/view";
+import { AiButton } from "@/components/ai/AiAction";
 import { useView } from "@/lib/client/view";
 
 interface InboxRow {
@@ -56,7 +57,7 @@ export default function TodayPage() {
   const { simple } = useView();
   return (
     <div>
-      <PageHead kicker={day(q.data?.today ?? null)} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub={simple ? "지금 할 일과 핵심 숫자만 먼저 보여줍니다. 나머지는 ‘전체 현황 보기’에 있습니다." : "숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다."} />
+      <PageHead kicker={day(q.data?.today ?? null)} right={<AiButton actionId="AX_TODAY_BRIEFING" />} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub={simple ? "지금 할 일과 핵심 숫자만 먼저 보여줍니다. 나머지는 ‘전체 현황 보기’에 있습니다." : "숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다."} />
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">

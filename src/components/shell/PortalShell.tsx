@@ -96,24 +96,24 @@ function Inner({ children }: { children: ReactNode }) {
           </div>
         )}
         <header className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+2.25rem)]" : "top-[var(--demo-h,0px)]")}>
-          <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 lg:h-16">
-            <Link href={href("/portal")}>
+          <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 lg:h-16">
+            <Link href={href("/portal")} className="shrink-0">
               <Brand sub={false} />
             </Link>
-            <span className="hidden truncate text-[0.8rem] font-semibold text-ink-3 sm:inline">· 거래처 포털</span>
-            <nav className="ml-auto hidden items-center gap-0.5 md:flex" aria-label="포털 메뉴">
+            <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-0.5 text-[0.72rem] font-bold text-ink-3 xl:inline">거래처 포털</span>
+            <nav className="ml-auto hidden min-w-0 items-center gap-1 md:flex" aria-label="포털 메뉴">
               {NAV.map((n) => {
                 const on = n.href === "/portal" ? path === "/portal" : path.startsWith(n.href);
                 return (
-                  <Link key={n.href} href={href(n.href)} aria-current={on ? "page" : undefined} className={cx("hov rounded-lg px-3 py-2 text-[0.84rem] font-semibold", on ? "bg-active-soft text-tink" : "text-ink-2 hover:bg-[#f1f2f4]")}>
+                  <Link key={n.href} href={href(n.href)} aria-current={on ? "page" : undefined} className={cx("hov inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-xl px-3.5 text-[0.9rem] font-semibold", on ? "bg-active-soft text-tink" : "text-ink-2 hover:bg-[#f1f2f4]")}>
                     {n.label}
                   </Link>
                 );
               })}
             </nav>
-            <div className="ml-auto flex items-center gap-1 md:ml-2">
-              <ViewToggle compact className="hidden lg:inline-flex" />
-              <DeviceSwitch className="hidden lg:inline-flex" />
+            <div className="ml-auto flex shrink-0 items-center gap-1 md:ml-1">
+              <ViewToggle compact className="hidden xl:block" />
+              <DeviceSwitch className="hidden xl:inline-flex" />
               <PrefsButton />
               {!preview && (
                 <button type="button" onClick={() => void logout().then(() => router.replace("/login"))} className="hov press rounded-lg p-2 text-ink-3 hover:bg-[#f1f2f4]" aria-label="로그아웃" data-testid="portal-logout">
@@ -128,7 +128,7 @@ function Inner({ children }: { children: ReactNode }) {
             </p>
           )}
         </header>
-        <main id="main" className="@container/main mx-auto w-full min-w-0 max-w-5xl px-4 pb-28 pt-5 md:pb-12">
+        <main id="main" className="@container/main mx-auto w-full min-w-0 max-w-6xl px-4 pb-28 pt-5 md:pb-12">
           {name && (
             <p className="mb-1 text-[0.8rem] font-semibold text-ink-3" data-testid="portal-customer">
               {name} {me.role === "customer" && <span className="font-normal">· {me.name}님</span>}

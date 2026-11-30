@@ -76,7 +76,7 @@ function Ready({ d, preselect }: { d: FD; preselect: string | null }) {
   const [open, setOpen] = useState<string | null>(preselect && list.some((o) => o.id === preselect) ? preselect : null);
   const order = list.find((o) => o.id === open);
   return (
-    <Section title="출하할 수 있는 주문" sub="검사 합격 수량 − 이미 출하한 수량 · 부분 출하 가능">
+    <Section primary title="출하할 수 있는 주문" sub="검사 합격 수량 − 이미 출하한 수량 · 부분 출하 가능">
       {list.length === 0 ? (
         <Empty title="출하할 수 있는 수량이 없습니다." />
       ) : (
@@ -215,7 +215,7 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
   return (
     <div className="space-y-5">
       {unbilled.length > 0 && (
-        <Section title={`출하 후 미청구 ${unbilled.length}건`} sub="물건은 나갔지만 청구서를 발행하지 않았습니다">
+        <Section primary title={`출하 후 미청구 ${unbilled.length}건`} sub="물건은 나갔지만 청구서를 발행하지 않았습니다">
           <ul className="divide-y divide-line">
             {unbilled.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.84rem]">

@@ -254,6 +254,9 @@ export const DEMO_COST_PARAMS: CostParams = {
   vatRate: 0.1,
 };
 
+/** 원가 보정 대상 이름 (화면·코치 제목에 내부 키 대신) */
+export const CALIBRATION_FACTOR_LABEL: Record<string, string> = { materialContingencyRate: "원판 예비율", breakageRate: "파손 예비율" };
+
 export const PRODUCT_LABEL: Record<string, string> = {
   TEMPERED: "강화유리",
   HEAT_STRENGTHENED: "배강도유리",

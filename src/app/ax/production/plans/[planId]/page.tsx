@@ -90,7 +90,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                 )}
               </div>
               <p className="text-[0.74rem] text-ink-3">일반 방식 = 같은 조각을 선반형(FFDH)·기본 규격 1종·잔재 미사용으로 배치한 비교 기준 (한별강화의 실제 현재 재단 방식은 확인 전). 개선 효과의 실측은 재단 완료 기록이 쌓인 뒤 실증·성과 화면에서 봅니다.</p>
-              <Section title="배치도" sub={`조각 ${m.pieces}개 · 칼날·트림 반영 실제 좌표`}>
+              <Section primary title="배치도" sub={`조각 ${m.pieces}개 · 칼날·트림 반영 실제 좌표`}>
                 <NestingView stocks={p.layout} max={12} width={240} testid="plan-layout" />
               </Section>
               <div className="grid gap-5 @4xl/main:grid-cols-2">

@@ -174,3 +174,55 @@ test("데모: 로그인 없이 AX 업무 화면 ↔ 거래처 포털 한 번에 
   const me = (await (await page.request.get("/api/auth/me")).json()) as { me: { role: string } };
   expect(me.me.role).toBe("office");
 });
+
+test("보기 방식: 간편하게 보기 — 핵심만 펼치고 나머지는 '펼쳐보기' · 새로고침·이동해도 유지 · 기본 보기로 돌아가면 그대로", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "ceo");
+  await page.goto("/ax");
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  // 기본 보기: 처리할 일 6종이 바로 보이고 '전체 현황 보기' 버튼은 없다
+  await expect(page.getByTestId("q-toplan")).toBeVisible();
+  await expect(page.getByTestId("today-more-toggle")).toHaveCount(0);
+  await page.getByTestId("view-simple").first().click();
+  await expect(page.locator("html")).toHaveAttribute("data-view", "simple");
+  await expect(page.getByTestId("simple-today")).toBeVisible();
+  await expect(page.getByTestId("q-toplan")).toHaveCount(0);
+  await page.getByTestId("today-more-toggle").click();
+  await expect(page.getByTestId("q-toplan")).toBeVisible();
+  // 새로고침 · 다른 화면으로 이동해도 간편 보기 유지
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-view", "simple");
+  await expect(page.getByTestId("simple-today")).toBeVisible();
+  await page.getByTestId("nav-ax-production").click();
+  await expect(page.getByTestId("plan-builder")).toBeVisible();
+  await expect(page.getByTestId("prod-more-toggle")).toBeVisible();
+  // 접힌 Section은 같은 내용을 펼쳐 보여준다 (품질: 불량 유형 등)
+  await page.goto("/ax/quality");
+  const folded = page.locator("[data-folded=true]").first();
+  await expect(folded).toBeVisible();
+  const n = await page.locator("[data-folded=true]").count();
+  await folded.getByRole("button").click();
+  await expect(page.locator("[data-folded=true]")).toHaveCount(n - 1);
+  // 기본 보기로 돌아가면 접힌 묶음이 없다
+  await page.getByTestId("view-standard").first().click();
+  await expect(page.locator("[data-folded=true]")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-view", "standard");
+});
+
+test("거래처 포털 홈: 판매 품목 3종이 먼저 · 품목을 고르면 그 품목으로 견적 요청서가 열린다", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "customer:0");
+  await page.goto("/portal");
+  const products = page.getByTestId("portal-products");
+  await expect(products).toBeVisible();
+  for (const slug of ["tempered", "heat-strengthened", "laminated"]) await expect(page.getByTestId(`portal-product-${slug}`)).toBeVisible();
+  // 품목이 거래 현황보다 위에
+  const pY = (await products.boundingBox())!.y;
+  const oY = (await page.getByRole("heading", { name: "내 거래 현황" }).boundingBox())!.y;
+  expect(pY).toBeLessThan(oY);
+  // 공개 범위만: 원가·단가 문구 없음
+  await expect(products).not.toContainText(/원가|단가|마진/);
+  await page.getByTestId("portal-request-laminated").click();
+  await page.waitForURL(/\/portal\/request\?kind=LAMINATED/);
+  await expect(page.locator("select").filter({ hasText: "접합유리" }).first()).toHaveValue("LAMINATED");
+});

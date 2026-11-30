@@ -117,7 +117,7 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
 export function PriceCard({ r }: { r: QuoteResult }) {
   if (isSales(r)) return <SalesPriceCard r={r} />;
   return (
-    <Section title="가격 · 원가" sub={`원가 기준: ${r.cost.basis === "MERGED" ? "통합 생산 적용" : "단독 생산"} · 최저가 = 원가 ÷ (1 − 최소 마진)`}>
+    <Section primary title="가격 · 원가" sub={`원가 기준: ${r.cost.basis === "MERGED" ? "통합 생산 적용" : "단독 생산"} · 최저가 = 원가 ÷ (1 − 최소 마진)`}>
       <KV
         cols={3}
         items={[
@@ -163,7 +163,7 @@ export function PriceCard({ r }: { r: QuoteResult }) {
 function SalesPriceCard({ r }: { r: QuoteResult }) {
   const g = gradeOf(r);
   return (
-    <Section title="가격 기준선" sub={`추천가 = 목표 마진 · 하한가 = 최소 마진 (마진 기준·원가는 대표 전용) · ${r.cost.basis === "MERGED" ? "통합 생산 기준" : "단독 생산 기준"}`} testid="sales-price-card">
+    <Section primary title="가격 기준선" sub={`추천가 = 목표 마진 · 하한가 = 최소 마진 (마진 기준·원가는 대표 전용) · ${r.cost.basis === "MERGED" ? "통합 생산 기준" : "단독 생산 기준"}`} testid="sales-price-card">
       <KV
         cols={3}
         items={[

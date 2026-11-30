@@ -13,6 +13,7 @@ import type { DataClass, EvidenceClass } from "@/lib/shared/roles";
 import { v } from "@/lib/shared/v";
 import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar";
 import { PILOT_DEFAULTS, RESULT_RULES, pilotOf, resultWindowOf } from "@/lib/engine/pilot";
+import { CALIBRATION_FACTOR_LABEL } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
 import { elevated } from "../context";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
@@ -441,7 +442,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
     for (const i of overdue) out.push({ kind: "OVERDUE", targetType: "customer", targetId: i.customer_id, caseNo: i.case_no, title: `${i.customer} 미수금 확인`, reason: `결제 기한 ${i.due_on} 경과 · 미수 ${i.outstanding.toLocaleString()}원`, expectedEffect: "미수금 회수", route: `/ax/finance?customer=${i.customer_id}`, verifyEvent: "PAYMENT_RECORDED|CRM_ACTIVITY_LOGGED", score: i.outstanding / 1000 });
     if (role === "ceo") {
       const cal = await tx.query<{ id: string; factor: string; sample_n: number }>(`select id, factor, sample_n from calibration_proposals where status = 'PROPOSED' limit 3`);
-      for (const c of cal) out.push({ kind: "CALIBRATION", targetType: "calibration", targetId: c.id, caseNo: null, title: `원가 보정 제안 검토 (${c.factor})`, reason: `종료 주문 ${c.sample_n}건의 예상-실제 차이`, expectedEffect: "다음 견적의 원가 정확도 개선", route: "/ax/profit", verifyEvent: "CALIBRATION_DECIDED", score: 800 });
+      for (const c of cal) out.push({ kind: "CALIBRATION", targetType: "calibration", targetId: c.id, caseNo: null, title: `원가 보정 제안 검토 (${CALIBRATION_FACTOR_LABEL[c.factor] ?? c.factor})`, reason: `종료 주문 ${c.sample_n}건의 예상-실제 차이`, expectedEffect: "다음 견적의 원가 정확도 개선", route: "/ax/profit", verifyEvent: "CALIBRATION_DECIDED", score: 800 });
     }
   }
   if (role === "production" || role === "ceo") {

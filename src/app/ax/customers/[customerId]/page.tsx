@@ -110,7 +110,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
             <div className="mt-4 space-y-5">
               {tab === "deals" && (
                 <>
-                  <Section title="견적 요청" right={<LinkButton href="/ax/quotes/new" size="sm">요청 입력</LinkButton>}>
+                  <Section primary title="견적 요청" right={<LinkButton href="/ax/quotes/new" size="sm">요청 입력</LinkButton>}>
                     <ul className="divide-y divide-line">
                       {d.rfqs.map((r) => (
                         <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">
@@ -127,7 +127,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                       ))}
                     </ul>
                   </Section>
-                  <Section title="주문">
+                  <Section primary title="주문">
                     <ul className="divide-y divide-line">
                       {d.orders.map((o) => (
                         <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">

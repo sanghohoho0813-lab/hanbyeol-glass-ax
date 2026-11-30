@@ -119,7 +119,7 @@ export function ImportPanel() {
 
   return (
     <div className="space-y-5">
-      <Section title="운영 자료 이관" sub="엑셀에서 'CSV(쉼표로 분리)'로 저장한 파일을 올립니다. 저장 전에 미리 검사하고, 오류가 1건이라도 있으면 아무것도 저장하지 않습니다.">
+      <Section primary title="운영 자료 이관" sub="엑셀에서 'CSV(쉼표로 분리)'로 저장한 파일을 올립니다. 저장 전에 미리 검사하고, 오류가 1건이라도 있으면 아무것도 저장하지 않습니다.">
         <Tabs className="mb-3" value={kind} onChange={(k) => reset(k)} items={(Object.keys(IMPORT_KINDS) as ImportKind[]).map((k) => ({ id: k, label: IMPORT_KINDS[k].label }))} />
         <p className="text-[0.84rem] text-ink-2">{def.desc}</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">

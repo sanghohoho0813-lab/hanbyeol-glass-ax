@@ -10,6 +10,7 @@ import { CaseNo, HBars, Q, SB, Section } from "@/components/common";
 import { InspectionButton } from "@/components/forms/ProdForms";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Empty, ErrorBox, Field, Input, PageHead, Select, Stat, Tabs, cx } from "@/components/ui/ui";
+import { AiButton } from "@/components/ai/AiAction";
 
 interface QD {
   days: number;
@@ -33,7 +34,13 @@ export default function QualityPage() {
   const isCeo = me?.role === "ceo";
   return (
     <div>
-      <PageHead title="품질·재작업" sub="검사 결과는 불량 유형·원인과 함께 기록되고, 불합격 수량은 재작업 지시로 이어져 다음 생산계획에 자동 포함됩니다." right={<Tabs value={days} onChange={setDays} items={[{ id: "30", label: "30일" }, { id: "90", label: "90일" }, { id: "365", label: "1년" }]} />} />
+      <PageHead title="품질·재작업" sub="검사 결과는 불량 유형·원인과 함께 기록되고, 불합격 수량은 재작업 지시로 이어져 다음 생산계획에 자동 포함됩니다." right={
+          <>
+            <AiButton actionId="QUALITY_CAUSE_ANALYSIS" />
+            <Tabs value={days} onChange={setDays} items={[{ id: "30", label: "30일" }, { id: "90", label: "90일" }, { id: "365", label: "1년" }]} />
+          </>
+        }
+      />
       <Q q={q} rows={8}>
         {(d) => {
           const byOrder = new Map<string, QD["pending"]>();
@@ -47,7 +54,7 @@ export default function QualityPage() {
                 <Stat label="불량률" value={pct(d.defectRate)} sub="불합격 ÷ 검사 수량" />
                 <Stat label="처리 중 재작업" value={openRework.length} tone={openRework.length ? "warn" : undefined} />
               </div>
-              <Section title="검사 대기" sub="강화·접합까지 끝나 검사할 수 있는 수량 (주문별)">
+              <Section primary title="검사 대기" sub="강화·접합까지 끝나 검사할 수 있는 수량 (주문별)">
                 {byOrder.size === 0 ? (
                   <Empty title="검사 대기 수량이 없습니다." />
                 ) : (
@@ -66,7 +73,7 @@ export default function QualityPage() {
                   </ul>
                 )}
               </Section>
-              <Section title="재작업" sub="불합격 → 재제작·수리·폐기 결정 → 완료 (실제 비용은 원가 정산에 반영)" tour="quality-rework" testid="rework-list">
+              <Section primary title="재작업" sub="불합격 → 재제작·수리·폐기 결정 → 완료 (실제 비용은 원가 정산에 반영)" tour="quality-rework" testid="rework-list">
                 {d.rework.length === 0 ? (
                   <Empty title="재작업 기록이 없습니다." />
                 ) : (

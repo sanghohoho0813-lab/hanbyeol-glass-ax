@@ -15,6 +15,7 @@ import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
 import { Disclose, StepBar } from "@/components/view";
+import { AiButton } from "@/components/ai/AiAction";
 import { usePageCrumb } from "@/components/shell/crumb";
 
 /** 견적 업무 단계 — 접수 → 판단·승인 → 발송 → 거래처 결정 → 발주 (현재 단계는 서버 상태로만 정한다) */
@@ -70,7 +71,14 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
               }
               title={`${d.rfq.customer_name}${d.rfq.site_name ? ` · ${d.rfq.site_name}` : ""}`}
               sub={`${CHANNEL_LABEL[d.rfq.channel] ?? d.rfq.channel} 접수 ${dt(d.rfq.created_at)}${d.rfq.submitted_by_name ? ` · ${d.rfq.submitted_by_name}` : ""}${latest ? ` · 견적 ${latest.revision}차` : ""}`}
-              right={biz && <Actions d={d} />}
+              right={
+                biz && (
+                  <>
+                    <AiButton actionId="QUOTE_DECISION_ANALYSIS" targetId={d.rfq.id} />
+                    <Actions d={d} />
+                  </>
+                )
+              }
             />
             {d.order && (
               <Notice tone="ok" title={`발주 확정 — ${ORDER_STATUS_LABEL[d.order.status as keyof typeof ORDER_STATUS_LABEL] ?? d.order.status}`}>
@@ -110,7 +118,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
               </div>
               <div className="min-w-0 space-y-5">
                 <RoutingCard d={d} canEdit={biz} />
-                <Section title="요청 내용">
+                <Section title="요청 내용" sub={`희망 출하 ${day(d.rfq.requested_date)} · ${d.rfq.include_delivery ? "배송 포함" : "거래처 직접 수령"}${d.files.length ? ` · 첨부 ${d.files.length}개` : ""}`}>
                   <KV
                     cols={1}
                     items={[
@@ -133,7 +141,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                     </ul>
                   )}
                 </Section>
-                <Section title={`품목 ${d.lines.length}종`}>
+                <Section primary title={`품목 ${d.lines.length}종`}>
                   <ul className="divide-y divide-line">
                     {d.lines.map((l) => (
                       <li key={l.line_no} className="py-2.5 text-[0.84rem]">
@@ -448,7 +456,7 @@ function RoutingCard({ d, canEdit }: { d: Detail; canEdit: boolean }) {
     if (r) toast("ok", "담당자를 바꿨습니다.");
   }
   return (
-    <Section title="접수 담당 · 다음 행동">
+    <Section primary title="접수 담당 · 다음 행동">
       <div className="space-y-2 text-[0.86rem]" data-testid="routing-card">
         <p>
           다음 행동: <b data-testid="routing-next">{d.routing.next.label}</b>

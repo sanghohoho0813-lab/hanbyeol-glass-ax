@@ -128,8 +128,8 @@ export function AxShell({ children }: { children: ReactNode }) {
             <HeaderTitle clock={<LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "xl:hidden")} />} />
             {!compact && <LiveClock className="hidden shrink-0 text-[0.8rem] text-ink-3 xl:block" />}
             <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
-            <ViewToggle compact className={cx("hidden sm:inline-flex", !compact && "xl:hidden")} />
-            {!compact && <ViewToggle className="hidden xl:inline-flex" />}
+            {/* 상단 바는 짧은 이름(기본·간편) — 전체 이름은 메뉴 서랍·화면 설정에 */}
+            <ViewToggle compact className="hidden sm:block" />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
             <DeviceSwitch className="hidden lg:inline-flex" />
             <PrefsButton />

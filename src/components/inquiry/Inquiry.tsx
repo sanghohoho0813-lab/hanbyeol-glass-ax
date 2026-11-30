@@ -7,6 +7,7 @@ import { dt } from "@/lib/client/format";
 import { DueBadge, Q } from "@/components/common";
 import { Drawer } from "@/components/ui/overlay";
 import { Badge, Button, Card, Empty, ErrorBox, Tabs, Textarea, Toggle, cx } from "@/components/ui/ui";
+import { AiButton } from "@/components/ai/AiAction";
 
 const ST: Record<string, [string, "warn" | "info" | "neutral" | "ok"]> = { OPEN: ["답변 대기", "warn"], ANSWERED: ["답변함", "info"], CLOSED: ["종료", "neutral"] };
 
@@ -103,6 +104,11 @@ export function InquiryThread({ id, side }: { id: string; side: "STAFF" | "CUSTO
             </ol>
             {d.inquiry.status !== "CLOSED" ? (
               <div className="safe-b space-y-2 border-t border-line bg-surface px-4 pt-3">
+                {side === "STAFF" && (
+                  <div className="flex justify-end">
+                    <AiButton actionId="INQUIRY_REPLY_DRAFT" targetId={id} size="sm" onApplyDraft={(t) => setBody(t)} />
+                  </div>
+                )}
                 <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={side === "STAFF" ? "답변 입력" : "추가 문의 입력"} maxLength={4000} aria-label="메시지" data-testid="inquiry-body" />
                 <div className="flex items-center justify-between gap-2">
                   {side === "STAFF" ? <Toggle checked={close} onChange={setClose} label="답변하고 종료" id={`close-${id}`} /> : <span />}

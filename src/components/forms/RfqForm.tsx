@@ -56,6 +56,12 @@ interface Material {
 const emptyLine = (mat = "CL8"): LineDraft => ({ label: "", kind: "TEMPERED", plies: [{ materialId: mat, process: "TEMPER" }], interlayer: "PVB_076", widthMm: "", heightMm: "", qty: "", edge: "FLAT_POLISH", holes: [], notches: 0, cutouts: 0, rotationAllowed: true, note: "" });
 const newDraft = (): Draft => ({ clientKey: newKey().replace(/[^A-Za-z0-9_-]/g, ""), customerId: "", channel: "PHONE", siteName: "", shipTo: "", requestedDate: "", targetPrice: "", includeDelivery: true, note: "", lines: [emptyLine()], files: [] });
 
+/** 포털 품목 카드에서 고른 품목으로 첫 줄을 채운다 (규격·수량은 비워 둠) */
+export function lineOfKind(kind: Kind): LineDraft {
+  const l = emptyLine();
+  return { ...l, kind, plies: plyFor(kind, "CL8") };
+}
+
 function plyFor(kind: Kind, mat: string, prev?: LineDraft["plies"]): LineDraft["plies"] {
   if (kind === "LAMINATED") return [prev?.[0] ?? { materialId: mat, process: "TEMPER" }, prev?.[1] ?? { materialId: mat, process: "TEMPER" }];
   return [{ materialId: prev?.[0]?.materialId ?? mat, process: kind === "HEAT_STRENGTHENED" ? "HS" : "TEMPER" }];

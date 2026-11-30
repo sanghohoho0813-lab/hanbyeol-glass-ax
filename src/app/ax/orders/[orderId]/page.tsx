@@ -134,6 +134,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
             <div className="mt-4 grid gap-5 @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
               <div className="@container min-w-0 space-y-5">
                 <Section
+                  primary
                   title="줄별 진행"
                   sub="모든 수량은 유효한 실적·검사·출하 기록에서 다시 계산합니다 (정정 반영)"
                   right={
@@ -232,7 +233,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                 </Disclose>
 
                 {d.rework.length > 0 && (
-                  <Section title="재작업" sub="불합격 → 재작업 지시 (재제작 수량은 다음 생산계획에 자동 포함)">
+                  <Section primary title="재작업" sub="불합격 → 재작업 지시 (재제작 수량은 다음 생산계획에 자동 포함)">
                     <ul className="space-y-2">
                       {d.rework.map((r) => (
                         <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-[0.82rem]">

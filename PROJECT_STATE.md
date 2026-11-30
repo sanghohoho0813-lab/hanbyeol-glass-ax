@@ -14,6 +14,19 @@
 | LIVE VERIFIED | ⬜ 미실행 — 실배포·실계정·실기기 필요 |
 | FIELD ADOPTED · IMPACT VERIFIED | ⬜ 해당 없음 (현장 사용·Baseline 전) |
 
+## 2026-11-30 v5.1 적용 (이번 회차)
+
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| 배포 데모: 로그인 없이 AX ↔ 거래처 포털 원클릭 전환 · 주소 직접 진입 자동 입장 | ✅ 배포 사이트에서 확인 (전환 0.5~1.9초) | D-29 · `03-ux` · `ephemeralDemo.test.ts` |
+| 배포 데모 DB | 🟡 설정 없는 임시 메모리 DB (서버마다 저장 데이터 분리 가능) | BACKLOG B-01: 공유 데모 DB 권장 |
+| 거래처 포털 홈: 판매 품목 3종 먼저 · 품목별 견적 요청 · AI 품목 찾기 · 상단 메뉴 정리 | ✅ | `03-ux` · `08-v51` |
+| Q13 서체 Noto Sans KR (400~800 자체 호스팅 · 실제 로딩 검사) | ✅ | `08-v51` |
+| Q14 기본 보기 / 간편하게 보기 (계정 저장 · Section 펼쳐보기 · 목록 카드 · 현재 위치·단계 표시) | ✅ / 🟡 | VIEW_MODE_MATRIX · 운영 계정 저장 E2E는 B-04 |
+| Q15 편측 강조 테두리 금지 (lint 규칙 8 + 7테마×두 보기 화면 검사) | ✅ | `scripts/lint.mjs` · `08-v51` |
+| Q16 AI 버튼 6개 (규칙 기반 · 권한·누출·입력별 결과 시험) | ✅ | AI_ACTION_REGISTRY · `ai.test.ts` · `08-v51` |
+| Q17 영구 자율 절차 문서 (CLAUDE.md · PROJECT_MASTER_PLAN · BACKLOG) | ✅ | 저장소 루트 |
+
 ## 브랜치 · 실행
 
 - 저장소 `sanghohoho0813-lab/hanbyeol-glass-ax` · 브랜치 `ccr-50666ed2-kfq2pe`
@@ -51,18 +64,18 @@
 | 3~5분 시연 코스 (거래처 포털 ↔ 내부 AX, 실제 명령) | ✅ | 데모 전용 |
 | 화면: 8개 폭 · 7테마 대비 · 글자 크게 · 44px · PC/Mobile/PC+Mobile · 클릭 전수 | ✅ | 실기기·실사용자 시험 🟡 |
 | 운영: 최초 설정 · 계정 · 백업/복원 · 감사 · 운영 상태 · 매일 점검 · 연기 시험 · CI | ✅ | 실배포 🟡 |
-| 설비 연동 · 결제 · 알림톡 · 학습형 AI · 협력 네트워크 · 타사 판매 | ⬜ | DECISIONS D-18 |
+| 설비 연동 · 결제 · 알림톡 · 학습형 AI · 외부 LLM · 협력 네트워크 · 타사 판매 | ⬜ | DECISIONS D-18 |
 
 ## 실제 연동 여부
-- 외부 서비스·유료 API: 없음 (연동 코드 없음)
-- 실배포: 없음 (Supabase·Vercel 승인 전) · GitHub Actions CI는 저장소에서 실제로 실행됨
+- 외부 서비스·유료 API: 없음 (연동 코드 없음 · AI 버튼도 외부 호출 없음)
+- 실배포: **데모만** — 작업 브랜치가 Vercel 데모(`*.vercel.app`, 설정 없는 임시 DB)로 자동 배포됨. 운영(Supabase·Vercel 운영 설정)은 승인 전 · GitHub Actions CI는 저장소에서 실제로 실행됨
 - 실제 Postgres: 로컬 16.15 · CI 서비스 컨테이너 16 (둘 다 시험용 빈 DB)
 
 ## 남은 P0 / P1 / P2
 - P0: 0 · P1: 0 (독립 검토에서 나온 것은 모두 수정 + `tests/integration/redteam.test.ts`)
 - P2: [RECOMMENDATIONS.md](RECOMMENDATIONS.md) §6 (9건 · 이유와 대안 포함)
 
-## 바로 다음 할 일 (순서)
+## 바로 다음 할 일 (순서 — 자세히는 BACKLOG.md)
 1. 한별강화 현장 확인 반나절 — [RECOMMENDATIONS.md](RECOMMENDATIONS.md) 질문 15개 · 파일럿 조건 합의
 2. 제조조건·원가·원판 단가 새 버전(공장 확인 · 원가표 대조 · 단가 확인)
 3. 스테이징 배포(Supabase 서울 + Vercel · 대표 승인 후) → `scripts/smoke.mjs` · `E2E_DATABASE_URL`로 E2E · 매일 점검 확인

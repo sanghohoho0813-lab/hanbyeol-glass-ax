@@ -133,7 +133,7 @@ function Evidence() {
             {tab === "summary" && <SummaryTab d={d} onTab={setTab} />}
             {tab === "setup" && (
               <>
-            <Section title="실증 준비 상태" sub="모두 충족되어야 개선 효과를 주장할 수 있습니다" tour="evidence-readiness" testid="evidence-readiness">
+            <Section primary title="실증 준비 상태" sub="모두 충족되어야 개선 효과를 주장할 수 있습니다" tour="evidence-readiness" testid="evidence-readiness">
               <ul className="grid gap-2 @3xl/main:grid-cols-2">
                 {d.readiness.map((r) => (
                   <li key={r.key} className={cx("flex items-start gap-2.5 rounded-xl border px-3 py-2.5", r.ok ? "border-ok/25 bg-ok-soft/40" : "border-line")}>
@@ -395,7 +395,7 @@ function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
   const cur = d.plan.phases.find((p) => p.state === "CURRENT") ?? d.plan.phases.find((p) => p.state !== "DONE");
   return (
     <div className="space-y-5" data-testid="evidence-summary">
-      <Section title="핵심 변화" sub="최대 3개 · 숫자마다 성격(실적·초기 측정·데모)을 표시합니다" tour="evidence-readiness" testid="summary-changes">
+      <Section primary title="핵심 변화" sub="최대 3개 · 숫자마다 성격(실적·초기 측정·데모)을 표시합니다" tour="evidence-readiness" testid="summary-changes">
         <ul className="grid gap-3 @3xl/main:grid-cols-3">
           {d.summary.changes.map((c) => (
             <li key={c.key} className="flex flex-col rounded-xl border border-line p-3.5">
@@ -411,7 +411,7 @@ function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
         {d.summary.changes.every((c) => c.delta === null) && <p className="mt-3 text-[0.8rem] text-ink-3">지금은 개선 효과를 말할 수 있는 지표가 없습니다. 실제 자료가 없을 때 값이 없는 것이 정상입니다.</p>}
       </Section>
 
-      <Section title="다음 행동" sub="실증 준비에서 아직 안 된 일 · 계획 순서대로 최대 3개" testid="summary-actions">
+      <Section primary title="다음 행동" sub="실증 준비에서 아직 안 된 일 · 계획 순서대로 최대 3개" testid="summary-actions">
         {d.summary.actions.length === 0 ? (
           <p className="text-[0.84rem] text-ink-3">준비 항목을 모두 충족했습니다. 12주 계획의 비교·평가 단계를 진행하세요.</p>
         ) : (

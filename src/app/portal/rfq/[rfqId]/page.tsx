@@ -126,7 +126,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                 </div>
               </Card>
             )}
-            <Section title={`요청 품목 ${d.lines.length}종`}>
+            <Section primary title={`요청 품목 ${d.lines.length}종`}>
               <ul className="divide-y divide-line">
                 {d.lines.map((l) => (
                   <li key={l.line_no} className="py-2.5 text-[0.86rem]">
