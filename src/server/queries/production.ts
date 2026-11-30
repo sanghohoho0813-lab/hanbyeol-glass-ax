@@ -213,9 +213,9 @@ export const labCompare = query({
     const open = await plannedOpenUnits(qx.tx);
     source = "현재 계획 전 주문 (실제 데이터)";
     for (const l of lines) {
-      const units = needCut(lineProgress(l)) - (open.get(l.id) ?? 0);
       l.spec.plies.forEach((ply, pi) => {
         if (ply.materialId !== a.materialId) return;
+        const units = needCut(lineProgress(l), ply.materialId) - (open.get(`${l.id}|${ply.materialId}`) ?? 0);
         const allow = cfg.cutting.cutAllowanceMm[l.spec.edge] ?? 0;
         for (let u = 0; u < units; u++) pieces.push({ id: `${l.case_no}:L${l.line_no}#${u + 1}-p${pi + 1}`, ref: `${l.case_no}`, materialId: a.materialId, w: l.spec.widthMm + allow, h: l.spec.heightMm + allow, rotatable: a.rotation && l.spec.rotationAllowed });
       });

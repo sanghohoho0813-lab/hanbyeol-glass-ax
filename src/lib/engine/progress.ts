@@ -53,6 +53,8 @@ export interface LineProgress {
   failed: number;
   shipped: number;
   delivered: number;
+  /** 재질별 재단 필요 수량 (lineQty 계산 결과 · 없으면 예전 방식) */
+  needCutBy?: Record<string, number>;
 }
 
 export interface ProgressInput {
@@ -67,8 +69,9 @@ export function readyForInspection(l: LineProgress): number {
   return l.needsLaminate ? l.laminated : l.needsTemper ? l.tempered : l.cut;
 }
 
-/** 아직 재단해야 할 수량 = 주문수량 + 불량(재제작) − 재단 완료 */
-export function needCut(l: LineProgress): number {
+/** 아직 재단해야 할 수량 (제품 단위) — 재질별 계산(lineQty)이 있으면 그중 최대, 없으면 주문수량 + 불량 − 재단 */
+export function needCut(l: LineProgress, materialId?: string): number {
+  if (l.needCutBy && Object.keys(l.needCutBy).length) return materialId !== undefined ? (l.needCutBy[materialId] ?? 0) : Math.max(0, ...Object.values(l.needCutBy));
   return Math.max(0, l.qty + l.failed - l.cut);
 }
 

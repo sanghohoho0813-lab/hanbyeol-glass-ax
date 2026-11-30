@@ -13,7 +13,8 @@ import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, type Cx } from "../kernel";
-import { activeConfig, activeCost, availableRemnants, lineProgress, materials as loadMaterials, plannedOpenUnits, recomputeOrder, skus as loadSkus, type OrderLineRow } from "./common";
+import { lineViolations } from "@/lib/engine/lineQty";
+import { activeConfig, activeCost, availableRemnants, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, skus as loadSkus, type OrderLineRow } from "./common";
 import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
 import type { Tx } from "../sql";
 
@@ -42,9 +43,11 @@ export async function rescheduleAll(cx: Cx) {
     // 남은 작업: 공정별로 아직 안 끝난 수량만
     const ls = lines.filter((l) => l.order_id === o.id);
     const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
+    // 공정별 남은 개수 (제품 단위): 뒤 공정 불량·검사 불합격만큼 앞 공정을 다시 거친다
+    const after = (l: OrderLineRow) => (l.progress?.lamDef ?? 0) + (l.progress?.inspFailed ?? 0);
     const cutW = stageWork(remain((l) => needCut(lineProgress(l))), cfg, mats).filter((s) => ["CUT", "DRILL", "EDGE"].includes(s.stage));
-    const tempW = stageWork(remain((l) => (lineProgress(l).needsTemper ? l.qty + l.failed_qty - l.tempered_qty : 0)), cfg, mats).filter((s) => s.stage === "TEMPER");
-    const lamW = stageWork(remain((l) => (lineProgress(l).needsLaminate ? l.qty + l.failed_qty - l.laminated_qty : 0)), cfg, mats).filter((s) => s.stage === "LAMINATE");
+    const tempW = stageWork(remain((l) => (lineProgress(l).needsTemper ? l.qty + after(l) - l.tempered_qty : 0)), cfg, mats).filter((s) => s.stage === "TEMPER");
+    const lamW = stageWork(remain((l) => (lineProgress(l).needsLaminate ? l.qty + (l.progress?.inspFailed ?? 0) - l.laminated_qty : 0)), cfg, mats).filter((s) => s.stage === "LAMINATE");
     const insW = stageWork(remain((l) => l.qty - l.passed_qty), cfg, mats).filter((s) => s.stage === "INSPECT");
     const stages = [...cutW, ...tempW, ...lamW, ...insW];
     items.push({ id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: cx.today, stages });
@@ -81,16 +84,19 @@ export const buildPlan = command({
     const sk = await loadSkus(cx.tx);
     const orders = await cx.tx.query<{ id: string; case_no: string; status: string }>(`select id, case_no, status from orders where id = any($1) for update`, [a.orderIds]);
     if (orders.length !== new Set(a.orderIds).size) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
-    for (const o of orders) if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(o.status)) throw stateError(`${o.case_no}: 생산계획을 세울 수 없는 상태입니다 (${o.status}).`);
+    // 부분 출하 뒤 잔여·재제작분도 계획할 수 있어야 한다 (출하 완료·종료·보류·취소만 불가) — 새로 계획할 수량은 아래에서 재질별로 계산
+    for (const o of orders) if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION", "READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status)) throw stateError(`${o.case_no}: 생산계획을 세울 수 없는 상태입니다 (${o.status}).`);
     const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1) order by order_id, line_no`, [a.orderIds]);
     const open = await plannedOpenUnits(cx.tx);
     // 재단할 조각: 주문 줄별 (재단 필요 수량 − 이미 계획된 수량) × 판
     const byMat = new Map<string, { pieces: NestPiece[]; furnace: FurnacePiece[]; units: Map<string, number> }>();
     for (const l of lines) {
-      const units = needCut(lineProgress(l)) - (open.get(l.id) ?? 0);
-      if (units <= 0) continue;
+      const lp = lineProgress(l);
       const allow = cfg.cutting.cutAllowanceMm[l.spec.edge] ?? 0;
       l.spec.plies.forEach((ply, pi) => {
+        // 재질별 재단 필요 수량 − 이미 계획된 수량 (접합 유리의 판 재질이 달라도 각 재질을 정확히)
+        const units = needCut(lp, ply.materialId) - (open.get(`${l.id}|${ply.materialId}`) ?? 0);
+        if (units <= 0) return;
         if (!byMat.has(ply.materialId)) byMat.set(ply.materialId, { pieces: [], furnace: [], units: new Map() });
         const g = byMat.get(ply.materialId)!;
         g.units.set(l.id, units);
@@ -249,7 +255,7 @@ export const cancelPlan = command({
     return { status: "CANCELLED" };
 });
 
-const qtyLines = v.arr(v.obj({ orderLineId: v.id("orl_"), good: v.int({ min: 0, max: 20000, label: "양품" }), defect: v.dflt(v.int({ min: 0, max: 20000, label: "불량" }), 0) }), { min: 1, max: 200 });
+const qtyLines = v.arr(v.obj({ orderLineId: v.id("orl_"), good: v.int({ min: 0, max: 20000, label: "양품" }), defect: v.dflt(v.int({ min: 0, max: 20000, label: "불량" }), 0), materialId: v.opt(v.str({ max: 20, label: "재질" })) }), { min: 1, max: 200 });
 
 /** 재단 완료: 원판 소비(FIFO LOT)·잔재 사용/생성·재단 실적 */
 export const cutDone = command({
@@ -269,7 +275,8 @@ export const cutDone = command({
     const p = await planRow(cx.tx, a.planId);
     if (p.status !== "RELEASED") throw stateError(p.status === "CUT" ? "이미 재단 완료한 계획입니다." : "작업 지시된 계획만 재단 완료할 수 있습니다.");
     const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string }>(`select i.order_line_id, i.pieces, ol.order_id from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [a.planId]);
-    const lines = a.lines ?? items.map((i) => ({ orderLineId: i.order_line_id, good: i.pieces, defect: 0 }));
+    // 재단 실적은 이 계획의 재질 판 기준 (접합 유리의 다른 재질 판은 다른 계획에서)
+    const lines = (a.lines ?? items.map((i) => ({ orderLineId: i.order_line_id, good: i.pieces, defect: 0 }))).map((l) => ({ ...l, materialId: p.material_id }));
     for (const l of lines) {
       const it = items.find((i) => i.order_line_id === l.orderLineId);
       if (!it) throw new AppError("VALIDATION", "계획에 없는 주문 줄입니다.");
@@ -322,9 +329,29 @@ export const loadDone = command({
       const plan = await one<{ status: string }>(cx.tx, `select status from cut_plans where id = $1`, [ld.cut_plan_id]);
       if (plan.status !== "CUT") throw stateError("재단을 먼저 완료해야 강화할 수 있습니다.");
     }
-    const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string; plies: number }>(`select i.order_line_id, i.pieces, ol.order_id, jsonb_array_length(ol.spec->'plies')::int as plies from furnace_load_items i join order_lines ol on ol.id = i.order_line_id where i.load_id = $1`, [a.loadId]);
-    // 적재는 판(ply) 단위, 실적은 제품 단위 → 판 수로 나눔 (접합 2장 = 제품 1개)
-    const lines = a.lines ?? items.map((i) => ({ orderLineId: i.order_line_id, good: Math.floor(i.pieces / Math.max(1, i.plies)), defect: 0 }));
+    // 적재는 판(ply) 단위 → 실적은 제품 단위: 이 계획 재질의 '강화 대상 판 수'로 나눈다 (접합 유리에서 비강화 판은 세지 않음)
+    const planMat = ld.cut_plan_id ? (await one<{ material_id: string }>(cx.tx, `select material_id from cut_plans where id = $1`, [ld.cut_plan_id])).material_id : null;
+    const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string }>(`select i.order_line_id, i.pieces, ol.order_id from furnace_load_items i join order_lines ol on ol.id = i.order_line_id where i.load_id = $1`, [a.loadId]);
+    // 강화로 실적은 판(ply) 단위로 기록 → 제품 수 환산은 lineQty가 (같은 제품의 판이 다른 적재에 나뉘어도 정확)
+    // 기본(전량 양품): 계획된 판 수와 '실제로 재단된 판 중 아직 강화 안 한 판' 중 적은 쪽 — 재단이 덜 됐으면 있는 판만 강화
+    let defaults: { orderLineId: string; good: number; defect: number; materialId?: string }[] = [];
+    if (!a.lines) {
+      const orderIds = [...new Set(items.map((i) => i.order_id))];
+      const ols = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orderIds]);
+      const res = await cx.tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = any($1) and status = 'ACTIVE'`, [orderIds]);
+      const ins = await cx.tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = any($1) and status = 'ACTIVE'`, [orderIds]);
+      defaults = items
+        .map((i) => {
+          const ol = ols.find((x) => x.id === i.order_line_id)!;
+          const q = lineQtyOf(ol, res, ins);
+          const m = planMat && q.temperMats.includes(planMat) ? planMat : q.temperMats[0];
+          return { orderLineId: i.order_line_id, good: Math.min(i.pieces, m ? (q.temperCap[m] ?? 0) : 0), defect: 0, materialId: m };
+        })
+        .filter((l) => l.good > 0);
+    }
+    // 강화로 적재에는 그 계획의 재질 판만 들어 있다 → 다른 재질로 기록할 수 없다
+    if (planMat && a.lines?.some((l) => l.materialId && l.materialId !== planMat)) throw new AppError("VALIDATION", `이 적재는 ${planMat} 판입니다. 다른 재질로 기록할 수 없습니다.`);
+    const lines = (a.lines ?? defaults).map((l) => ({ orderLineId: l.orderLineId, good: l.good, defect: l.defect, materialId: planMat ?? l.materialId, plies: true }));
     const byOrder = new Map<string, typeof lines>();
     for (const l of lines) {
       const it = items.find((i) => i.order_line_id === l.orderLineId);
@@ -344,25 +371,41 @@ export const loadDone = command({
     return { ok: true };
 });
 
-/** 공정별 상한: 앞 공정 양품 − 이 공정에서 이미 처리한 수량 */
-async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER" | "LAMINATE", ls: { orderLineId: string; good: number; defect: number }[]) {
+/**
+ * 공정별 상한 (lineQty 기준): 재단 ≤ 재질별 재단 필요 · 강화(판) ≤ 재단 양품 판 − 이미 넣은 판 · 접합 ≤ 접합 가능
+ * 재질이 둘 이상인 줄(예: 로이+투명 접합)은 재단·강화 실적에 재질을 지정해야 한다
+ */
+async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER" | "LAMINATE", ls: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[]) {
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
-  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
-  const done = (st: string, id: string, both = true) => results.filter((r) => r.stage === st).reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === id).reduce((a, x) => a + x.good + (both ? x.defect : 0), 0), 0);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  // 같은 요청 안에서 같은 줄·재질이 여러 번 오면 합쳐서 본다
+  const pending: typeof results = [];
   for (const l of ls) {
     const ol = lines.find((x) => x.id === l.orderLineId);
     if (!ol) throw new AppError("VALIDATION", "이 주문의 줄이 아닙니다.");
-    const p = lineProgress(ol);
+    const q = lineQtyOf(ol, [...results, ...pending], insps);
+    const n = l.good + l.defect;
+    const pick = (cands: string[], what: string) => {
+      if (l.materialId) {
+        if (!cands.includes(l.materialId)) throw new AppError("VALIDATION", `${ol.line_no}번 줄에 ${what} 재질 ${l.materialId}이(가) 없습니다.`);
+        return l.materialId;
+      }
+      if (cands.length > 1) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 판 재질이 여러 개입니다 (${cands.join("·")}). ${what} 재질을 지정해주세요.`);
+      return cands[0];
+    };
     let cap: number;
-    if (stage === "CUT") cap = p.qty + p.failed - done("CUT", ol.id, false);
+    if (stage === "CUT") cap = q.needCut[pick(q.mats, "재단")] ?? 0;
     else if (stage === "TEMPER") {
-      if (!p.needsTemper) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 강화 공정이 없는 품목입니다.`);
-      cap = done("CUT", ol.id, false) - done("TEMPER", ol.id);
+      if (!q.needsTemper) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 강화 공정이 없는 품목입니다.`);
+      const m = pick(q.temperMats, "강화");
+      cap = l.plies ? q.temperCap[m] : Math.floor(q.temperCap[m] / q.temperPliesPerUnit[m]);
     } else {
-      if (!p.needsLaminate) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 접합 품목이 아닙니다.`);
-      cap = (p.needsTemper ? done("TEMPER", ol.id, false) : done("CUT", ol.id, false)) - done("LAMINATE", ol.id);
+      if (!q.laminated) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 접합 품목이 아닙니다.`);
+      cap = q.lamCap;
     }
-    if (l.good + l.defect > cap) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 처리 가능 수량 ${Math.max(0, cap)}장보다 많습니다 (${l.good + l.defect}장).`, { cap });
+    if (n > cap) throw new AppError("VALIDATION", `${ol.line_no}번 줄: 처리 가능 수량 ${Math.max(0, cap)}${stage === "TEMPER" && l.plies ? "판" : "장"}보다 많습니다 (${n}).`, { cap });
+    pending.push({ stage, lines: [{ orderLineId: l.orderLineId, good: l.good, defect: l.defect, materialId: l.materialId ?? (stage === "CUT" ? q.mats[0] : stage === "TEMPER" ? q.temperMats[0] : null), plies: l.plies }] });
   }
 }
 
@@ -395,6 +438,12 @@ export const correctResult = command({
     const o = await one<{ case_no: string; status: string }>(cx.tx, `select case_no, status from orders where id = $1 for update`, [r.order_id]);
     if (o.status === "CANCELLED") throw stateError("취소된 주문의 실적은 정정할 수 없습니다.");
     await cx.tx.query(`update production_results set status = 'SUPERSEDED' where id = $1`, [a.resultId]);
+    // 정정 기록은 원래 기록의 재질·단위(판/제품)를 이어받는다 (재질을 바꾸려면 명시)
+    const orig = (r.lines as { orderLineId: string; materialId?: string | null; plies?: boolean }[]) ?? [];
+    a.lines = a.lines.map((l) => {
+      const o0 = orig.find((x) => x.orderLineId === l.orderLineId);
+      return { ...l, materialId: l.materialId ?? o0?.materialId ?? undefined, ...(o0?.plies ? { plies: true } : {}) };
+    });
     // 정정 후 수량이 다음 공정 실적보다 작아지면 거부 (예: 강화 10장을 기록했는데 재단을 8장으로 정정)
     const id = newId("prs");
     await insertRow(cx.tx, "production_results", { id, company_id: cx.actor.companyId, order_id: r.order_id, stage: r.stage, lines: a.lines, cut_plan_id: r.cut_plan_id, sheets_used: r.sheets_used, remnants_created: r.remnants_created, corrects_id: r.id, correction_reason: a.reason, status: "ACTIVE", data_class: cx.dataClass, recorded_by: cx.actor.memberId, recorded_at: cx.now });
@@ -410,21 +459,14 @@ export const correctResult = command({
     return { resultId: id, status: rc.status };
 });
 
-/** 공정 순서 정합성: 강화 ≤ 재단, 접합 ≤ (강화|재단), 검사 ≤ 검사 가능 수량 */
+/** 공정 순서 정합성 (정정 뒤): lineQty 불변식 — 강화 판 ≤ 재단 양품 판, 접합 ≤ 접합 가능, 검사 ≤ 검사 가능, 출하 ≤ 합격, 합격 ≤ 주문 */
 export async function assertConsistent(tx: Tx, orderId: string) {
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
-  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   for (const l of lines) {
-    const p = lineProgress(l);
-    const s = (st: string, k: "good" | "all") => results.filter((r) => r.stage === st).reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.good + (k === "all" ? x.defect : 0), 0), 0);
-    const cut = s("CUT", "good");
-    if (p.needsTemper && s("TEMPER", "all") > cut) throw stateError(`${l.line_no}번 줄: 강화 처리 수량이 재단 양품보다 많아집니다. 강화 실적을 먼저 정정하세요.`);
-    const lamBase = p.needsTemper ? s("TEMPER", "good") : cut;
-    if (p.needsLaminate && s("LAMINATE", "all") > lamBase) throw stateError(`${l.line_no}번 줄: 접합 처리 수량이 앞 공정 양품보다 많아집니다.`);
-    const ready = p.needsLaminate ? s("LAMINATE", "good") : lamBase;
-    const inspected = insps.reduce((t, r) => t + r.lines.filter((x) => x.orderLineId === l.id).reduce((u, x) => u + x.passed + x.failed, 0), 0);
-    if (inspected > ready) throw stateError(`${l.line_no}번 줄: 검사 수량이 검사 가능 수량(${ready})보다 많아집니다. 검사 기록을 먼저 정정하세요.`);
+    const v = lineViolations(lineQtyOf(l, results, insps, l.shipped_qty));
+    if (v.length) throw stateError(`${l.line_no}번 줄: 정정하면 수량이 맞지 않게 됩니다 (${v[0]}). 뒤 공정 기록을 먼저 정정하세요.`, { violations: v });
   }
 }
 
@@ -567,7 +609,7 @@ export const setPriority = command({
   args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), priority: v.int({ min: 0, max: 9, label: "우선순위" }), reason: v.str({ min: 2, max: 300, label: "사유" }) }),
 }).run(async (cx, a) => {
     const o = await one<{ case_no: string; priority: number; status: string }>(cx.tx, `select case_no, priority, status from orders where id = $1 for update`, [a.orderId], "주문");
-    if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(o.status)) throw stateError("생산 전·생산 중 주문만 우선순위를 바꿀 수 있습니다.");
+    if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION", "PARTIALLY_SHIPPED"].includes(o.status)) throw stateError("생산 전·생산 중 주문만 우선순위를 바꿀 수 있습니다.");
     await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { priority: a.priority });
     const res = await rescheduleAll(cx);
     await cx.audit("order", a.orderId, { priority: o.priority }, { priority: a.priority, reason: a.reason }, o.case_no);

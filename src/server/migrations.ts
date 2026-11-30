@@ -886,6 +886,15 @@ create table if not exists file_access_log (
 create index if not exists file_access_file on file_access_log(company_id, file_id, at)
 `,
   },
+  {
+    // 주문 줄 재질별 진행 수량 (접합 유리의 서로 다른 판 재질 · 공정별 불량 구분) — lineQty 계산 결과 저장
+    name: "007_line_progress",
+    sql: `
+alter table order_lines add column if not exists progress jsonb not null default '{}'::jsonb;
+alter table order_lines drop constraint if exists order_lines_qty_nonneg;
+alter table order_lines add constraint order_lines_qty_nonneg check (cut_qty >= 0 and tempered_qty >= 0 and laminated_qty >= 0 and passed_qty >= 0 and failed_qty >= 0 and shipped_qty >= 0 and shipped_qty <= qty)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */

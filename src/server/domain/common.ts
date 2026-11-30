@@ -6,6 +6,7 @@ import type { EngineContext, MergeCandidate } from "@/lib/engine/quoteEngine";
 import type { LineSpec, Material, RemnantStock, SheetSku } from "@/lib/engine/types";
 import { materialMap } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
+import { lineQty, type LineQty, type Ply, type StageRec } from "@/lib/engine/lineQty";
 import type { Tx } from "../sql";
 import { elevated } from "../context";
 
@@ -101,6 +102,7 @@ export interface OrderLineRow {
   passed_qty: number;
   failed_qty: number;
   shipped_qty: number;
+  progress?: { needCut?: Record<string, number>; lamDef?: number; inspFailed?: number } | null;
 }
 
 export function lineProgress(l: OrderLineRow, delivered = 0): LineProgress {
@@ -115,19 +117,36 @@ export function lineProgress(l: OrderLineRow, delivered = 0): LineProgress {
     failed: l.failed_qty,
     shipped: l.shipped_qty,
     delivered,
+    needCutBy: l.progress?.needCut,
   };
 }
 
-/** 열린 생산계획(재단 전)에 잡혀 있는 수량: 주문 줄 id → 수량 */
+/**
+ * 열린 생산계획(재단 전)에 잡혀 있는 수량 (제품 단위)
+ * 키: "주문줄id|재질" (재질별 계획) — 그리고 줄 단위 키 "주문줄id"에는 재질 중 최대값 (화면 표시용)
+ */
 export async function plannedOpenUnits(tx: Tx): Promise<Map<string, number>> {
-  const rows = await tx.query<{ order_line_id: string; pieces: number }>(`select i.order_line_id, sum(i.pieces)::int as pieces from cut_plan_items i join cut_plans p on p.id = i.cut_plan_id where p.status in ('PLANNED','RELEASED') group by i.order_line_id`);
-  return new Map(rows.map((r) => [r.order_line_id, Number(r.pieces)]));
+  const rows = await tx.query<{ order_line_id: string; material_id: string; pieces: number }>(`select i.order_line_id, p.material_id, sum(i.pieces)::int as pieces from cut_plan_items i join cut_plans p on p.id = i.cut_plan_id where p.status in ('PLANNED','RELEASED') group by i.order_line_id, p.material_id`);
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    m.set(`${r.order_line_id}|${r.material_id}`, Number(r.pieces));
+    m.set(r.order_line_id, Math.max(m.get(r.order_line_id) ?? 0, Number(r.pieces)));
+  }
+  return m;
 }
 
-/** 확정 주문들의 남은 공정 작업 (견적 일정 계산용) */
+/** 줄의 공정 기록 → 재질별 수량 계산 (lineQty) */
+export function lineQtyOf(l: OrderLineRow, results: { stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }[], insps: { lines: { orderLineId: string; passed: number; failed: number }[] }[], shipped = 0): LineQty {
+  const recs: StageRec[] = [];
+  for (const r of results) for (const x of r.lines) if (x.orderLineId === l.id) recs.push({ stage: r.stage as StageRec["stage"], good: x.good ?? 0, defect: x.defect ?? 0, materialId: x.materialId ?? null, plies: !!x.plies });
+  const ins = insps.flatMap((r) => r.lines.filter((x) => x.orderLineId === l.id).map((x) => ({ passed: x.passed, failed: x.failed })));
+  return lineQty({ qty: l.qty, kind: l.spec.kind, plies: l.spec.plies as Ply[], results: recs, inspections: ins, shipped });
+}
+
+/** 확정 주문들의 남은 공정 작업 (견적 일정 계산용) — 부분 출하 뒤 잔여·재제작분 포함 */
 export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], exclude: string[] = []): Promise<WorkItem[]> {
   const orders = await tx.query<{ id: string; case_no: string; promised_date: string | null; priority: number; customer_name: string }>(
-    `select o.id, o.case_no, o.promised_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') order by o.promised_date nulls last`,
+    `select o.id, o.case_no, o.promised_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','PARTIALLY_SHIPPED') order by o.promised_date nulls last`,
   );
   if (!orders.length) return [];
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)]);
@@ -191,7 +210,7 @@ export async function recomputeOrder(tx: Tx, orderId: string): Promise<{ status:
   const order = (await tx.query<{ id: string; status: OrderStatus; customer_stage: string; version: number }>(`select id, status, customer_stage, version from orders where id = $1 for update`, [orderId]))[0];
   if (!order) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1 order by line_no`, [orderId]);
-  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const ships = await tx.query<{ status: string; lines: { orderLineId: string; qty: number }[] }>(`select status, lines from shipments where order_id = $1 and status in ('DISPATCHED','DELIVERED')`, [orderId]);
   const planned = Number((await tx.query<{ n: number }>(`select count(*)::int as n from cut_plan_items i join cut_plans p on p.id = i.cut_plan_id join order_lines ol on ol.id = i.order_line_id where ol.order_id = $1 and p.status <> 'CANCELLED'`, [orderId]))[0].n) > 0;
@@ -199,19 +218,16 @@ export async function recomputeOrder(tx: Tx, orderId: string): Promise<{ status:
   const delivered = new Map<string, number>();
   const progress: LineProgress[] = [];
   for (const l of lines) {
-    const sumStage = (st: string, k: "good" | "defect") => results.filter((r) => r.stage === st).reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === l.id).reduce((a, x) => a + (x[k] ?? 0), 0), 0);
-    const cut = sumStage("CUT", "good");
-    const tempered = sumStage("TEMPER", "good");
-    const laminated = sumStage("LAMINATE", "good");
-    const stageDefects = sumStage("CUT", "defect") + sumStage("TEMPER", "defect") + sumStage("LAMINATE", "defect");
-    const passed = insps.reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === l.id).reduce((a, x) => a + x.passed, 0), 0);
-    const inspFailed = insps.reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === l.id).reduce((a, x) => a + x.failed, 0), 0);
     const shipped = ships.reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === l.id).reduce((a, x) => a + x.qty, 0), 0);
     const deliv = ships.filter((r) => r.status === "DELIVERED").reduce((s, r) => s + r.lines.filter((x) => x.orderLineId === l.id).reduce((a, x) => a + x.qty, 0), 0);
     delivered.set(l.id, deliv);
-    if (shipped > passed) throw new AppError("STATE", `출하 수량(${shipped})이 합격 수량(${passed})보다 많아집니다. 출하를 먼저 정정하세요.`);
-    await tx.query(`update order_lines set cut_qty = $2, tempered_qty = $3, laminated_qty = $4, passed_qty = $5, failed_qty = $6, shipped_qty = $7 where id = $1`, [l.id, cut, tempered, laminated, passed, stageDefects + inspFailed, shipped]);
-    progress.push(lineProgress({ ...l, cut_qty: cut, tempered_qty: tempered, laminated_qty: laminated, passed_qty: passed, failed_qty: stageDefects + inspFailed, shipped_qty: shipped }, deliv));
+    // 재질별·공정별 수량을 한 함수로 계산 (부분 생산·재제작·접합 판 재질이 달라도 같은 규칙)
+    const q = lineQtyOf(l, results, insps, shipped);
+    if (shipped > q.passed) throw new AppError("STATE", `출하 수량(${shipped})이 합격 수량(${q.passed})보다 많아집니다. 출하를 먼저 정정하세요.`);
+    const row = { cut_qty: q.cutUnits, tempered_qty: q.needsTemper ? q.temperedUnits : 0, laminated_qty: q.lamGood, passed_qty: q.passed, failed_qty: q.failedTotal, shipped_qty: shipped };
+    const progressJson = { needCut: q.needCut, cutGood: q.cutGood, cutDef: q.cutDef, temperGood: q.temperGood, temperDef: q.temperDef, lamDef: q.lamDef, inspFailed: q.inspFailed, temperCap: q.temperCap, lamCap: q.lamCap, inspectable: q.inspectable };
+    await tx.query(`update order_lines set cut_qty = $2, tempered_qty = $3, laminated_qty = $4, passed_qty = $5, failed_qty = $6, shipped_qty = $7, progress = $8 where id = $1`, [l.id, row.cut_qty, row.tempered_qty, row.laminated_qty, row.passed_qty, row.failed_qty, row.shipped_qty, JSON.stringify(progressJson)]);
+    progress.push(lineProgress({ ...l, ...row, progress: progressJson }, deliv));
   }
   const status = deriveOrderStatus({ status: order.status, planned, lines: progress, openRework: rework });
   const st = customerStage({ status, planned, lines: progress, openRework: rework });
