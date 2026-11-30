@@ -68,9 +68,12 @@ const TONE = {
   dark: "bg-ink text-white",
 };
 export type Tone = keyof typeof TONE;
-export function Badge({ tone = "neutral", children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
+/** 상태 배지 — 짧은 글은 한 줄, 긴 글(12자 넘음)은 좁은 화면에서 단어 단위로 줄바꿈 (가로 넘침 방지) */
+export function Badge({ tone = "neutral", children, className, title, wrap }: { tone?: Tone; children: ReactNode; className?: string; title?: string; wrap?: boolean }) {
+  const textLen = (Array.isArray(children) ? children : [children]).reduce<number>((n, c) => n + (typeof c === "string" || typeof c === "number" ? String(c).length : 0), 0);
+  const canWrap = wrap ?? textLen > 12;
   return (
-    <span title={title} className={cx("inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[0.74rem] font-semibold", TONE[tone], className)}>
+    <span title={title} className={cx("inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-[0.74rem] font-semibold", canWrap ? "whitespace-normal break-keep leading-snug" : "whitespace-nowrap", TONE[tone], className)}>
       {children}
     </span>
   );

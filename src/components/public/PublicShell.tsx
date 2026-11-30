@@ -16,11 +16,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <Link href="/">
             <Brand sub={false} />
           </Link>
-          {appMode === "demo" && (
-            <span className="shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[0.68rem] font-bold text-warn" title="이 화면의 거래처·주문·금액은 모두 가상의 데모 데이터입니다" data-testid="demo-badge">
-              DEMO · 가상
-            </span>
-          )}
           <nav className="ml-auto hidden items-center gap-1 text-[0.86rem] font-semibold text-ink-2 md:flex" aria-label="공개 메뉴">
             <Link href="/products/tempered" className="hov rounded-lg px-3 py-2 hover:bg-[#f1f2f4]">
               제품
@@ -44,6 +39,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </div>
+        {appMode === "demo" && (
+          <p className="border-t border-line/70 bg-warn-soft/60 px-4 py-0.5 text-center text-[0.68rem] font-semibold text-warn" data-testid="demo-badge">
+            DEMO · 가상 데이터 — 실제 거래처·주문·금액이 아닙니다
+          </p>
+        )}
       </header>
       <main>{children}</main>
       <footer className="border-t border-line bg-white">

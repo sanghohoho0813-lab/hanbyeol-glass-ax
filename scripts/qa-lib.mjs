@@ -21,6 +21,15 @@ function git(cmd) {
 /** vitest · playwright · 자체 lint 출력에서 총수 읽기 (모르면 null) */
 export function parseTotals(out) {
   const clean = out.replace(/\x1b\[[0-9;]*m/g, "");
+  // 여러 시험을 묶어 돌리는 스크립트(test-db)는 마지막에 합계를 'QA_TOTALS {…}'로 알려준다 → 그것을 우선
+  const agg = [...clean.matchAll(/^QA_TOTALS (\{.*\})\s*$/gm)].pop();
+  if (agg) {
+    try {
+      return JSON.parse(agg[1]);
+    } catch {
+      // 형식이 깨졌으면 아래 일반 규칙으로
+    }
+  }
   const t = { total: null, passed: 0, failed: 0, skipped: 0 };
   // vitest: "Tests  2 failed | 217 passed | 3 skipped (222)"
   const v = clean.match(/^\s*Tests\s+(.+?)\((\d+)\)\s*$/m);

@@ -81,4 +81,5 @@ const totals = results.reduce((t, r) => ({ total: t.total + (r.totals.total ?? 0
 const bad = results.filter((r) => !["PASS", "PASS_WITH_SKIPS"].includes(r.status));
 const all = recordRun({ label: "test-db", command: `node scripts/test-db.mjs ${filters.join(" ")}`.trim(), env: { db: "postgres" }, startedAt, finishedAt: new Date(), code: bad.length ? 1 : 0, totals, log });
 console.log(`\n| 검사 | 결과 | 통과/전체 | 시간 | commit | DB |\n|---|---|---|---|---|---|\n${log}${summaryLine(all)}`);
+console.log(`QA_TOTALS ${JSON.stringify(totals)}`);
 process.exit(bad.length ? 1 : 0);
