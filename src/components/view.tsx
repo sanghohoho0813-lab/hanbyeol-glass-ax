@@ -13,12 +13,12 @@ import { cx } from "@/components/ui/ui";
 
 /**
  * 보기 방식 전환 (v5.2 Q22 색상 구분) — 기본 보기: 은은한 블루 · 간편하게 보기: 민트·틸
- * 선택 상태는 색만으로 알리지 않는다: 바탕색 + 네 면 테두리(ring) + 굵은 글씨 + aria-checked
+ * 선택 상태는 색만으로 알리지 않는다: 바탕색 + 네 면 2px 테두리(ring · 트랙 대비 3:1 이상) + 굵은 글씨 + aria-checked · ←/→ 키로 바꾸기
  * 간편 아이콘은 AI 버튼(반짝이)과 헷갈리지 않는 잎 모양
  */
 const VIEW_STYLE = {
-  standard: { on: "bg-[var(--view-std-bg)] text-[var(--view-std-ink)] ring-1 ring-[var(--view-std-ring)] font-bold", icon: "text-[var(--view-std-ink)]" },
-  simple: { on: "bg-[var(--view-simple-bg)] text-[var(--view-simple-ink)] ring-1 ring-[var(--view-simple-ring)] font-bold", icon: "text-[var(--view-simple-ink)]" },
+  standard: { on: "bg-[var(--view-std-bg)] text-[var(--view-std-ink)] ring-2 ring-inset ring-[var(--view-std-ring)] font-bold", icon: "text-[var(--view-std-ink)]" },
+  simple: { on: "bg-[var(--view-simple-bg)] text-[var(--view-simple-ink)] ring-2 ring-inset ring-[var(--view-simple-ring)] font-bold", icon: "text-[var(--view-simple-ink)]" },
 } as const;
 
 export function ViewToggle({ compact, className }: { compact?: boolean; className?: string }) {
@@ -40,6 +40,14 @@ export function ViewToggle({ compact, className }: { compact?: boolean; classNam
               role="radio"
               aria-checked={on}
               onClick={() => setView(id)}
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                e.preventDefault();
+                const next = id === "standard" ? "simple" : "standard";
+                setView(next);
+                (e.currentTarget.parentElement?.querySelector(`[data-testid="view-${next}"]`) as HTMLElement | null)?.focus();
+              }}
+              tabIndex={on ? 0 : -1}
               title={label}
               className={cx("hov press inline-flex h-11 items-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] lg:h-8", on ? VIEW_STYLE[id].on : "font-semibold text-ink-3 hover:text-ink")}
               data-testid={`view-${id}`}

@@ -206,7 +206,7 @@ export function Tour() {
 
   return createPortal(
     <div className="fixed inset-0 z-[80]" data-testid={script === "present" ? "present-overlay" : "tour-overlay"}>
-      {hole ? <div className="pointer-events-none absolute rounded-2xl ring-2 ring-[#F2B48F] transition-all duration-300" style={{ ...hole, boxShadow: "0 0 0 9999px rgba(11,15,20,0.55)" }} /> : <div className="absolute inset-0 bg-[#0b0f14]/55" />}
+      {hole ? <div className="pointer-events-none absolute rounded-2xl ring-2 ring-[#F2B48F] transition-all duration-300" style={{ ...hole, boxShadow: "0 0 0 9999px rgba(11,15,20,0.55)" }} data-testid="tour-hole" /> : <div className="absolute inset-0 bg-[#0b0f14]/55" />}
       <div className="absolute inset-0" onClick={close} aria-hidden />
       <div role="dialog" aria-modal="true" aria-label={step.title} className={cx("sheet-in absolute w-[min(94vw,380px)] rounded-2xl bg-surface p-4 shadow-2xl")} style={cardStyle}>
         <div className="flex items-start justify-between gap-2">

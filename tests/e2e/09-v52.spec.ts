@@ -5,7 +5,7 @@
  *  - PC에서 띄운 모바일 미리보기: 1440px PC 화면 안의 390px iframe (device-frame)
  */
 import { devices, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { BASE, loginAs, noHorizontalOverflow, prefs, type Who } from "./helpers";
+import { api, BASE, loginAs, noHorizontalOverflow, prefs, type Who } from "./helpers";
 
 const CLOCK_RE = /^\d{4}\.\d{2}\.\d{2} \([월화수목금토일]\) \d{2}:\d{2}:\d{2}$/;
 const { defaultBrowserType: _ignore, ...IPHONE } = devices["iPhone 13"];
@@ -78,6 +78,9 @@ test.describe("Q18 PC·휴대폰 기능 접근 동등성", () => {
     expect(pcMenu).toEqual(["홈", "견적 요청", "거래 내역", "문의", "내 정보"]);
     const pcSettings = await settingsIds(page);
     expect(pcSettings).not.toContain("prefs-preview");
+    // PC 데모 바에 있는 투어·설명·시연 코스(거래처에게도 보임) = 화면 설정
+    for (const id of ["tour-start", "present-start", "course-start"]) await expect(page.getByTestId(id)).toBeVisible();
+    for (const id of ["prefs-tour", "prefs-present", "prefs-course"]) expect(pcSettings).toContain(id);
 
     const m = await phone(browser);
     await loginAs(m.page, "customer:0");
@@ -97,6 +100,8 @@ test.describe("Q18 PC·휴대폰 기능 접근 동등성", () => {
     await vis(m.page, "prefs-open").first().click();
     await m.page.getByTestId("prefs-tour").click();
     await expect(m.page.getByTestId("tour-overlay")).toBeVisible();
+    // 첫 단계(메뉴)는 휴대폰에서 ☰ 자리를 강조한다 (강조 없이 덮개만 뜨는 것이 아님)
+    await expect(m.page.getByTestId("tour-hole")).toBeVisible({ timeout: 6000 });
     await m.page.keyboard.press("Escape");
     await expect(m.page.getByTestId("tour-overlay")).toHaveCount(0);
     await vis(m.page, "prefs-open").first().click();
@@ -246,6 +251,36 @@ test.describe("Q19 모든 기기 보기 전환 및 복귀", () => {
     await ctx.close();
   });
 
+  test("미리보기 iframe 안에서 시작한 투어는 바깥 업무 화면에서 강조 · 다른 창의 메시지는 무시", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "ceo");
+    await page.goto("/ax");
+    // 내 iframe이 아닌 창(자기 자신)이 보낸 기기 전환 요청은 무시
+    await page.evaluate(() => window.postMessage({ type: "hb:device", view: "mobile" }, window.location.origin));
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("device-frame")).toHaveCount(0);
+    await expect(page.getByTestId("demo-bar").getByTestId("device-auto")).toHaveAttribute("aria-pressed", "true");
+    // 모바일 미리보기 안 화면 설정 → 투어: 바깥이 업무 화면으로 돌아와 강조한다
+    await page.getByTestId("demo-bar").getByTestId("device-mobile").click();
+    const frame = page.frameLocator('[data-testid="device-frame"]');
+    await frame.getByTestId("prefs-open").first().click();
+    await frame.getByTestId("prefs-tour").click();
+    await expect(page.getByTestId("sidebar")).toBeVisible();
+    await expect(page.getByTestId("tour-overlay")).toBeVisible();
+    await expect(page.getByTestId("tour-hole")).toBeVisible({ timeout: 6000 });
+  });
+
+  test("포털 미리보기(대표) 화면 설정의 '고객 화면 미리보기'는 거래처 고르기로 이어진다", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "ceo");
+    const opts = await api<{ customers: { id: string }[] }>(page, "form.options");
+    await page.goto(`/portal?as=${opts.body.data.customers[0].id}`);
+    await expect(page.getByTestId("preview-banner")).toBeVisible();
+    await vis(page, "prefs-open").first().click();
+    await page.getByTestId("prefs-preview").click();
+    await page.waitForURL(/\/ax\/customers$/);
+  });
+
   test("미리보기 주소(?frame=mobile)를 새 창으로 열어도 갇히지 않는다", async ({ page, context }) => {
     await prefs(context);
     await loginAs(page, "ceo");
@@ -261,14 +296,23 @@ test.describe("Q20 상단 날짜·요일·실시간 시계", () => {
   async function clockOk(page: Page, headerMaxY: number) {
     const c = vis(page, "live-clock").first();
     await expect(c).toBeVisible();
-    const text = (await c.innerText()).replace(/\s+/g, " ").trim();
+    // 화면에 보이는 숫자 (화면 읽기용 문장은 따로 숨김)
+    const text = `${await c.getByTestId("live-clock-date").innerText()} ${await c.getByTestId("live-clock-time").innerText()}`.replace(/\s+/g, " ").trim();
     expect(text).toMatch(CLOCK_RE);
+    expect(await c.locator(".sr-only").innerText()).toMatch(/^현재 한국 시간 \d{4}년/);
     const box = (await c.boundingBox())!;
     expect(box.y).toBeLessThan(headerMaxY);
     const vw = page.viewportSize()!.width;
+    expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(vw + 0.5);
-    // 잘리지 않음
-    expect(await c.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    // 잘리지 않음: 시계가 담긴 줄 안에 다 들어가고, 그 줄이 넘치지 않음
+    const fits = await c.evaluate((el) => {
+      const row = el.parentElement!;
+      const a = el.getBoundingClientRect();
+      const b = row.getBoundingClientRect();
+      return a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && row.scrollWidth <= row.clientWidth + 1;
+    });
+    expect(fits).toBe(true);
     const t1 = await c.getByTestId("live-clock-time").innerText();
     await expect.poll(async () => c.getByTestId("live-clock-time").innerText(), { timeout: 3000 }).not.toBe(t1);
   }
@@ -412,8 +456,20 @@ test.describe("Q23 휴대폰 화면 잘림·터치 크기", () => {
       }
       await p.getByTestId("menu-open").click();
       for (const h of await p.getByTestId("drawer-nav").locator("a").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+      expect((await p.getByTestId("drawer-close").boundingBox())!.height).toBeGreaterThanOrEqual(44);
       for (const h of await p.getByTestId("menu-drawer").getByTestId("view-toggle").locator("button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
       await p.keyboard.press("Escape");
+      // 기기 보기 도구 막대(PC 미리보기)의 버튼·설정 창 닫기도 44px
+      await vis(p, "prefs-open").first().click();
+      expect((await p.getByTestId("prefs-modal").getByTestId("overlay-close").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await p.getByTestId("prefs-device-dual").click();
+      for (const id of ["dual-tab-pc", "dual-tab-mobile", "stage-device-auto", "stage-device-pc", "pc-zoom-fit"]) {
+        const b = (await vis(p, id).first().boundingBox())!;
+        expect(b.height, `${id} 높이`).toBeGreaterThanOrEqual(44);
+      }
+      // 축소된 PC 미리보기 대신 바깥 막대에도 시계
+      await expect(p.getByTestId("stage-toolbar").getByTestId("live-clock")).toBeVisible();
+      await p.getByTestId("stage-device-auto").click();
       await loginAs(p, "customer:0");
       for (const path of ["/portal", "/portal/history", "/portal/request"]) {
         await p.goto(path);
@@ -423,6 +479,7 @@ test.describe("Q23 휴대폰 화면 잘림·터치 크기", () => {
           const b = (await vis(p, id).first().boundingBox())!;
           expect(b.height, `${path} ${id} 높이`).toBeGreaterThanOrEqual(44);
         }
+        expect(await p.getByTestId("header-sub").evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
       }
       await p.goto("/?public=1");
       await noHorizontalOverflow(p);

@@ -39,7 +39,7 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   // v5.2: 운영에서도 상단 시계(실제 시각 · DEMO 고정 문자 없음) · 기기 보기를 바꾼 뒤 데모 바 없이도 도구 막대로 복귀
   const clock = page.locator('[data-testid="live-clock"]:visible').first();
   await expect(clock).toBeVisible();
-  expect((await clock.innerText()).replace(/\s+/g, " ").trim()).toMatch(/^\d{4}\.\d{2}\.\d{2} \([월화수목금토일]\) \d{2}:\d{2}:\d{2}$/);
+  expect(`${await clock.getByTestId("live-clock-date").innerText()} ${await clock.getByTestId("live-clock-time").innerText()}`.replace(/\s+/g, " ").trim()).toMatch(/^\d{4}\.\d{2}\.\d{2} \([월화수목금토일]\) \d{2}:\d{2}:\d{2}$/);
   await page.getByTestId("device-mobile").click();
   await expect(page.getByTestId("device-frame")).toBeVisible();
   await expect(page.getByTestId("stage-toolbar")).toBeVisible();
@@ -48,6 +48,20 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   await page.getByTestId("stage-device-auto").click();
   await expect(page.getByTestId("device-frame")).toHaveCount(0);
   await expect(page.getByTestId("sidebar")).toBeVisible();
+  // 운영 · 휴대폰 폭(데모 바 없음): 상단 둘째 줄 시계 · 화면 설정에서 PC 미리보기 → 도구 막대로 복귀
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("header-sub").getByTestId("live-clock")).toBeVisible();
+  await page.locator('[data-testid="prefs-open"]:visible').first().click();
+  await page.getByTestId("prefs-device-pc").click();
+  await expect(page.getByTestId("pc-preview")).toBeVisible();
+  await expect(page.getByTestId("stage-device-switch")).toBeVisible();
+  await page.getByTestId("stage-device-auto").click();
+  await expect(page.getByTestId("pc-preview")).toHaveCount(0);
+  await expect(page.getByTestId("bottom-tabs")).toBeVisible();
+  await page.getByTestId("menu-open-bottom").click();
+  await expect(page.getByTestId("menu-drawer").locator('[role="dialog"]')).toHaveAttribute("data-side", "left");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // 두 번째 최초 설정은 거부
   const again = await page.request.post("/api/setup", { data: { companyName: "x", ceoName: "x", email: "x@x.x", password: "Passw0rd1", setupCode: "e2e-setup-code-123" }, headers: { origin: BASE } });

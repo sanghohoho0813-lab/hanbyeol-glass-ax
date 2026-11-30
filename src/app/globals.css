@@ -49,10 +49,10 @@
 :root {
   --view-std-bg: #eaf1ff;
   --view-std-ink: #315b9d;
-  --view-std-ring: #b9cdf0;
+  --view-std-ring: #5b7fbf; /* 바탕·트랙 대비 3.5:1 (비텍스트 1.4.11) */
   --view-simple-bg: #e5f5ef;
   --view-simple-ink: #17654f;
-  --view-simple-ring: #a9dcc8;
+  --view-simple-ring: #2f8a6b; /* 바탕·트랙 대비 3.7:1 */
 }
 
 /* 글자 크기 설정 (Executive Readability: 기본 19px) */

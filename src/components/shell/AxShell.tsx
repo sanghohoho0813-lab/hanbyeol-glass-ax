@@ -134,8 +134,8 @@ export function AxShell({ children }: { children: ReactNode }) {
             {/* 상단 바는 짧은 이름(기본·간편) — 전체 이름은 메뉴 서랍·화면 설정에 */}
             <ViewToggle compact className="hidden sm:block" />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
-            {/* 운영: 넓은 PC 상단 바에서 바로 · 그 밖의 폭은 화면 설정과 기기 미리보기 도구 막대에서 (기능은 같음) */}
-            {mode !== "demo" && render === "native" && <DeviceSwitch className="hidden xl:inline-flex" />}
+            {/* 운영: PC 상단 바에서 바로 (좁은 폭은 '기기 맞춤'을 아이콘으로) · 휴대폰은 화면 설정 · 미리보기 중에는 도구 막대 (기능은 같음) */}
+            {mode !== "demo" && render === "native" && <DeviceSwitch tight className="hidden lg:inline-flex" />}
             <PrefsButton />
           </div>
           {/* 모바일 둘째 줄: 현재 위치 + 날짜·요일·시계 (메뉴를 열지 않아도 항상 보임) */}

@@ -19,6 +19,7 @@ import { DemoBar } from "./DemoBar";
 import { Tour } from "@/components/tour/Tour";
 import { DemoCourse } from "@/components/tour/DemoCourse";
 import { cx } from "@/components/ui/ui";
+import { LiveClock } from "@/components/shell/LiveClock";
 
 const MSG = "hb:route";
 const AT = "hb:at";
@@ -82,6 +83,7 @@ export function DeviceStage({ children }: { children: ReactNode }) {
   const [frame, setFrame] = useState<FrameKind | null>(null);
   // 좁은 화면 PC+모바일: 지금 보고 있는 탭 (이 화면에서만)
   const [tab, setTab] = useState<"pc" | "mobile">("pc");
+  const appVisible = useRef(true);
   const isDesktop = useIsDesktop();
   const prefs = usePrefs();
   const { mode: appMode, me } = useSession();
@@ -111,7 +113,15 @@ export function DeviceStage({ children }: { children: ReactNode }) {
       const src = e.source as Window | null;
       if (!src || src === window || src.parent !== window) return;
       const d = e.data as { type?: string; view?: string; name?: string };
-      if (d?.type === TOOL && isToolEvent(d.name)) return void window.dispatchEvent(new Event(d.name));
+      if (d?.type === TOOL && isToolEvent(d.name)) {
+        // 투어·설명·시연 코스는 실제 업무 화면 위에서 강조한다 — 미리보기만 보이는 보기면 먼저 '기기에 맞게'로 돌아간다
+        const name = d.name;
+        if (!appVisible.current) {
+          setPrefs({ deviceView: "auto" });
+          setTimeout(() => window.dispatchEvent(new Event(name)), 450);
+        } else window.dispatchEvent(new Event(name));
+        return;
+      }
       if (d?.type !== DEVICE || typeof d.view !== "string") return;
       if (!(views as string[]).includes(d.view)) return;
       setPrefs({ deviceView: d.view as DeviceView });
@@ -141,6 +151,7 @@ export function DeviceStage({ children }: { children: ReactNode }) {
   const toolbar = render !== "native" && !(demo && !narrow);
   // 지금 업무 화면(이 기기에서 직접 그린 화면)이 보이는가 — 미리보기만 보일 때는 숨김(언마운트하지 않음)
   const showChildren = render === "native" || render === "dual" || (render === "dualTabs" && tab === "mobile");
+  appVisible.current = showChildren;
 
   return (
     <Ctx.Provider value={{ inFrame: false, frameKind: null, compact: render === "dual", mode, render, canSwitch, views, narrow, choose }}>
@@ -220,16 +231,18 @@ function StageToolbar({ render, tab, onTab }: { render: Render; tab: "pc" | "mob
       <span className={cx("min-w-0 items-center gap-1.5 font-bold", render === "dualTabs" ? "hidden sm:inline-flex" : "inline-flex")} data-testid="stage-title">
         <MonitorSmartphone size={15} aria-hidden /> <span className="truncate">{RENDER_TITLE[render]}</span>
       </span>
+      {/* 미리보기 안의 시계는 축소되어 읽기 어렵다 — 바깥 막대에 같은 시계 (v5.2 host clock) */}
+      <LiveClock className="ml-auto shrink-0 text-[0.74rem] text-ink-3 sm:order-last sm:ml-2" />
       {render === "dualTabs" && (
         <div role="tablist" aria-label="비교할 화면" className="inline-flex items-center gap-0.5 rounded-xl bg-[#e4e7eb] p-0.5">
           {(["pc", "mobile"] as const).map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => onTab(t)} className={cx("hov press h-9 min-w-[4.5rem] rounded-[10px] px-3 font-bold", tab === t ? "bg-surface text-ink shadow-sm" : "text-ink-3")} data-testid={`dual-tab-${t}`}>
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => onTab(t)} className={cx("hov press h-11 min-w-[4.5rem] rounded-[10px] px-3 font-bold sm:h-9", tab === t ? "bg-surface text-ink shadow-sm" : "text-ink-3")} data-testid={`dual-tab-${t}`}>
               {t === "pc" ? "PC 화면" : "모바일 화면"}
             </button>
           ))}
         </div>
       )}
-      <DeviceSwitch className="w-full sm:ml-auto sm:w-auto" testid="stage-device-switch" stack />
+      <DeviceSwitch className="w-full sm:w-auto" testid="stage-device-switch" stack />
     </div>
   );
 }
@@ -359,9 +372,11 @@ function useFrameSync(kind: FrameKind, follow: boolean) {
       if (e.origin !== window.location.origin || !iframe.current || e.source !== iframe.current.contentWindow) return;
       const d = e.data as { type?: string; path?: string };
       if (!safePath(d?.path)) return;
+      // 첫 보고는 iframe이 처음 열린 주소 — 그 사이 바깥에서 이동했으면 바깥 주소를 보낸다 (바깥을 옛 주소로 되돌리지 않음)
+      const first = framePath.current === null;
       framePath.current = d.path;
       setShown(d.path);
-      if (d.type === READY) {
+      if (d.type === READY || first) {
         const cur = window.location.pathname + window.location.search;
         if (d.path !== cur) post(cur);
         return;
@@ -449,7 +464,7 @@ function PcPreview() {
         <span className="num text-ink-3">배율 {Math.round(s * 100)}%</span>
         <div role="group" aria-label="확대·축소" className="ml-auto inline-flex items-center gap-0.5 rounded-xl bg-[#dfe2e7] p-0.5">
           {ZOOMS.map((z) => (
-            <button key={String(z.id)} type="button" onClick={() => setZoom(z.id)} aria-pressed={zoom === z.id} className={cx("hov press h-9 min-w-[2.75rem] rounded-[10px] px-2 font-bold", zoom === z.id ? "bg-surface text-ink shadow-sm" : "text-ink-3")} data-testid={`pc-zoom-${z.id}`}>
+            <button key={String(z.id)} type="button" onClick={() => setZoom(z.id)} aria-pressed={zoom === z.id} className={cx("hov press h-11 min-w-[2.75rem] rounded-[10px] px-2 font-bold sm:h-9", zoom === z.id ? "bg-surface text-ink shadow-sm" : "text-ink-3")} data-testid={`pc-zoom-${z.id}`}>
               {z.label}
             </button>
           ))}

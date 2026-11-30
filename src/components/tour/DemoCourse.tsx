@@ -166,8 +166,8 @@ export function DemoCourse() {
     const find = () => {
       if (!alive) return;
       revealTarget(target);
-      const el = document.querySelector<HTMLElement>(`[data-tour="${target}"], [data-testid="${target}"]`);
-      if (el && el.offsetParent !== null) {
+      const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${target}"], [data-testid="${target}"]`)).find((x) => x.offsetParent !== null);
+      if (el) {
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         setTimeout(() => alive && setRect(el.getBoundingClientRect()), 400);
       } else if (Date.now() - t0 < 6000) setTimeout(find, 200);
@@ -176,7 +176,8 @@ export function DemoCourse() {
     setRect(null);
     find();
     const upd = () => {
-      const el = document.querySelector<HTMLElement>(`[data-tour="${target}"], [data-testid="${target}"]`);
+      // 보이는 대상만 (숨겨진 업무 화면·다른 폭용 요소는 위치가 0,0이라 강조가 엉뚱한 곳으로 튐)
+      const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${target}"], [data-testid="${target}"]`)).find((x) => x.offsetParent !== null);
       if (el) setRect(el.getBoundingClientRect());
     };
     window.addEventListener("scroll", upd, true);

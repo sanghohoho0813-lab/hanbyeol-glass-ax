@@ -2,7 +2,7 @@
 /** Shell 공통 부품: 브랜드 · 실시간 시계 · 화면 설정(테마 7종·글자 크기·모션) · 비밀번호 변경 */
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { BookOpen, Check, Eye, Palette, Play, Presentation, Sparkles } from "lucide-react";
+import { BookOpen, Check, Compass, Eye, Palette, Play, Presentation } from "lucide-react";
 import { call } from "@/lib/client/api";
 import { setPrefs, usePrefs } from "@/lib/client/prefs";
 import { useSession } from "@/lib/client/session";
@@ -11,8 +11,9 @@ import { Modal, useToast } from "@/components/ui/overlay";
 import { Button, ErrorBox, Field, Input, Tabs, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
 import { useDevice } from "@/components/device/DeviceStage";
-import { kstParts } from "@/lib/shared/clock";
-import { presentationAllowed, VIEW_LABEL, type ToolEvent, type View } from "@/lib/shared/deviceViews";
+import { usePathname } from "next/navigation";
+import { readDeviceView } from "@/lib/client/prefs";
+import { effectiveView, presentationAllowed, VIEW_LABEL, type ToolEvent, type View } from "@/lib/shared/deviceViews";
 
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
@@ -42,45 +43,7 @@ export function Brand({ compact, sub = true, light, shell }: { compact?: boolean
   );
 }
 
-/**
- * 한국 시간 실시간 시계 `2026.11.30 (월) 12:40:08` (v5.2 Q20 — 내부 AX·거래처 포털 상단에 항상)
- * 표시 여부는 바깥 className으로만 정한다. 매초 정각에 맞춰 갱신하고, 화면이 다시 보이면 즉시 맞춘다.
- */
-export function LiveClock({ className }: { className?: string }) {
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => {
-    let t: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      setNow(new Date());
-      t = setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
-    };
-    tick();
-    const vis = () => {
-      if (document.visibilityState === "visible") {
-        clearTimeout(t);
-        tick();
-      }
-    };
-    document.addEventListener("visibilitychange", vis);
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener("visibilitychange", vis);
-    };
-  }, []);
-  const k = now ? kstParts(now) : null;
-  return (
-    <time className={className} dateTime={now?.toISOString()} data-testid="live-clock" title="한국 표준시 (KST)">
-      {/* 화면 읽기: 분 단위 문장 (매초 읽지 않음) · 보이는 숫자는 읽기에서 제외 */}
-      <span className="sr-only">{k?.spoken}</span>
-      <span className="num whitespace-nowrap" aria-hidden>
-        <span data-testid="live-clock-date">{k ? `${k.date} (${k.weekday})` : "\u00a0"}</span>{" "}
-        <span className="ml-0.5 font-bold text-ink" data-testid="live-clock-time">
-          {k?.time}
-        </span>
-      </span>
-    </time>
-  );
-}
+export { LiveClock } from "./LiveClock";
 
 export function PrefsButton({ className, label }: { className?: string; label?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -110,7 +73,19 @@ export function PrefsModal({ open, onClose }: { open: boolean; onClose: () => vo
   const p = usePrefs();
   const { me, mode: appMode } = useSession();
   const dev = useDevice();
+  const path = usePathname();
   const internal = !!me && me.role !== "customer";
+  const demo = presentationAllowed(appMode);
+  // 미리보기 iframe 안에서는 바깥 화면의 지금 선택을 열 때마다 다시 읽는다
+  const selected = dev.inFrame ? effectiveView(readDeviceView(), dev.views) : dev.mode;
+  const onRadioKey = (e: React.KeyboardEvent, v: View) => {
+    const i = dev.views.indexOf(v);
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = dev.views[(i + step + dev.views.length) % dev.views.length];
+    (e.currentTarget.parentElement?.querySelector(`[data-testid="prefs-device-${next}"]`) as HTMLElement | null)?.focus();
+  };
   const fire = (name: ToolEvent) => {
     onClose();
     // 모달이 닫힌 뒤(포커스 복귀 후) 시작
@@ -137,17 +112,19 @@ export function PrefsModal({ open, onClose }: { open: boolean; onClose: () => vo
                     key={v}
                     type="button"
                     role="radio"
-                    aria-checked={dev.mode === v}
+                    aria-checked={selected === v}
+                    tabIndex={selected === v ? 0 : -1}
+                    onKeyDown={(e) => onRadioKey(e, v)}
                     onClick={() => {
                       dev.choose(v);
                       onClose();
                     }}
-                    className={cx("hov press flex min-h-[44px] flex-col items-start rounded-2xl border px-3 py-2.5 text-left", dev.mode === v ? "border-ink bg-surface-2 ring-2 ring-ink/10" : "border-line")}
+                    className={cx("hov press flex min-h-[44px] flex-col items-start rounded-2xl border px-3 py-2.5 text-left", selected === v ? "border-ink bg-surface-2 ring-2 ring-ink/10" : "border-line")}
                     data-testid={`prefs-device-${v}`}
                   >
                     <span className="flex w-full items-center justify-between gap-2 text-[0.86rem] font-bold">
                       {VIEW_LABEL[v]}
-                      {dev.mode === v && (
+                      {selected === v && (
                         <span className="inline-flex items-center gap-0.5 text-[0.7rem] font-bold text-ink-2">
                           <Check size={13} aria-hidden /> 선택됨
                         </span>
@@ -196,25 +173,28 @@ export function PrefsModal({ open, onClose }: { open: boolean; onClose: () => vo
           <Tabs value={p.motion} onChange={(v) => setPrefs({ motion: v })} items={[{ id: "auto", label: "기기 설정 따름" }, { id: "full", label: "켜기" }, { id: "reduce", label: "줄이기" }]} />
         </section>
         <section data-testid="prefs-tools">
-          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">도움말{presentationAllowed(appMode) ? "·시연" : ""}</h3>
+          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">도움말{demo ? "·시연" : ""}</h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {internal && (
-              <ToolButton icon={<Sparkles size={16} aria-hidden />} label="화면 투어" sub="메뉴 구성과 핵심 기능을 화면 위에서 안내" onClick={() => fire("hb:tour")} testid="prefs-tour" />
-            )}
-            {internal && presentationAllowed(appMode) && <ToolButton icon={<Presentation size={16} aria-hidden />} label="화면별 설명" sub="데이터를 바꾸지 않고 설명만" onClick={() => fire("hb:present")} testid="prefs-present" />}
-            {presentationAllowed(appMode) && <ToolButton icon={<Play size={16} aria-hidden />} label="시연 코스 (3~5분)" sub="거래처 포털 ↔ 내부 AX를 오가며 한 사건을 끝까지" onClick={() => fire("hb:course")} testid="prefs-course" />}
-            {(me?.role === "ceo" || me?.role === "office") && (
-              <ToolButton
-                icon={<Eye size={16} aria-hidden />}
-                label="고객 화면 미리보기"
-                sub="특정 거래처가 보는 포털을 읽기 전용으로"
-                onClick={() => {
-                  onClose();
-                  setTimeout(() => window.dispatchEvent(new Event("hb:customer-preview")), 60);
-                }}
-                testid="prefs-preview"
-              />
-            )}
+            {/* PC 데모 바와 같은 범위: 데모는 모든 역할 · 운영은 내부 직원만 투어 */}
+            {(internal || demo) && <ToolButton icon={<Compass size={16} aria-hidden />} label="화면 투어" sub="메뉴 구성과 핵심 기능을 화면 위에서 안내" onClick={() => fire("hb:tour")} testid="prefs-tour" />}
+            {demo && <ToolButton icon={<Presentation size={16} aria-hidden />} label="화면별 설명" sub="데이터를 바꾸지 않고 설명만" onClick={() => fire("hb:present")} testid="prefs-present" />}
+            {demo && <ToolButton icon={<Play size={16} aria-hidden />} label="시연 코스 (3~5분)" sub="거래처 포털 ↔ 내부 AX를 오가며 한 사건을 끝까지" onClick={() => fire("hb:course")} testid="prefs-course" />}
+            {(me?.role === "ceo" || me?.role === "office") &&
+              (path.startsWith("/ax") ? (
+                <ToolButton
+                  icon={<Eye size={16} aria-hidden />}
+                  label="고객 화면 미리보기"
+                  sub="특정 거래처가 보는 포털을 읽기 전용으로"
+                  onClick={() => {
+                    onClose();
+                    setTimeout(() => window.dispatchEvent(new Event("hb:customer-preview")), 60);
+                  }}
+                  testid="prefs-preview"
+                />
+              ) : (
+                // 포털 미리보기 중에는 AX의 거래처 목록에서 다른 거래처를 고른다 (이 화면에는 선택 창이 없음)
+                <ToolButton icon={<Eye size={16} aria-hidden />} label="고객 화면 미리보기" sub="다른 거래처 고르기 (AX 거래처 목록)" href="/ax/customers" onClick={onClose} testid="prefs-preview" />
+              ))}
             <ToolButton icon={<BookOpen size={16} aria-hidden />} label="도움말" sub={internal ? "왜 이 시스템인가 · 용어·판단 기준" : "견적 요청·주문 확인 방법"} href={internal ? "/ax/why" : "/portal/inquiries"} onClick={onClose} testid="prefs-help" />
           </div>
         </section>
