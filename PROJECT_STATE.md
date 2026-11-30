@@ -27,7 +27,7 @@
 | Q16 AI 버튼 6개 (규칙 기반 · 권한·누출·입력별 결과 시험) | ✅ | AI_ACTION_REGISTRY · `ai.test.ts` · `08-v51` |
 | Q17 영구 자율 절차 문서 (CLAUDE.md · PROJECT_MASTER_PLAN · BACKLOG) | ✅ | 저장소 루트 |
 | 2차 독립 검토 반영 (보안 P2 6 · 정직성·사용성 P1 5 · P2 9) | ✅ | QA_REPORT §3 · `ai.test.ts` · `ephemeralDemo.test.ts` |
-| 최종 회귀 | ✅ | 단위+통합 283/283 · 실제 Postgres 192/193(skip 1 의도) · E2E 데모 44/44 · E2E 운영 1/1 · 배포 사이트 수동 확인 |
+| 최종 회귀 | ✅ | 단위+통합 283/283 · 실제 Postgres 192/193(skip 1 의도) · E2E 데모 44/44 · E2E 운영 1/1 · 배포 사이트 수동 확인 · GitHub CI run #11 3개 작업 통과 |
 
 ## 브랜치 · 실행
 
