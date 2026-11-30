@@ -24,9 +24,11 @@
 | Q21 ☰ = 하단 전체 = 같은 왼쪽 메뉴 (AX·포털·공개) · PC와 같은 순서·권한·현재 위치 | ✅ | `09-v52` Q21 |
 | Q22 화면 설정 동등 · 보기 색(블루/민트) | ✅ | HEADER_NAV_SETTINGS_CONTRACT · `09-v52` Q22 |
 | Q23 휴대폰 360·390·430px 넘침 0 · 주요 조작 44px | ✅ | `09-v52` Q23 · `07-visual` |
-| Q24 배포 = 로컬 코드 대조 | 결과는 QA_REPORT §1 | `npm run verify:deploy` |
+| Q24 배포 = 로컬 코드 대조 | ✅ 배포 커밋 `80151dd` = 로컬 HEAD · 배포 사이트에서 PC·휴대폰 컨텍스트 15개 항목 확인 (시계·기기 보기 왕복·왼쪽 메뉴·품목 사진·페이지 오류 0) | `npm run verify:deploy` · QA_REPORT §1 |
 | 포털 품목 사진 (대표 제공 · 참고 이미지 표시) | ✅ | D-36 · `03-ux` |
-| 실제 iPhone·Android·카카오톡 인앱 수동 확인 | ⬜ NOT RUN (기기 없음) | GO_LIVE B-모바일 · BACKLOG B-13 |
+| 3차 독립 검토 (P0 0 · P1 3 · P2 9) | ✅ P1 3건 · P2 9건 수정 + 시험 / 남은 P2는 RECOMMENDATIONS §6 | QA_REPORT §3 |
+| 최종 회귀 | ✅ | 단위+통합 294/294 · 실제 Postgres 192/193(skip 1 의도) · E2E 데모 67/67 · E2E 운영 1/1 · 배포 확인 · GitHub CI run #17(`80151dd`) 3개 작업 통과 |
+| 실제 iPhone·Android·카카오톡 인앱 수동 확인 | ⬜ NOT RUN (기기 없음 · 자동 시험은 Chromium 기기 에뮬레이션) | GO_LIVE B-모바일 · BACKLOG B-13 |
 
 ## 2026-11-30 v5.1 적용
 
