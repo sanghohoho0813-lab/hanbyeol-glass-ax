@@ -8,7 +8,7 @@
  * 공유 DB를 쓰는 배포(DATABASE_URL 있음)·운영에서는 rewrite가 꺼져 있어 원래 경로가 그대로 쓰인다.
  */
 import type { NextRequest } from "next/server";
-import { json } from "@/server/http";
+import { assertSameOrigin, errorResponse, json } from "@/server/http";
 import * as authLogin from "../../auth/login/route";
 import * as authLogout from "../../auth/logout/route";
 import * as authMe from "../../auth/me/route";
@@ -73,6 +73,14 @@ async function dispatch(method: "GET" | "POST", req: NextRequest, ctx: { params:
   const { path = [] } = await ctx.params;
   const r = resolveRoute(path);
   if (!r) return json({ error: "not found" }, 404);
+  // 쓰기 요청은 원래 경로와 같은 출처 확인을 여기서도 한 번 더 (조회 /api/query 제외 — 원래 경로 규칙과 같음)
+  if (method === "POST" && path.join("/") !== "query") {
+    try {
+      assertSameOrigin(req);
+    } catch (e) {
+      return errorResponse(e);
+    }
+  }
   const h = r.mod[method];
   if (!h) return json({ error: "method not allowed" }, 405, { Allow: Object.keys(r.mod).filter((k) => k === "GET" || k === "POST").join(", ") });
   return h(req, { params: Promise.resolve(r.params) });

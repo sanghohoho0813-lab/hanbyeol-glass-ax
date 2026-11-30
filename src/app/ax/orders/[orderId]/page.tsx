@@ -13,6 +13,8 @@ import type { MarginGrade } from "@/lib/engine/salesView";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CorrectButton, InspectionButton, ResultButton, type FormLine } from "@/components/forms/ProdForms";
 import { Badge, Field, KV, LinkButton, Meter, Notice, PageHead, Select, cx } from "@/components/ui/ui";
+import { Disclose } from "@/components/view";
+import { usePageCrumb } from "@/components/shell/crumb";
 
 interface Line {
   id: string;
@@ -67,6 +69,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
   const { me } = useSession();
   const biz = me?.role === "ceo" || me?.role === "office";
   const prod = me?.role === "ceo" || me?.role === "production";
+  usePageCrumb(q.data ? `주문 ${q.data.order.case_no}` : null);
   return (
     <Q q={q} rows={10}>
       {(d) => {
@@ -169,6 +172,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                   </div>
                 </Section>
 
+                <Disclose label="공정 일정 · 실적·검사 기록 보기" hint={`공정 ${d.jobs.length}개의 계획 · 실적 ${d.results.length}건 · 검사 ${d.inspections.length}건 (정정 포함)`} testid="order-more">
                 {d.jobs.length > 0 && (
                   <Section title="공정 일정" sub="유한용량 일정 계산 결과 (계획 출하일의 근거)">
                     <ul className="grid gap-2 @xl:grid-cols-2">
@@ -225,6 +229,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     </ul>
                   )}
                 </Section>
+                </Disclose>
 
                 {d.rework.length > 0 && (
                   <Section title="재작업" sub="불합격 → 재작업 지시 (재제작 수량은 다음 생산계획에 자동 포함)">
@@ -312,7 +317,9 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     </ul>
                   )}
                 </Section>
-                <CaseTimeline events={d.events} />
+                <Disclose label="사건 기록 보기" hint="같은 사건번호의 요청 → 견적 → 생산 → 출하 기록" testid="order-timeline">
+                  <CaseTimeline events={d.events} />
+                </Disclose>
               </div>
             </div>
           </div>

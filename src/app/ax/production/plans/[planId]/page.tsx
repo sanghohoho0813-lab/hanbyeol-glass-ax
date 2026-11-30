@@ -12,6 +12,7 @@ import { CmdButton, ReasonButton } from "@/components/actions";
 import { FurnaceBed, NestingView, type VizStock } from "@/components/viz/NestingView";
 import { useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, Notice, PageHead, Select } from "@/components/ui/ui";
+import { usePageCrumb } from "@/components/shell/crumb";
 
 interface Metrics {
   pieces: number;
@@ -35,6 +36,7 @@ interface PlanD {
 export default function PlanPage({ params }: { params: Promise<{ planId: string }> }) {
   const { planId } = use(params);
   const q = useQuery<PlanD>("plan.detail", { planId });
+  usePageCrumb((q.data ? `계획 ${q.data.plan.plan_no}` : null));
   const cfg = useQuery<{ config: { furnace: { bedWidthMm: number; bedLengthMm: number } } }>("settings.get", {});
   const { me } = useSession();
   const canAct = me?.role === "ceo" || me?.role === "production";

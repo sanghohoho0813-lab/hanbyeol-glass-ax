@@ -16,6 +16,7 @@ import { CreateMemberButton, ResetPasswordButton } from "@/components/forms/Acco
 import { InquiryStatus, InquiryThread } from "@/components/inquiry/Inquiry";
 import { Drawer } from "@/components/ui/overlay";
 import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
+import { usePageCrumb } from "@/components/shell/crumb";
 
 interface CD {
   customer: Record<string, unknown> & { id: string; code: string; name: string; segment: string; grade: string; status: string; region: string; phone: string; email: string; address: string; biz_no: string; payment_terms_days: number; note: string; version: number };
@@ -32,6 +33,7 @@ interface CD {
 export default function CustomerPage({ params }: { params: Promise<{ customerId: string }> }) {
   const { customerId } = use(params);
   const q = useQuery<CD>("customer.detail", { customerId });
+  usePageCrumb(q.data?.customer.name ?? null);
   const { me } = useSession();
   const [tab, setTab] = useState<"deals" | "crm" | "accounts">("deals");
   const [thread, setThread] = useState<string | null>(null);
