@@ -17,7 +17,7 @@
 | 거래처 포털 | `/portal` | 견적 요청(도면 첨부) · 견적 수락/변경/거절 · 9단계 진행 · 인수 확인 · 재주문 · 문의 |
 | 공개 | `/` `/products/*` `/quote` | 거래처 등록 문의 · 가공 범위(현재 제조조건) |
 
-공통: Noto Sans KR · 테마 7종 · PC / Mobile / PC+Mobile(실제 390px 화면, 같은 로그인·같은 데이터, 주소 양방향 동기화) · 실시간 시계 · 투어·시연 모드(데모) · 왼쪽 아래 로그인 사용자와 개발사 표시.
+공통: Noto Sans KR · 테마 7종 · PC / Mobile / PC+Mobile(실제 390px 화면, 같은 로그인·같은 데이터, 주소 양방향 동기화 · 운영에서는 대표·사무실만) · 실시간 시계 · 투어 / 화면별 설명 / 3~5분 시연 코스(데모 전용 · 실제 명령 실행 — [DEMO_SCRIPT.md](DEMO_SCRIPT.md)) · 왼쪽 아래 로그인 사용자와 개발사 표시.
 
 ## 빠른 시작 (로컬 데모)
 
@@ -32,18 +32,19 @@ APP_MODE=demo npm run dev        # http://localhost:3000 — 첫 요청 때 데�
 
 ## 검사·테스트
 
-| 명령 | 내용 | 마지막 결과 |
-|---|---|---|
-| `npm run typecheck` | TypeScript | 통과 |
-| `npm run lint` | 프로젝트 규칙 7종 (거래처 조회 `select *` 금지, 쓰기 API 출처 확인, 엔진 결정성, 외부 이미지 금지 등) | 통과 |
-| `npm test` | 단위 37 + 통합 73 (RLS·열 권한·멱등·충돌·사이클·백업/복원·코치·실증·검토 재발 방지) | 110/110 |
-| 통합 — 실제 Postgres 16 | `TEST_DATABASE_URL=postgres://…` (운영 드라이버 · 비 슈퍼유저 소유자) | 73/73 |
-| `npm run e2e` | Playwright 24 (운영 빌드 + 임시 DB): 실제 화면 폐쇄 루프, 격리, BLOCK 우회 불가, 첨부 보안, PC+Mobile 동기화, 테마, 390px, 접근성(색 대비 포함), 데모 초기화 | 24/24 (PGlite · Postgres) |
-| `npm run e2e:live` | 운영 모드 빈 DB 최초 설정 → 첫 견적 (데모 기능 없음 확인) | 1/1 (PGlite · Postgres) |
-| `npm run build` | 운영 빌드 | 통과 |
-| `node scripts/smoke.mjs <URL>` | 배포 후 연기 시험 (읽기 위주) | 로컬 18/18 |
+| 명령 | 내용 |
+|---|---|
+| `npm run qa:all` (`-- --db`) | 아래 전부를 차례로 실행하고 결과를 기록 (`test-results/qa-runs/summary-*.md` · 실행 시각·commit·환경·통과/실패/skip) |
+| `npm run typecheck` · `npm run lint` | TypeScript · 프로젝트 규칙 7종 (거래처 조회 `select *` 금지, 쓰기 API 출처 확인, 엔진 결정성, 외부 이미지 금지 등) |
+| `npm test` | 단위 + 통합 (PGlite) — 행 보안·열 권한·영업 원가 차단·멱등·충돌·수량 불변식·월 마감·백업/복원·코치·실증·리허설·독립 검토 재발 방지·문서=코드 |
+| `npm run test:db` | 같은 통합 시험을 **실제 Postgres**에서 파일마다 빈 DB로 (슈퍼유저 아닌 소유자) |
+| `npm run e2e` | Playwright (운영 빌드 + 임시 DB): 폐쇄 루프·보안·화면·복원력·시연 코스·클릭 전수·시각 QA(8개 폭·7테마·글자 크게) |
+| `npm run e2e:live` | 운영 모드 빈 DB 최초 설정 → 첫 견적 · 시연 기능 없음 확인 |
+| `npm run qa:course` · `qa:walk` · `qa:visual` | 시연 코스 · 클릭 전수 · 시각 QA만 따로 |
+| `npm run docs:gen` · `npm run db:sql` | 권한 표·경로·데이터 사전·상태 값 문서 / Supabase용 스키마 SQL 다시 만들기 (시험이 코드와 대조) |
+| `node scripts/smoke.mjs <URL>` | 배포 후 연기 시험 (읽기 위주) |
 
-자세한 결과·점수·미검증 항목: [QA_REPORT.md](QA_REPORT.md)
+최근 결과·점수·미검증 항목: [QA_REPORT.md](QA_REPORT.md) · CI: `.github/workflows/ci.yml`
 
 ## 구조
 
@@ -53,19 +54,23 @@ src/server/          DB(PGlite/Postgres 공용) · 마이그레이션 + 행 보�
 src/app/ax/          내부 Business AX 화면
 src/app/portal/      거래처 포털
 src/app/api/         query · commands · files · auth · setup · backup · cron · demo · public
-tests/unit|integration|e2e
+tests/unit|integration|e2e|e2e-live
+scripts/             lint · smoke · qa-run/qa-all(실행 기록) · test-db(실제 Postgres) · print-migrations
 supabase/migrations/ Supabase SQL Editor용 전체 스키마 (npm run db:sql 로 생성)
 ```
 
 ## 문서
 
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) — 전략·핵심 문제(가설)·KPI 계약·기능 연결·화면 구조
-- [DECISIONS.md](DECISIONS.md) — 주요 결정과 이유 (기준서 v5.0 미첨부 포함)
+- [DECISIONS.md](DECISIONS.md) — 주요 결정과 이유 (v5.0 기준 · 영업 원가 DB 차단 · 수량 모델 · 시연 코스 · 정직한 지표)
 - [PROJECT_STATE.md](PROJECT_STATE.md) — 지금 되는 것 / 가설 / 미검증 / 다음 할 일
 - [QA_REPORT.md](QA_REPORT.md) — 테스트 결과 · 악마의 변호인 검토 · 점수(근거)
 - [SETUP.md](SETUP.md) — 운영 배포(Vercel + Supabase) · 최초 설정 · 백업/복원 · 매일 점검
 - [EVIDENCE_PLAN.md](EVIDENCE_PLAN.md) · [PROOF_EVENT_SCHEMA.md](PROOF_EVENT_SCHEMA.md) · [AX_COACH_PLAN.md](AX_COACH_PLAN.md)
-- [RECOMMENDATIONS.md](RECOMMENDATIONS.md) — 한별강화 현장 확인 질문 · 다음 단계 제안
+- [RECOMMENDATIONS.md](RECOMMENDATIONS.md) — 한별강화 현장 확인 질문 · 다음 단계 제안 · 고치지 않은 P2와 이유
+- [PERMISSION_MATRIX.md](PERMISSION_MATRIX.md) · [ROUTE_INVENTORY.md](ROUTE_INVENTORY.md) · [DATA_DICTIONARY.md](DATA_DICTIONARY.md) · [STATE_MACHINE.md](STATE_MACHINE.md) — 권한·경로·데이터·상태 (코드에서 생성 · 시험으로 대조)
+- [DEMO_SCRIPT.md](DEMO_SCRIPT.md) — 3~5분 시연 코스 대본 (하면 안 되는 말 포함)
+- [GO_LIVE.md](GO_LIVE.md) — 운영 전환 점검표 (배포 쪽 / 현장 확인 / 첫날·첫 달)
 
 ## 기밀
 

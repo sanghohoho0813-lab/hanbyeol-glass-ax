@@ -17,18 +17,21 @@
 |---|---|---|---|---|
 | QUOTE_PENDING | 사무실 | 판단 대기 견적 (제조 가능) | QUOTE_SENT | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
 | QUOTE_BLOCKED_REPLY | 사무실 | 제조 불가 판정 견적 → 대안 사양과 함께 회신 | RFQ_DECLINED | 판정 없음 |
+| INQUIRY_REPLY | 사무실 | 거래처 문의 답변 대기 (내 담당 또는 담당 없음) | INQUIRY_ANSWERED | 판정 없음 |
 | APPROVE_BELOW_FLOOR | 대표 | 최저가 미만으로 조정된 견적 | QUOTE_APPROVED · QUOTE_SENT | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
 | QUOTE_FOLLOWUP | 사무실 | 발송 후 기준일(기본 3일) 지나도 미회신 | CRM_ACTIVITY_LOGGED · QUOTE_ACCEPTED · ORDER_CONFIRMED · QUOTE_REJECTED | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
-| INVOICE_MISSING | 사무실 | 출하했는데 청구 미발행 | INVOICE_ISSUED | 같은 사건 입금 = 성공 · 청구 취소 = 실패 |
-| OVERDUE | 사무실·대표 | 결제 기한 지난 미수 | PAYMENT_RECORDED · CRM_ACTIVITY_LOGGED | 그 거래처 입금 = 성공 |
+| INVOICE_MISSING | 사무실 | 출하했는데 청구 미발행 | INVOICE_ISSUED | 같은 사건 입금 = 성공 · 청구 취소 = 실패 (60일) |
+| OVERDUE | 사무실·대표 | 결제 기한 지난 미수 | PAYMENT_RECORDED · CRM_ACTIVITY_LOGGED (같은 사건) | 같은 사건 청구의 입금 = 성공 (30일) |
 | REORDER_DUE | 사무실 | 평균 재주문 주기 도래 (통계 추정) | CRM_ACTIVITY_LOGGED · RFQ_SUBMITTED | 그 거래처 견적 요청 접수 = 성공 |
 | CALIBRATION | 대표 | 원가 보정 제안 대기 | CALIBRATION_DECIDED | 판정 없음 |
-| PLAN_NEEDED | 생산 | 발주 확정 · 계획 전 주문 | PLAN_BUILT | 전량 출하가 약속일 안 = 성공 · 지남 = 실패 |
-| LATE_RISK | 생산·대표 | 계획 출하일 > 약속일 | PRIORITY_CHANGED · PLAN_BUILT · RESULT_RECORDED · INSPECTION_RECORDED | 전량 출하가 약속일 안 = 성공 · 지남 = 실패 |
+| PLAN_NEEDED | 생산 | 발주 확정 · 계획 전 주문 | PLAN_BUILT | 전량 출하가 약속일 안 = 성공 · 지남 = 실패 (45일) |
+| LATE_RISK | 생산·대표 | 계획 출하일 > 약속일 | PRIORITY_CHANGED · PLAN_BUILT · RESULT_RECORDED · INSPECTION_RECORDED | 전량 출하가 약속일 안 = 성공 · 지남 = 실패 (45일) |
 | CUT_PENDING | 생산 | 작업 지시된 계획의 재단 완료 미기록 | CUT_DONE | 판정 없음 |
 | REWORK_OPEN | 생산 | 처리 대기 재작업 | REWORK_CLOSED · REWORK_UPDATED · PLAN_BUILT | 판정 없음 |
 
-결과 규칙: `src/lib/engine/pilot.ts` `RESULT_RULES` · 판정: `src/server/domain/evidence.ts` `resolveMissionResults`. 결과가 "성공"이어도 그 결과가 추천 때문이라는 뜻은 아니다 (인과 아님 — 회사 전체 변화와 구분).
+결과 판정 기간: 따로 적은 것 외에는 14일. 규칙: `src/lib/engine/pilot.ts` `RESULT_RULES` · 판정: `src/server/domain/evidence.ts` `resolveMissionResults`.
+
+추가 규칙 (독립 검토 반영): 사건이 정해진 추천은 같은 사건의 이벤트로만 실행·결과 처리 · 할 일로만 남긴 연락(완료 안 됨)은 실행이 아님 · 같은 사람·같은 대상의 추천이 여러 날 남으면 최신 1건만 실행(나머지 만료) · 다음 날 갱신 때 지난 추천은 만료 · 판정 기간이 지난 뒤의 이벤트는 결과로 보지 않음 (`tests/integration/redteam.test.ts` D5·D6·D7·D15). 결과가 "성공"이어도 그 결과가 추천 때문이라는 뜻은 아니다 (인과 아님 — 회사 전체 변화와 구분).
 
 ## 검증된 사실 (테스트)
 - 3개 상한, 본인 이벤트로 검증, 다른 사람이 처리하면 만료, "시작"만으로는 검증 안 됨: `tests/integration/ops.test.ts`
