@@ -229,7 +229,7 @@ test("거래처 포털 홈: 판매 품목 3종이 먼저 · 품목을 고르면 
   await expect(page.locator("select").filter({ hasText: "접합유리" }).first()).toHaveValue("LAMINATED");
 });
 
-test("데모 첫 화면은 AX 업무 화면 · 상단 데모 바에서 PC / Mobile / PC+Mobile 전환 (모바일 보기에서도 다시 PC로)", async ({ page, context }) => {
+test("데모 첫 화면은 AX 업무 화면(PC) · 상단 데모 바에서 PC / Mobile / PC+Mobile 전환 · 새로 연 링크는 항상 PC", async ({ page, context }) => {
   await prefs(context);
   await page.goto("/");
   await page.waitForURL(/\/ax$/);
@@ -245,6 +245,15 @@ test("데모 첫 화면은 AX 업무 화면 · 상단 데모 바에서 PC / Mobi
   await expect(page.getByTestId("dual-view")).toBeVisible();
   await bar.getByTestId("device-pc").click();
   await expect(page.getByTestId("sidebar")).toBeVisible();
+  // 새로 연 링크(새 탭)는 예전에 고른 보기와 상관없이 PC 화면부터
+  await bar.getByTestId("device-mobile").click();
+  const fresh = await context.newPage();
+  await fresh.goto("/");
+  await fresh.waitForURL(/\/ax$/);
+  await expect(fresh.getByTestId("sidebar")).toBeVisible({ timeout: 30_000 });
+  await expect(fresh.getByTestId("dual-view")).toHaveCount(0);
+  await fresh.close();
+  await bar.getByTestId("device-pc").click();
   // 공개 홈은 ?public=1 로 그대로 볼 수 있다
   await page.goto("/?public=1");
   await expect(page).toHaveURL(/public=1/);

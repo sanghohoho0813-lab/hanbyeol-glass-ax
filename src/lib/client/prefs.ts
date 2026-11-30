@@ -16,7 +16,21 @@ export interface Prefs {
 }
 
 const KEY = "hb.prefs.v1";
-const DEFAULTS: Prefs = { view: "standard", theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: process.env.NEXT_PUBLIC_APP_MODE === "live" ? "pc" : "dual", tourDone: false };
+const DEFAULTS: Prefs = { view: "standard", theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: "pc", tourDone: false };
+
+/**
+ * PC · Mobile · PC+Mobile 선택은 이 탭에서만 기억한다 (새로고침·화면 이동은 유지)
+ * 링크를 새로 열면 항상 PC 화면부터 — 예전에 고른 모바일 보기가 다음 방문에 그대로 뜨지 않게 (대표 피드백)
+ */
+const DEVICE_KEY = "hb.device.v1";
+function readDevice(): DeviceView {
+  try {
+    const v = sessionStorage.getItem(DEVICE_KEY);
+    return v === "mobile" || v === "dual" || v === "pc" ? v : "pc";
+  } catch {
+    return "pc";
+  }
+}
 let state: Prefs = DEFAULTS;
 let loaded = false;
 const subs = new Set<() => void>();
@@ -31,10 +45,13 @@ function load() {
   } catch {
     // 저장소 접근 불가 (사생활 보호 모드 등) → 기본값
   }
+  state = { ...state, deviceView: readDevice() };
   try {
     ch = new BroadcastChannel("hb-prefs");
     ch.onmessage = (e) => {
-      state = { ...state, ...(e.data as Partial<Prefs>) };
+      // 보기 기기 선택은 탭마다 따로 (다른 탭·휴대폰 미리보기 창의 선택을 따라가지 않음)
+      const { deviceView: _d, ...rest } = e.data as Partial<Prefs>;
+      state = { ...state, ...rest };
       apply();
       subs.forEach((f) => f());
     };
@@ -44,7 +61,7 @@ function load() {
   window.addEventListener("storage", (e) => {
     if (e.key !== KEY || !e.newValue) return;
     try {
-      state = { ...DEFAULTS, ...JSON.parse(e.newValue) };
+      state = { ...DEFAULTS, ...JSON.parse(e.newValue), deviceView: state.deviceView };
       apply();
       subs.forEach((f) => f());
     } catch {
@@ -71,13 +88,17 @@ export function getPrefs(): Prefs {
 export function setPrefs(p: Partial<Prefs>) {
   load();
   state = { ...state, ...p };
+  const { deviceView, ...shared } = state;
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    // 화면 설정(테마·글자·보기 방식 등)은 브라우저에 · 기기 보기는 이 탭에만
+    localStorage.setItem(KEY, JSON.stringify(shared));
+    if (p.deviceView) sessionStorage.setItem(DEVICE_KEY, deviceView);
   } catch {
     // 저장 실패해도 현재 화면에는 적용
   }
   apply();
-  ch?.postMessage(p);
+  const { deviceView: _d, ...broadcast } = p;
+  if (Object.keys(broadcast).length) ch?.postMessage(broadcast);
   subs.forEach((f) => f());
 }
 

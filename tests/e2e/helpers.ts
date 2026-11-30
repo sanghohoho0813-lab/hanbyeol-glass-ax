@@ -7,9 +7,11 @@ export const BASE = `http://localhost:${process.env.E2E_PORT ?? 3100}`;
 export async function prefs(ctx: BrowserContext, p: Record<string, unknown> = {}) {
   await ctx.addInitScript((x) => {
     try {
+      // 기기 보기(PC·Mobile·PC+Mobile)는 탭별 저장 — 시험이 정한 값을 탭마다 첫 화면에 한 번만 넣는다
+      if ((x as { deviceView?: string }).deviceView && !sessionStorage.getItem("hb.device.v1")) sessionStorage.setItem("hb.device.v1", String((x as { deviceView?: string }).deviceView));
       const cur = JSON.parse(localStorage.getItem("hb.prefs.v1") || "{}");
       if (cur.__e2e) return;
-      localStorage.setItem("hb.prefs.v1", JSON.stringify({ deviceView: "pc", tourDone: true, ...cur, ...x, __e2e: 1 }));
+      localStorage.setItem("hb.prefs.v1", JSON.stringify({ tourDone: true, ...cur, ...x, __e2e: 1 }));
     } catch {
       // 무시
     }
