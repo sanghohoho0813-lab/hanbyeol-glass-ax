@@ -67,6 +67,8 @@ export function DemoBar() {
 
   async function loginAs(a: Account) {
     setBusy(a.id);
+    // 서버가 막 시작돼 데모 데이터를 만드는 중이면 오래 걸린다 — 멈춘 것처럼 보이지 않게 안내
+    const slow = setTimeout(() => toast("ok", "데모 데이터를 준비하고 있습니다 · 서버가 새로 시작된 경우 처음 한 번 30초 정도 걸릴 수 있습니다."), 2500);
     try {
       // 내부 ↔ 거래처를 오갈 때는 화면을 새로 연다 — 이전 역할의 화면이 새 권한으로 다시 조회되며 '권한 없음'이 잠깐 보이는 것을 막는다
       const crossing = !me || (me.role === "customer") !== (a.role === "customer");
@@ -85,6 +87,7 @@ export function DemoBar() {
     } catch (e) {
       toast("bad", (e as Error).message);
     } finally {
+      clearTimeout(slow);
       setBusy(null);
     }
   }

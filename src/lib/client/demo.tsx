@@ -48,6 +48,16 @@ export function pickDemo(accounts: DemoAccount[], side: DemoSide): DemoAccount |
   return (last && pool.find((a) => a.role === last.role && a.customerName === last.customerName)) ?? (side === "internal" ? pool.find((a) => a.role === "ceo") : undefined) ?? pool[0];
 }
 
+/** 데모 입장 대기 안내 — 서버가 새로 시작되면 데모 데이터를 실제 명령으로 만드느라 처음 한 번 오래 걸릴 수 있다 */
+export function DemoEnterNotice({ entering }: { entering: boolean }) {
+  if (!entering) return null;
+  return (
+    <p className="mb-3 text-[0.86rem] font-semibold text-ink-2" role="status" data-testid="demo-entering">
+      데모 계정으로 들어가는 중입니다 · 서버가 새로 시작된 경우 데모 데이터를 준비하느라 처음 한 번 30초 정도 걸릴 수 있습니다.
+    </p>
+  );
+}
+
 export async function demoAccounts(): Promise<{ accounts: DemoAccount[]; temporaryDb: boolean }> {
   const r = await call<{ accounts: DemoAccount[]; temporaryDb?: boolean }>("/api/demo/accounts");
   return { accounts: r.accounts, temporaryDb: !!r.temporaryDb };

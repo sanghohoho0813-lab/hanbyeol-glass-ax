@@ -9,7 +9,7 @@ import { createContext, Suspense, useContext, useEffect, useState, type ReactNod
 import { Eye, History, Home, LogOut, MessageSquare, Plus, UserRound, X } from "lucide-react";
 import { setPreviewCustomer, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
-import { useDemoAutoEnter } from "@/lib/client/demo";
+import { DemoEnterNotice, useDemoAutoEnter } from "@/lib/client/demo";
 import { DeviceSwitch } from "@/components/device/DeviceStage";
 import { Badge, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
@@ -65,7 +65,13 @@ function Inner({ children }: { children: ReactNode }) {
   const href = (p: string) => (preview ? `${p}${p.includes("?") ? "&" : "?"}as=${preview}` : p);
   const home = useQuery<{ customer: { name: string } }>(me && armed && (me.role === "customer" || preview) ? "portal.home" : null, {});
 
-  if (!ready || !me) return <LoadingBlock rows={6} />;
+  if (!ready || !me)
+    return (
+      <div className="p-6">
+        <DemoEnterNotice entering={auto.entering} />
+        <LoadingBlock rows={6} />
+      </div>
+    );
   if (internal && !preview)
     return (
       <div className="mx-auto max-w-lg p-6">

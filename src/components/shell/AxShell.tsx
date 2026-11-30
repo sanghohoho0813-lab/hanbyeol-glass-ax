@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Eye, LayoutGrid, LogOut, Menu } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
-import { useDemoAutoEnter } from "@/lib/client/demo";
+import { DemoEnterNotice, useDemoAutoEnter } from "@/lib/client/demo";
 import { ROLE_LABEL } from "@/lib/shared/roles";
 import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
 import { Drawer, Modal } from "@/components/ui/overlay";
@@ -51,6 +51,7 @@ export function AxShell({ children }: { children: ReactNode }) {
   if (!ready || !me || me.role === "customer")
     return (
       <div className="min-h-dvh bg-canvas p-8">
+        <DemoEnterNotice entering={auto.entering} />
         <LoadingBlock rows={6} />
       </div>
     );

@@ -5,7 +5,7 @@
 
 | # | 일 | 가치 | 우선 | 수락 시험 (끝났다고 말할 조건) | 필요한 외부 입력 |
 |---|---|---|---|---|---|
-| B-01 | 공유 데모 DB 연결 (Vercel `APP_MODE=demo` + 데모 전용 Supabase) | 여러 사람이 같은 링크로 시연할 때 저장 데이터가 서버마다 갈리지 않음 | P1 | 배포 `/api/health`에 `temporaryDemoDb: false` · 시연 코스 완주 · `x-hb-instance`가 바뀌어도 같은 데이터 | 대표: Supabase 데모 프로젝트 생성·연결 문자열 (SETUP §4 A) |
+| B-01 | 공유 데모 DB 연결 (Vercel `APP_MODE=demo` + 데모 전용 Supabase) | 여러 사람이 같은 링크로 시연할 때 저장 데이터가 서버마다 갈리지 않음 · 새 서버가 뜰 때마다 데모 데이터를 다시 만드느라 첫 입장이 약 30초 걸리는 문제도 사라짐 (배포 사이트 실측 28~36초 · 이후 0.5~2초) | P1 | 배포 `/api/health`에 `temporaryDemoDb: false` · 시연 코스 완주 · `x-hb-instance`가 바뀌어도 같은 데이터 | 대표: Supabase 데모 프로젝트 생성·연결 문자열 (SETUP §4 A) |
 | B-02 | 제조조건·원가·원판 단가 공장 확인 (새 버전) | 계산 결과를 참고용에서 실제 판단용으로 | P1 | 설정 → 공장 확인 체크로 새 버전 · 상단 "가설" 표시 사라짐 · 견적 재계산 결과 기록 | 현장 반나절 (RECOMMENDATIONS 질문 15개) |
 | B-03 | 운영 배포 (스테이징 → 운영) | LIVE VERIFIED 단계 | P1 | `scripts/smoke.mjs` 통과 · `E2E_DATABASE_URL`로 E2E · 매일 점검 기록 | 대표 승인 · Supabase(서울) · Vercel 환경변수 |
 | B-04 | 간편 보기 운영 계정 저장 E2E (`/api/auth/prefs` 실제 운영 모드) | 다시 로그인·다른 기기에서도 같은 보기 | P2 | e2e-live에 보기 저장→로그아웃→로그인 후 유지 · 다른 사용자 설정과 분리 | 없음 |
