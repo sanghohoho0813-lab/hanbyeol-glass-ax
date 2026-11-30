@@ -31,6 +31,17 @@
 | Q11 | 첫날·첫 달 리허설·데이터량 증가 | `rehearsal` 1~11 |
 | Q12 | 외부 서비스 실패·오프라인 | E2E 04-resilience (오프라인·응답 유실 재시도) · 외부 연동은 없음(해당 없음) |
 
+### v5.1 게이트 (Q13~Q17 · 2026-11-30 추가)
+
+| ID | 내용 | 시험 · 근거 |
+|---|---|---|
+| Q13 FONT | Noto Sans KR 400~800 자체 호스팅 · 실제 로딩 · 본문·버튼·입력칸·제목 적용 (PC·390px·글자 크게) | E2E 08-v51 "Q13 서체" (`document.fonts.load/check` · computed font-family) |
+| Q14 ADAPTIVE UI | 기본/간편 보기 · 계정 저장(운영)·브라우저 저장(데모) · 새로고침·이동 유지 · 같은 기능(같은 컴포넌트 펼침) · 현재 위치·단계 표시 | E2E 03-ux "보기 방식" · VIEW_MODE_MATRIX.md · 운영 계정 저장 E2E는 미실행(BACKLOG B-04) |
+| Q15 BORDER | 편측 강조 테두리 금지 | lint 규칙 8 + E2E 08-v51 "Q15" (7테마 × 두 보기 × 오늘·견적·생산·실증·AI 패널·포털의 네 면 computed border · 절대 위치 띠) — 예외는 DECISIONS D-33 |
+| Q16 AI ACTION | 실제 작동하는 AI 버튼 6개 · 작동 방식 표시 · 권한 · 누출 · 입력별 결과 · 전송 없음 · 외부 호출 없음 | `tests/integration/ai.test.ts` 19건 · E2E 08-v51 "Q16" · AI_ACTION_REGISTRY.md |
+| Q17 AUTONOMY | 영구 지침·8단계 절차·백로그 | CLAUDE.md · PROJECT_MASTER_PLAN.md · BACKLOG.md (문서 검토 — 자동 시험 아님) |
+| 데모 접근 | 로그인 없이 AX ↔ 포털 전환 · 직접 주소 자동 입장 · 로그아웃 존중 · 운영은 로그인 필수 · 서버가 나뉘어도 같은 데모 id·세션 | E2E 02-security·03-ux · e2e-live(/ax → login) · `deployMode.test.ts` 6건 · `ephemeralDemo.test.ts` 2건 · **배포 사이트 수동 확인**(전환 0.5~1.9초) |
+
 ## 3. 독립 검토 (악마의 변호인 · 실제로 3개 에이전트가 따로 수행)
 
 검토자는 코드와 규칙만 받고(구현자의 결론을 주지 않음) 읽기 전용으로, 재현 가능한 것은 저장소 밖 임시 시험으로 재현했다.
