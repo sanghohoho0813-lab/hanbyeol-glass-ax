@@ -36,8 +36,14 @@ describe("DB 스키마·RLS", () => {
     // 내부 직원: 같은 회사 전체, 다른 회사 0
     expect((await as("office", null, "co1", "select id from rfqs order by id")).length).toBe(2);
     expect((await as("office", null, "co1", "select id from quote_costings")).length).toBe(1);
-    // 생산 담당: 원가 스냅샷 0행
-    expect(await as("production", null, "co1", "select * from quote_costings")).toEqual([]);
+    // 생산 담당: 원가 스냅샷 0행 · 영업·생산 DB 역할(hb_staff)은 원가 상세 열 자체를 읽을 수 없다
+    expect(await as("production", null, "co1", "select id from quote_costings")).toEqual([]);
+    await expect(as("production", null, "co1", "select * from quote_costings")).rejects.toThrow(/permission denied/i);
+    await expect(as("office", null, "co1", "select est_cost from quote_costings")).rejects.toThrow(/permission denied/i);
+    await expect(as("office", null, "co1", "select result from quote_costings")).rejects.toThrow(/permission denied/i);
+    expect((await as<{ verdict: string }>("office", null, "co1", "select verdict, recommended_price, floor_price from quote_costings")).map((r) => r.verdict)).toEqual(["RECOMMEND"]);
+    await expect(as("office", null, "co1", "select count(*) from cost_params")).rejects.toThrow(/permission denied/i);
+    expect((await as<{ verdict: string }>("ceo", null, "co1", "select est_cost from quote_costings")).length).toBe(1);
     // 거래처가 다른 거래처 id로 쓰기 시도 → 거부
     await expect(
       db.transaction(async (tx) => {

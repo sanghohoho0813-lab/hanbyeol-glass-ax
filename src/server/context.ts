@@ -20,7 +20,8 @@ export interface Actor {
 }
 
 /** 거래처는 열 단위 권한이 좁은 hb_customer, 내부 직원은 hb_app (둘 다 같은 행 정책) */
-export const dbRoleOf = (role: string) => (role === "customer" ? "hb_customer" : "hb_app");
+/** DB 역할: 대표 = hb_app(내부 전체) · 사무실(영업)·생산 = hb_staff(원가 정보 차단) · 거래처 = hb_customer(자기 거래처·열 제한) */
+export const dbRoleOf = (role: string) => (role === "customer" ? "hb_customer" : role === "ceo" ? "hb_app" : "hb_staff");
 
 export async function bindActor(tx: Tx, a: Pick<Actor, "companyId" | "role" | "customerId" | "memberId">) {
   await tx.query(`set local role ${dbRoleOf(a.role)}`);
@@ -52,7 +53,7 @@ export async function asSystem<R>(fn: (tx: Tx) => Promise<R>): Promise<R> {
  */
 export async function elevated<R>(tx: Tx, fn: () => Promise<R>): Promise<R> {
   const cur = (await tx.query<{ r: string }>(`select current_user as r`))[0]?.r;
-  if (cur !== "hb_app" && cur !== "hb_customer") return fn(); // 이미 시스템 경로
+  if (cur !== "hb_app" && cur !== "hb_staff" && cur !== "hb_customer") return fn(); // 이미 시스템 경로
   await tx.query(`reset role`);
   const r = await fn();
   await tx.query(`set local role ${cur}`);

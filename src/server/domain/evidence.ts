@@ -10,6 +10,7 @@
 import type { DataClass, EvidenceClass } from "@/lib/shared/roles";
 import { v } from "@/lib/shared/v";
 import { addDays, calendarDaysBetween } from "@/lib/engine/calendar";
+import { elevated } from "../context";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
 
@@ -367,7 +368,7 @@ export async function reorderSignals(tx: Tx, today: string) {
 
 /** 오늘의 미션 갱신 (최대 3개) — 이미 만든 미션은 유지, 대상이 사라진 미션은 만료 */
 export const refreshCoach = command({ name: "coach.refresh", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => {
-  await syncEvidence(cx.tx, cx.actor.companyId, cx.now);
+  await elevated(cx.tx, () => syncEvidence(cx.tx, cx.actor.companyId, cx.now));
   const cands = await missionCandidates(cx.tx, cx.actor.role, cx.today, cx.actor.memberId, cx.now);
   const todays = await cx.tx.query<{ id: string; kind: string; target_id: string; status: string }>(`select id, kind, target_id, status from coach_missions where member_id = $1 and day = $2`, [cx.actor.memberId, cx.today]);
   const live = new Set(cands.map((c) => `${c.kind}|${c.targetId}`));
@@ -394,10 +395,11 @@ export const dismissMission = command({ name: "coach.dismiss", roles: ["ceo", "o
   return { ok: true };
 });
 
-export const syncNow = command({ name: "evidence.sync", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => ({ processed: await syncEvidence(cx.tx, cx.actor.companyId, cx.now) }));
+export const syncNow = command({ name: "evidence.sync", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (cx) => ({ processed: await elevated(cx.tx, () => syncEvidence(cx.tx, cx.actor.companyId, cx.now)) }));
 
 /** 모든 내부 명령 뒤에 실증·코치 동기화 (거래처 명령은 RLS상 불가 → 다음 내부 명령에서 처리) */
 registerAfterHook(async (cx: Cx) => {
   if (cx.actor.role === "customer") return;
-  await syncEvidence(cx.tx, cx.actor.companyId, cx.now);
+  // 실증 동기화는 원가·업무 이벤트 상세를 읽으므로 서버 정의 계산으로 (영업·생산 DB 역할은 원가 표를 읽을 수 없다)
+  await elevated(cx.tx, () => syncEvidence(cx.tx, cx.actor.companyId, cx.now));
 });

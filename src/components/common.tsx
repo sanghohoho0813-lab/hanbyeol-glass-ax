@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { KPI_CONTRACTS, type KpiValue } from "@/lib/engine/kpi";
+import { MARGIN_GRADE_LABEL, type MarginGrade } from "@/lib/engine/salesView";
 import { EVENT_LABEL, lab } from "@/lib/client/labels";
 import { dt, num, pct, won } from "@/lib/client/format";
 import type { ApiError } from "@/lib/client/api";
@@ -116,14 +117,16 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
           {CLS_LABEL[k.dataClass] ?? k.dataClass}
         </Badge>
       </div>
-      <p className="num mt-2 text-[1.6rem] font-extrabold tracking-tight">{fmt(k.value)}</p>
+      <p className="num mt-2 text-[1.6rem] font-extrabold tracking-tight">{(k as KpiValue & { restricted?: boolean }).restricted ? <span className="text-[1rem] text-ink-3">대표 전용 (원가 지표)</span> : fmt(k.value)}</p>
       <p className="mt-0.5 text-[0.74rem] text-ink-3">
         표본 {k.sample}건 / 최소 {c.minSample}건{k.pending ? ` · 결과 대기 ${k.pending}` : ""}
         {excludedN > 0 && ` · 제외 ${excludedN}건`}
       </p>
       {!compact && (
         <div className="mt-auto pt-2.5 text-[0.74rem]">
-          {k.baseline ? (
+          {(k as KpiValue & { restricted?: boolean }).restricted ? (
+            <p className="text-ink-3">원가 기반 지표 — 값·Baseline은 대표 화면에서 확인</p>
+          ) : k.baseline ? (
             <p className="text-ink-2">
               Baseline {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건)</span>
             </p>
@@ -219,4 +222,11 @@ export function DueBadge({ at, state }: { at: string | null | undefined; state: 
       회신 {t}
     </Badge>
   );
+}
+
+const GRADE_TONE: Record<MarginGrade, "ok" | "warn" | "bad"> = { GOAL: "ok", ABOVE_FLOOR: "warn", BELOW_FLOOR: "bad" };
+/** 마진 등급 (판매가 기준 — 원가 없이 추천가·하한가로 서버가 계산) */
+export function GradeBadge({ g }: { g: MarginGrade | null | undefined }) {
+  if (!g) return null;
+  return <Badge tone={GRADE_TONE[g]}>{MARGIN_GRADE_LABEL[g]}</Badge>;
 }

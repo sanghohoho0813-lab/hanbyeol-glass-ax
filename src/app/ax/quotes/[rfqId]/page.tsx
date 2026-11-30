@@ -8,9 +8,10 @@ import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { CHANNEL_LABEL, EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL, QUOTE_STATUS, RFQ_STATUS, ORDER_STATUS_LABEL } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
-import { CaseNo, CaseTimeline, DueBadge, Q, SB, Section, type EventRow } from "@/components/common";
+import { CaseNo, CaseTimeline, DueBadge, GradeBadge, Q, SB, Section, type EventRow } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCard, PriceCard } from "@/components/quote/QuoteAnalysis";
+import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
 
@@ -22,7 +23,7 @@ interface Detail {
   files: { id: string; name: string; size: number }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number | null; vat: number | null; total: number | null; valid_until: string; ship_date: string; customer_note: string; sent_at: string | null; created_at: string; version: number; created_by_name: string | null; approved_by_name: string | null; decision_note: string }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
-  costing: { verdict: string; est_cost: number; est_margin_rate: number; recommended_price: number; floor_price: number; override: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null; result: QuoteResult; created_at: string } | null;
+  costing: { scope?: "SALES"; verdict: string; est_cost?: number; est_margin_rate?: number; recommended_price: number; floor_price: number; override: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null; result: QuoteResult; created_at: string } | null;
   order: { id: string; status: string; case_no: string; promised_date: string | null } | null;
   events: EventRow[];
   canPrice: boolean;
@@ -311,9 +312,11 @@ function AdjustButton({ d }: { d: Detail }) {
   const [note, setNote] = useState(latest.customer_note ?? "");
   const [reason, setReason] = useState("");
   const supply = useMemo(() => d.quoteLines.reduce((s, l) => s + (prices[l.line_no] ?? l.unit_price) * l.qty, 0), [d.quoteLines, prices]);
-  const est = d.costing?.est_cost ?? 0;
+  // 대표: 예상 원가로 마진율 미리보기 · 영업: 원가 없이 추천가·하한가로 등급만
+  const est = d.costing?.est_cost ?? null;
   const floor = d.costing?.floor_price ?? 0;
-  const margin = supply > 0 ? (supply - est) / supply : 0;
+  const margin = est !== null && supply > 0 ? (supply - est) / supply : null;
+  const grade = marginGradeOf(supply, d.costing?.recommended_price ?? 0, floor);
   async function go() {
     const r = await cmd.run("quote.adjust", { quoteId: latest.id, expectedVersion: latest.version, lines: Object.entries(prices).map(([k, v]) => ({ lineNo: Number(k), unitPrice: v })), shipDate: ship, validUntil: valid, customerNote: note, reason });
     if (r) {
@@ -373,8 +376,8 @@ function AdjustButton({ d }: { d: Detail }) {
               <p className="num font-bold">{won(supply)}</p>
             </div>
             <div>
-              <p className="text-ink-3">예상 마진</p>
-              <p className={cx("num font-bold", margin < 0.08 && "text-bad")}>{pct(margin)}</p>
+              <p className="text-ink-3">{margin !== null ? "예상 마진" : "마진 등급"}</p>
+              {margin !== null ? <p className={cx("num font-bold", margin < 0.08 && "text-bad")}>{pct(margin)}</p> : <GradeBadge g={grade} />}
             </div>
             <div>
               <p className="text-ink-3">최저가</p>

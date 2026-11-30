@@ -218,7 +218,12 @@ interface CostComp {
  * 예상 원가 = 승인 견적 스냅샷의 원가 분해 (개별/통합 기준)
  * 데이터가 없는 항목은 estimate로 채우지 않고 0과 "미기록"으로 남긴다.
  */
+/** 원가 정산은 원가 표·원판 단가를 읽는 서버 정의 계산 — 어느 역할이 호출해도 범위 제한 내부 권한으로 (결과는 대표 전용 표에 저장) */
 export async function computeCloseout(cx: Cx, orderId: string) {
+  return elevated(cx.tx, () => computeCloseoutInner(cx, orderId));
+}
+
+async function computeCloseoutInner(cx: Cx, orderId: string) {
   const tx = cx.tx;
   const cost: CostParams = await activeCost(tx);
   const cfg = await activeConfig(tx);
@@ -319,7 +324,7 @@ export async function computeCloseout(cx: Cx, orderId: string) {
   return { est, actual, variance, missing };
 }
 
-export const recomputeCloseout = command({ name: "closeout.recompute", roles: ["office", "ceo"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (cx, a) => {
+export const recomputeCloseout = command({ name: "closeout.recompute", roles: ["ceo"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (cx, a) => {
   const o = await one<{ status: string }>(cx.tx, `select status from orders where id = $1`, [a.orderId], "주문");
   if (o.status !== "CLOSED") throw stateError("종료(전량 인수)된 주문만 원가 정산을 다시 계산합니다.");
   return computeCloseout(cx, a.orderId);
@@ -329,7 +334,7 @@ export const recomputeCloseout = command({ name: "closeout.recompute", roles: ["
 
 export const CALIBRATION_MIN_N = 5;
 
-export const proposeCalibration = command({ name: "calibration.propose", roles: ["office", "ceo"], args: v.obj({}) }).run(async (cx) => {
+export const proposeCalibration = command({ name: "calibration.propose", roles: ["ceo"], args: v.obj({}) }).run(async (cx) => {
   // 표본: 실측(LIVE) 정산만. 데모 배포는 데모 정산으로 시연하되 분류를 그대로 표시
   const cls = cx.dataClass === "DEMO" ? "DEMO" : "LIVE";
   const rows = await cx.tx.query<{ est: CostComp; actual: CostComp & { missing: string[] } }>(`select est, actual from order_closeouts where data_class = $1`, [cls]);

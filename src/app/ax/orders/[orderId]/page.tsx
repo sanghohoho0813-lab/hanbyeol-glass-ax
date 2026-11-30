@@ -7,7 +7,8 @@ import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, PLAN_STATUS, REWORK_DECISION, REWORK_STATUS, SHIP_STATUS, STAGE_LABEL, DEFECT_TYPE, DEFECT_CAUSE } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
-import { CaseNo, CaseTimeline, Q, SB, Section, type EventRow } from "@/components/common";
+import { CaseNo, CaseTimeline, type EventRow, GradeBadge, Q, SB, Section } from "@/components/common";
+import type { MarginGrade } from "@/lib/engine/salesView";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CorrectButton, InspectionButton, ResultButton, type FormLine } from "@/components/forms/ProdForms";
 import { Badge, Field, KV, LinkButton, Meter, Notice, PageHead, Select, cx } from "@/components/ui/ui";
@@ -41,7 +42,8 @@ interface Detail {
   invoices: { id: string; invoice_no: string; status: string; total: number; outstanding: number; issued_on: string; due_on: string }[];
   jobs: { stage: string; seq: number; planned_start: string; planned_end: string; work_sec: number; status: string }[];
   closeout: { est: Record<string, number> & { basis: string }; actual: Record<string, number> & { missing: string[] }; variance: Record<string, number>; est_cost: number; actual_cost: number; computed_at: string; recomputed: number } | null;
-  costing: { verdict: string; est_cost: number; est_margin_rate: number; merged_with: string[] | null } | null;
+  costing: { verdict: string; est_cost?: number; est_margin_rate?: number; merged_with?: string[] | null; margin_grade?: MarginGrade | null } | null;
+  canCost: boolean;
   events: EventRow[];
   canPrice: boolean;
 }
@@ -230,7 +232,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                         <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-[0.82rem]">
                           <span>
                             {lineDesc(r.order_line_id)?.line_no}번 · {r.qty}장 · {DEFECT_TYPE[r.defect_type] ?? r.defect_type}/{DEFECT_CAUSE[r.cause] ?? r.cause} · {REWORK_DECISION[r.decision]}
-                            {d.canPrice && <span className="num text-ink-3"> · 예상 {won(r.est_cost)}{r.actual_cost !== null && ` · 실제 ${won(r.actual_cost)}`}</span>}
+                            {d.canCost && <span className="num text-ink-3"> · 예상 {won(r.est_cost)}{r.actual_cost != null && ` · 실제 ${won(r.actual_cost)}`}</span>}
                           </span>
                           <SB map={REWORK_STATUS} v={r.status} />
                         </li>
@@ -239,7 +241,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                   </Section>
                 )}
 
-                {d.canPrice && d.closeout && <CloseoutCard c={d.closeout} orderId={o.id} />}
+                {d.canCost && d.closeout && <CloseoutCard c={d.closeout} orderId={o.id} />}
               </div>
 
               <div className="min-w-0 space-y-5">
@@ -250,9 +252,13 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                       items={[
                         ["공급가", won(o.supply_amount)],
                         ["부가세 포함", won(o.total)],
-                        ["견적 시 예상 원가", won(d.costing?.est_cost)],
-                        ["견적 시 예상 마진", pct(d.costing?.est_margin_rate)],
-                        ["통합 생산", d.costing?.merged_with?.length ? d.costing.merged_with.join(", ") : "단독"],
+                        ...((d.canCost
+                          ? [
+                              ["견적 시 예상 원가", won(d.costing?.est_cost)],
+                              ["견적 시 예상 마진", pct(d.costing?.est_margin_rate)],
+                              ["통합 생산", d.costing?.merged_with?.length ? d.costing.merged_with.join(", ") : "단독"],
+                            ]
+                          : [["마진 등급", <GradeBadge key="g" g={d.costing?.margin_grade} />]]) as [string, React.ReactNode][]),
                       ]}
                     />
                   </Section>

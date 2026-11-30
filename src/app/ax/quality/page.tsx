@@ -29,7 +29,8 @@ export default function QualityPage() {
   const q = useQuery<QD>("quality.overview", { days: Number(days) });
   const { me } = useSession();
   const canAct = me?.role === "ceo" || me?.role === "production";
-  const priceOk = me?.role !== "production";
+  // 재작업 비용은 대표만 (서버가 영업·생산 응답에서 뺀다)
+  const isCeo = me?.role === "ceo";
   return (
     <div>
       <PageHead title="품질·재작업" sub="검사 결과는 불량 유형·원인과 함께 기록되고, 불합격 수량은 재작업 지시로 이어져 다음 생산계획에 자동 포함됩니다." right={<Tabs value={days} onChange={setDays} items={[{ id: "30", label: "30일" }, { id: "90", label: "90일" }, { id: "365", label: "1년" }]} />} />
@@ -78,7 +79,7 @@ export default function QualityPage() {
                           </p>
                           <p className="text-[0.76rem] text-ink-2">
                             {r.qty}장 · {DEFECT_TYPE[r.defect_type] ?? r.defect_type} / 원인 {DEFECT_CAUSE[r.cause] ?? r.cause} · {REWORK_DECISION[r.decision]}
-                            {priceOk && ` · 예상 ${won(r.est_cost)}${r.actual_cost !== null ? ` · 실제 ${won(r.actual_cost)}` : ""}`}
+                            {isCeo && ` · 예상 ${won(r.est_cost)}${r.actual_cost != null ? ` · 실제 ${won(r.actual_cost)}` : ""}`}
                           </p>
                           <p className="text-[0.7rem] text-ink-3">{dt(r.created_at)}</p>
                         </div>
@@ -142,7 +143,7 @@ function ReworkEdit({ r }: { r: QD["rework"][number] }) {
   const [open, setOpen] = useState(false);
   const [decision, setDecision] = useState(r.decision);
   const [status, setStatus] = useState(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
-  const [cost, setCost] = useState<string>(r.actual_cost === null ? "" : String(r.actual_cost));
+  const [cost, setCost] = useState<string>(r.actual_cost == null ? "" : String(r.actual_cost));
   async function go() {
     const res = await cmd.run("rework.update", { reworkId: r.id, expectedVersion: r.version, decision, status, actualCost: cost === "" ? undefined : Number(cost) });
     if (res) {

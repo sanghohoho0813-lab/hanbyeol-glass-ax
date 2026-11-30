@@ -128,9 +128,11 @@ export const buildPlan = command({
         status: "PLANNED",
         algorithm: opt.strategy,
         engine_version: ENGINE_VERSION,
-        layout: opt.stocks,
-        metrics: opt.metrics,
-        baseline_metrics: base.metrics,
+        // 원가 정보(원판 단가·신규 원판 원가)는 대표 전용 열로 분리 — 생산·영업 역할은 배치·수량 지표만 읽는다
+        layout: opt.stocks.map(({ unitCost: _c, ...st }) => st),
+        metrics: withoutCost(opt.metrics),
+        baseline_metrics: withoutCost(base.metrics),
+        cost_metrics: { newSheetCost: opt.metrics.newSheetCost, baselineNewSheetCost: base.metrics.newSheetCost, unitCostBySku: Object.fromEntries(opt.stocks.filter((x) => x.kind === "SHEET").map((x) => [x.stockId, x.unitCost])) },
         order_ids: [...new Set(lines.filter((l) => g.units.has(l.id)).map((l) => l.order_id))],
         planned_date: plannedDate,
         data_class: cx.dataClass,
@@ -435,6 +437,11 @@ const inspLines = v.arr(
   }),
   { min: 1, max: 200 },
 );
+
+function withoutCost<T extends { newSheetCost?: number }>(m: T): Omit<T, "newSheetCost"> {
+  const { newSheetCost: _c, ...rest } = m;
+  return rest;
+}
 
 export const DEFECT_LABEL: Record<string, string> = { BREAKAGE: "파손", SCRATCH: "스크래치", DISTORTION: "왜곡·휨", DIMENSION: "치수 불량", EDGE: "연마 불량", HOLE: "구멍 가공 불량", BUBBLE: "기포", DELAMINATION: "박리", COATING: "코팅 불량", OTHER: "기타" };
 export const CAUSE_LABEL: Record<string, string> = { MATERIAL: "원판", CUTTING: "재단", PROCESSING: "가공", TEMPERING: "강화", LAMINATING: "접합", HANDLING: "운반·취급", ORDER_INFO: "주문정보 오류", UNKNOWN: "미상" };

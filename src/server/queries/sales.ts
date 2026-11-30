@@ -2,7 +2,10 @@
 import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
 import { query } from "../kernel";
-import { redactEvents } from "./redact";
+import { caseEvents, costOk, marginGradeSql } from "./redact";
+import { elevated } from "../context";
+import { MARGIN_GRADE_LABEL, toSalesView } from "@/lib/engine/salesView";
+import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { reorderSignals } from "../domain/evidence";
 import { activeConfig, activeCost, materials } from "../domain/common";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
@@ -15,7 +18,7 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
     `select r.id, r.case_no, r.status, r.channel, r.site_name, r.requested_date, r.created_at, r.updated_at, r.version, c.name as customer_name, c.id as customer_id,
        (select count(*)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as lines,
        (select coalesce(sum(l.qty),0)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as pieces,
-       lq.id as quote_id, lq.status as quote_status, lq.revision, lq.supply_amount, lq.ship_date, lq.valid_until, lq.sent_at, qc.verdict, qc.est_margin_rate,
+       lq.id as quote_id, lq.status as quote_status, lq.revision, lq.supply_amount, lq.ship_date, lq.valid_until, lq.sent_at, qc.verdict, ${marginGradeSql("lq.supply_amount", "qc")} as margin_grade,
        o.id as order_id, o.status as order_status
      from rfqs r join customers c on c.id = r.customer_id
      left join lateral (select * from quotes q where q.rfq_id = r.id order by q.revision desc limit 1) lq on true
@@ -25,21 +28,41 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
      order by r.created_at desc limit 300`,
     [a.status ?? null, a.q ?? null],
   );
-  return rows.map((r) => (priceOk ? r : { ...r, supply_amount: null, est_margin_rate: null }));
+  // 마진율(원가 필요)은 대표만 — 서버 계산으로 덧붙인다. 영업은 판매가 기준 '마진 등급'만
+  if (costOk(qx.actor.role)) {
+    const ids = rows.map((r) => r.quote_id).filter(Boolean) as string[];
+    const m = new Map((await qx.tx.query<{ quote_id: string; est_margin_rate: number }>(`select quote_id, est_margin_rate from quote_costings where quote_id = any($1)`, [ids])).map((x) => [x.quote_id, x.est_margin_rate]));
+    return rows.map((r) => ({ ...r, est_margin_rate: m.get(r.quote_id as string) ?? null }));
+  }
+  return rows.map((r) => (priceOk ? r : { ...r, supply_amount: null, margin_grade: null }));
 });
 
 export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
   const priceOk = qx.actor.role !== "production";
-  const rfq = (await qx.tx.query<Record<string, unknown>>(`select r.*, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name, ma.name as assignee_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by left join members ma on ma.id = r.assignee_member_id where r.id = $1`, [a.rfqId]))[0];
+  // 원재료 입력가(raw_price)는 대표만 — 영업·생산 DB 역할은 이 열을 읽을 수 없다
+  const rfqCols = costOk(qx.actor.role) ? "r.*" : "r.id, r.company_id, r.case_no, r.customer_id, r.channel, r.status, r.site_name, r.ship_to, r.requested_date, r.target_price, r.include_delivery, r.note, r.decline_reason, r.submitted_by, r.client_key, r.source_order_id, r.assignee_member_id, r.reply_due_at, r.data_class, r.version, r.created_at, r.updated_at";
+  const rfq = (await qx.tx.query<Record<string, unknown>>(`select ${rfqCols}, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name, ma.name as assignee_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by left join members ma on ma.id = r.assignee_member_id where r.id = $1`, [a.rfqId]))[0];
   if (!rfq) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
   const lines = await qx.tx.query(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
   const files = await qx.tx.query(`select id, name, mime, size, created_at from files where owner_type = 'RFQ' and owner_id = $1 and deleted_at is null order by created_at`, [a.rfqId]);
   const quotes = await qx.tx.query<Record<string, unknown>>(`select q.*, m1.name as created_by_name, m2.name as approved_by_name from quotes q left join members m1 on m1.id = q.created_by left join members m2 on m2.id = q.approved_by where q.rfq_id = $1 order by q.revision desc`, [a.rfqId]);
   const latest = quotes[0];
   const qlines = latest ? await qx.tx.query(`select * from quote_lines where quote_id = $1 order by line_no`, [latest.id]) : [];
-  const costing = latest && priceOk ? (await qx.tx.query(`select engine_version, input_digest, factory_config_version, cost_params_version, input, result, verdict, est_cost, est_margin_rate, recommended_price, floor_price, override, created_at from quote_costings where quote_id = $1`, [latest.id]))[0] : null;
+  // 견적 판단 근거: 대표 = 원가 포함 전체 · 영업 = 서버가 원가를 뺀 결과(추천가·하한가·판정·등급·배치·일정) · 생산 = 없음
+  let costing: Record<string, unknown> | null = null;
+  if (latest && costOk(qx.actor.role)) {
+    costing = (await qx.tx.query(`select engine_version, input_digest, factory_config_version, cost_params_version, input, result, verdict, est_cost, est_margin_rate, recommended_price, floor_price, override, created_at from quote_costings where quote_id = $1`, [latest.id]))[0] ?? null;
+    const o = costing?.override as { adjusted?: number } | null | undefined;
+    if (costing && o?.adjusted) costing = { ...costing, override: { ...o, marginRate: o.adjusted > 0 ? Math.round(((o.adjusted - Number(costing.est_cost)) / o.adjusted) * 10000) / 10000 : null } };
+  } else if (latest && priceOk) {
+    const base = (await qx.tx.query<{ engine_version: string; input_digest: string; factory_config_version: number; cost_params_version: number; verdict: string; recommended_price: number; floor_price: number; override: unknown; created_at: string }>(`select engine_version, input_digest, factory_config_version, cost_params_version, verdict, recommended_price, floor_price, override, created_at from quote_costings where quote_id = $1`, [latest.id]))[0];
+    if (base) {
+      const result = (await elevated(qx.tx, () => qx.tx.query<{ result: QuoteResult }>(`select result from quote_costings where quote_id = $1`, [latest.id])))[0]?.result;
+      costing = { ...base, scope: "SALES", result: result ? toSalesView(result) : null };
+    }
+  }
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
-  const events = await qx.tx.query(`select de.seq, de.type, de.entity_type, de.actor_role, de.payload, de.created_at, m.name as actor_name from domain_events de left join members m on m.id = de.actor_member_id where de.case_no = $1 order by de.seq`, [rfq.case_no]);
+  const events = await caseEvents(qx, rfq.case_no as string);
   const status = rfq.status as RfqStatus;
   const routing = {
     assigneeId: (rfq.assignee_member_id as string | null) ?? null,
@@ -49,7 +72,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
     next: rfqNextAction(status, (latest?.status as QuoteStatus | undefined) ?? null, (costing as { verdict?: string } | null)?.verdict ?? null),
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
-  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
+  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role) };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {
@@ -71,9 +94,7 @@ export const customerList = query({ name: "customer.list", roles: ["ceo", "offic
        (select count(*)::int from quotes q where q.customer_id = c.id and q.status = 'ORDERED') as quotes_won,
        (select count(*)::int from orders o where o.customer_id = c.id and o.status <> 'CANCELLED') as orders,
        (select coalesce(sum(o.supply_amount),0)::float from orders o where o.customer_id = c.id and o.status <> 'CANCELLED') as revenue,
-       (select coalesce(sum(qc.est_cost),0)::float from orders o join quote_costings qc on qc.quote_id = o.quote_id where o.customer_id = c.id and o.status <> 'CANCELLED') as est_cost,
-       (select coalesce(sum(oc.actual_cost),0)::float from order_closeouts oc join orders o on o.id = oc.order_id where o.customer_id = c.id) as actual_cost,
-       (select coalesce(sum(o.supply_amount),0)::float from order_closeouts oc join orders o on o.id = oc.order_id where o.customer_id = c.id) as closed_revenue,
+
        (select count(*)::int from quotes q where q.customer_id = c.id and q.status = 'SENT') as quotes_open,
        (select max(o.confirmed_at) from orders o where o.customer_id = c.id) as last_order_at,
        (select coalesce(sum(i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0)),0)::float from invoices i where i.customer_id = c.id and i.status in ('ISSUED','PARTIALLY_PAID')) as receivable
@@ -81,25 +102,38 @@ export const customerList = query({ name: "customer.list", roles: ["ceo", "offic
     [a.q ?? null],
   );
   const signals = await reorderSignals(qx.tx, qx.today);
-  return rows.map((r) => ({ ...r, reorder: signals.find((s) => s.customerId === r.id) ?? null }));
+  // 거래처별 실제 마진(원가 정산)은 대표만
+  const cost = costOk(qx.actor.role)
+    ? new Map(
+        (await qx.tx.query<{ customer_id: string; actual_cost: number; closed_revenue: number }>(`select o.customer_id, coalesce(sum(oc.actual_cost),0)::float as actual_cost, coalesce(sum(o.supply_amount),0)::float as closed_revenue from order_closeouts oc join orders o on o.id = oc.order_id group by o.customer_id`)).map((x) => [x.customer_id, x]),
+      )
+    : null;
+  return rows.map((r) => ({ ...r, actual_cost: cost ? (cost.get(r.id)?.actual_cost ?? 0) : null, closed_revenue: cost ? (cost.get(r.id)?.closed_revenue ?? 0) : null, reorder: signals.find((s) => s.customerId === r.id) ?? null }));
 });
 
 export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "office"], args: v.obj({ customerId: v.id("cus_") }) }).run(async (qx, a) => {
   const c = (await qx.tx.query(`select * from customers where id = $1`, [a.customerId]))[0];
   if (!c) throw new AppError("NOT_FOUND", "거래처를 찾을 수 없습니다.");
   const [rfqs, orders, activities, inquiries, accounts, invoices] = await Promise.all([
-    qx.tx.query(`select r.id, r.case_no, r.status, r.site_name, r.created_at, lq.status as quote_status, lq.supply_amount, qc.verdict, qc.est_margin_rate from rfqs r left join lateral (select * from quotes q where q.rfq_id = r.id order by revision desc limit 1) lq on true left join quote_costings qc on qc.quote_id = lq.id where r.customer_id = $1 order by r.created_at desc limit 100`, [a.customerId]),
-    qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.supply_amount, o.promised_date, o.planned_ship_date, o.confirmed_at, qc.est_cost, qc.est_margin_rate, oc.actual_cost from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.customer_id = $1 order by o.confirmed_at desc limit 100`, [a.customerId]),
+    qx.tx.query(`select r.id, r.case_no, r.status, r.site_name, r.created_at, lq.status as quote_status, lq.supply_amount, qc.verdict, ${marginGradeSql("lq.supply_amount", "qc")} as margin_grade from rfqs r left join lateral (select * from quotes q where q.rfq_id = r.id order by revision desc limit 1) lq on true left join quote_costings qc on qc.quote_id = lq.id where r.customer_id = $1 order by r.created_at desc limit 100`, [a.customerId]),
+    qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.supply_amount, o.promised_date, o.planned_ship_date, o.confirmed_at, ${marginGradeSql("o.supply_amount", "qc")} as margin_grade from orders o join quote_costings qc on qc.quote_id = o.quote_id where o.customer_id = $1 order by o.confirmed_at desc limit 100`, [a.customerId]),
     qx.tx.query(`select a.id, a.kind, a.summary, a.due_on, a.done_at, a.case_no, a.created_at, a.version, m.name as owner_name from crm_activities a left join members m on m.id = a.owner_member_id where a.customer_id = $1 order by a.created_at desc limit 100`, [a.customerId]),
     qx.tx.query(`select id, subject, status, case_no, created_at, updated_at from inquiries where customer_id = $1 order by updated_at desc limit 50`, [a.customerId]),
     qx.tx.query(`select id, email, name, title, active, last_login_at, version, must_change_password from members where customer_id = $1 order by created_at`, [a.customerId]),
     qx.tx.query(`select i.id, i.invoice_no, i.issued_on, i.due_on, i.total, i.status, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding from invoices i where i.customer_id = $1 order by i.issued_on desc limit 50`, [a.customerId]),
   ]);
   const reorder = (await reorderSignals(qx.tx, qx.today)).find((s) => s.customerId === a.customerId) ?? null;
-  return { customer: c, rfqs, orders, activities, inquiries, accounts, invoices, reorder };
+  // 주문별 예상·실제 원가(마진)는 대표만
+  let ordersOut = orders as Record<string, unknown>[];
+  if (costOk(qx.actor.role)) {
+    const m = new Map((await qx.tx.query<{ id: string; est_cost: number; est_margin_rate: number; actual_cost: number | null }>(`select o.id, qc.est_cost, qc.est_margin_rate, oc.actual_cost from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.customer_id = $1`, [a.customerId])).map((x) => [x.id, x]));
+    ordersOut = ordersOut.map((o) => ({ ...o, est_cost: m.get(o.id as string)?.est_cost ?? null, est_margin_rate: m.get(o.id as string)?.est_margin_rate ?? null, actual_cost: m.get(o.id as string)?.actual_cost ?? null }));
+  }
+  return { customer: c, rfqs, orders: ordersOut, activities, inquiries, accounts, invoices, reorder, canCost: costOk(qx.actor.role), gradeLabels: MARGIN_GRADE_LABEL };
 });
 
-export const profitOverview = query({ name: "profit.overview", roles: ["ceo", "office"], args: v.obj({}) }).run(async (qx) => {
+// 원가·수익성은 대표 전용 (원가 정산·보정·원가 설정 버전)
+export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], args: v.obj({}) }).run(async (qx) => {
   const orders = await qx.tx.query(
     `select o.id, o.case_no, o.status, o.supply_amount, o.confirmed_at, o.data_class, c.name as customer_name, c.segment, qc.est_cost, qc.est_margin_rate, qc.verdict, q.basis, oc.actual_cost, oc.est as est_detail, oc.actual as actual_detail, oc.variance
      from orders o join customers c on c.id = o.customer_id join quotes q on q.id = o.quote_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 300`,

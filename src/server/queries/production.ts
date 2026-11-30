@@ -9,7 +9,8 @@ import { STAGES, schedule } from "@/lib/engine/schedule";
 import { addWorkdays } from "@/lib/engine/calendar";
 import { mulberry32, type LineSpec } from "@/lib/engine/types";
 import { query } from "../kernel";
-import { redactEvents } from "./redact";
+import { caseEvents, costOk, marginGradeSql } from "./redact";
+import { stripNestCost } from "@/lib/engine/salesView";
 import { activeConfig, availableRemnants, lineProgress, materials, openWork, plannedOpenUnits, sheetStock, skus, type OrderLineRow } from "../domain/common";
 import { previewRush } from "../domain/production";
 
@@ -26,7 +27,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   const plans = await tx.query(`select id, plan_no, material_id, status, metrics, baseline_metrics, order_ids, planned_date, created_at, released_at, cut_at, version, algorithm from cut_plans where status in ('PLANNED','RELEASED') or (status = 'CUT' and cut_at > now() - interval '14 days') order by created_at desc`);
   const loads = await tx.query(`select f.id, f.load_no, f.process, f.thickness_mm, f.coated, f.status, f.planned_date, f.utilization, f.cycle_sec, f.version, f.cut_plan_id, p.status as plan_status, p.plan_no from furnace_loads f left join cut_plans p on p.id = f.cut_plan_id where f.status = 'PLANNED' or (f.status = 'DONE' and f.done_at > now() - interval '7 days') order by f.planned_date, f.load_no`);
   const jobs = await tx.query(`select order_id, stage, seq, planned_start, planned_end, work_sec, status from production_jobs order by order_id, seq`);
-  const rework = await tx.query(`select r.id, r.order_id, r.order_line_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.est_cost, r.version, o.case_no from rework_orders r join orders o on o.id = r.order_id where r.status in ('OPEN','IN_PROGRESS') order by r.created_at`);
+  const rework = await tx.query(`select r.id, r.order_id, r.order_line_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.version, o.case_no from rework_orders r join orders o on o.id = r.order_id where r.status in ('OPEN','IN_PROGRESS') order by r.created_at`);
   const shaped = orders.map((o) => {
     const ls = lines.filter((l) => l.order_id === o.id).map((l) => {
       const p = lineProgress(l);
@@ -76,7 +77,8 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
 });
 
 export const planDetail = query({ name: "plan.detail", roles: [...INTERNAL], args: v.obj({ planId: v.id("cpl_") }) }).run(async (qx, a) => {
-  const p = (await qx.tx.query(`select * from cut_plans where id = $1`, [a.planId]))[0];
+  // 계획 원가 지표(cost_metrics)는 대표만 — 영업·생산 DB 역할은 이 열을 읽을 수 없다
+  const p = (await qx.tx.query<Record<string, unknown>>(`select id, plan_no, material_id, status, algorithm, engine_version, layout, metrics, baseline_metrics, order_ids, planned_date, data_class, created_by, released_at, cut_at, cancelled_at, version, created_at${costOk(qx.actor.role) ? ", cost_metrics" : ""} from cut_plans where id = $1`, [a.planId]))[0];
   if (!p) throw new AppError("NOT_FOUND", "생산계획을 찾을 수 없습니다.");
   const items = await qx.tx.query(`select i.order_line_id, i.pieces, ol.line_no, ol.description, ol.spec, o.case_no, o.id as order_id, c.name as customer_name from cut_plan_items i join order_lines ol on ol.id = i.order_line_id join orders o on o.id = ol.order_id join customers c on c.id = o.customer_id where i.cut_plan_id = $1`, [a.planId]);
   const loads = await qx.tx.query(`select id, load_no, process, thickness_mm, coated, status, planned_date, layout, utilization, cycle_sec, version from furnace_loads where cut_plan_id = $1 order by load_no`, [a.planId]);
@@ -93,28 +95,34 @@ export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], a
   const plans = await qx.tx.query(`select distinct p.id, p.plan_no, p.status, p.material_id, p.metrics->>'newSheets' as sheets, p.planned_date from cut_plans p join cut_plan_items i on i.cut_plan_id = p.id join order_lines ol on ol.id = i.order_line_id where ol.order_id = $1 order by p.planned_date`, [a.orderId]);
   const results = await qx.tx.query(`select r.id, r.stage, r.lines, r.status, r.corrects_id, r.correction_reason, r.recorded_at, r.note, m.name as recorded_by_name from production_results r left join members m on m.id = r.recorded_by where r.order_id = $1 order by r.recorded_at`, [a.orderId]);
   const inspections = await qx.tx.query(`select i.id, i.lines, i.status, i.corrects_id, i.correction_reason, i.inspected_at, m.name as inspector_name from inspections i left join members m on m.id = i.inspector where i.order_id = $1 order by i.inspected_at`, [a.orderId]);
-  const rework = await qx.tx.query(`select * from rework_orders where order_id = $1 order by created_at`, [a.orderId]);
+  const rework = await qx.tx.query(`select id, order_id, order_line_id, inspection_id, qty, defect_type, cause, decision, status, due_impact_days, version, created_at, closed_at${costOk(qx.actor.role) ? ", est_cost, actual_cost" : ""} from rework_orders where order_id = $1 order by created_at`, [a.orderId]);
   const shipments = await qx.tx.query(`select id, shipment_no, status, planned_date, dispatched_at, delivered_at, lines, vehicle, driver, ${priceOk ? "delivery_cost," : ""} version from shipments where order_id = $1 order by created_at`, [a.orderId]);
   const invoices = priceOk ? await qx.tx.query(`select i.*, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding from invoices i where i.order_id = $1 order by created_at`, [a.orderId]) : [];
   const jobs = await qx.tx.query(`select stage, seq, planned_start, planned_end, work_sec, status from production_jobs where order_id = $1 order by seq`, [a.orderId]);
-  const closeout = priceOk ? ((await qx.tx.query(`select * from order_closeouts where order_id = $1`, [a.orderId]))[0] ?? null) : null;
-  const costing = priceOk ? ((await qx.tx.query(`select verdict, est_cost, est_margin_rate, recommended_price, floor_price, result->'cost' as cost, result->'merge'->'applied' as merged_with from quote_costings where quote_id = $1`, [o.quote_id]))[0] ?? null) : null;
-  const events = await qx.tx.query(`select de.seq, de.type, de.payload, de.created_at, de.actor_role, m.name as actor_name from domain_events de left join members m on m.id = de.actor_member_id where de.case_no = $1 order by de.seq`, [o.case_no]);
+  // 원가 정산·견적 원가는 대표만 · 영업은 판정·추천가·하한가·마진 등급 · 생산은 없음
+  const closeout = costOk(qx.actor.role) ? ((await qx.tx.query(`select * from order_closeouts where order_id = $1`, [a.orderId]))[0] ?? null) : null;
+  const costing = costOk(qx.actor.role)
+    ? ((await qx.tx.query(`select verdict, est_cost, est_margin_rate, recommended_price, floor_price, result->'cost' as cost, result->'merge'->'applied' as merged_with from quote_costings where quote_id = $1`, [o.quote_id]))[0] ?? null)
+    : priceOk
+      ? ((await qx.tx.query(`select verdict, recommended_price, floor_price, ${marginGradeSql("$2::int", "qc")} as margin_grade from quote_costings qc where quote_id = $1`, [o.quote_id, o.supply_amount]))[0] ?? null)
+      : null;
+  const events = await caseEvents(qx, o.case_no as string);
   const shaped = lines.map((l) => {
     const p = lineProgress(l);
     return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
   });
-  return { order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events: redactEvents(qx.actor.role, events as { payload?: unknown }[]), canPrice: priceOk };
+  return { order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events, canPrice: priceOk, canCost: costOk(qx.actor.role) };
 });
 
 export const inventoryOverview = query({ name: "inventory.overview", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
   const sk = await skus(qx.tx);
   const bal = await sheetStock(qx.tx);
   const mats = await materials(qx.tx);
-  const lots = await qx.tx.query(`select l.id, l.lot_no, l.sku_id, l.supplier, l.received_on, l.qty_received, l.unit_cost, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind = 'CONSUME'),0))::int as remaining from sheet_lots l order by l.received_on desc limit 200`);
+  // LOT 매입 단가·원판 기준 단가는 대표만 (남은 수량은 소비·보정 이동 반영)
+  const lots = await qx.tx.query(`select l.id, l.lot_no, l.sku_id, l.supplier, l.received_on, l.qty_received, l.data_class${costOk(qx.actor.role) ? ", l.unit_cost" : ""}, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining from sheet_lots l order by l.received_on desc limit 200`);
   const remnants = await qx.tx.query(`select r.id, r.material_id, r.width_mm, r.height_mm, r.status, r.location, r.version, r.created_at, p.plan_no as source_plan, rp.plan_no as reserved_plan from remnants r left join cut_plans p on p.id = r.source_plan_id left join cut_plans rp on rp.id = r.reserved_plan_id where r.status in ('AVAILABLE','RESERVED') order by r.material_id, r.width_mm * r.height_mm desc`);
   const moves = await qx.tx.query(`select m.id, m.kind, m.sku_id, m.d_on_hand, m.d_reserved, m.ref_type, m.note, m.created_at, l.lot_no, p.plan_no from inventory_moves m left join sheet_lots l on l.id = m.lot_id left join cut_plans p on p.id = m.ref_id order by m.created_at desc limit 100`);
-  return { skus: sk.map((s) => ({ ...s, ...(bal[s.id] ?? { onHand: 0, reserved: 0, available: 0 }), unitCost: qx.actor.role === "customer" ? null : s.unitCost })), materials: mats, lots, remnants, moves };
+  return { skus: sk.map((s) => ({ ...s, ...(bal[s.id] ?? { onHand: 0, reserved: 0, available: 0 }), unitCost: costOk(qx.actor.role) ? s.unitCost : null })), materials: mats, lots, remnants, moves, canCost: costOk(qx.actor.role) };
 });
 
 export const qualityOverview = query({ name: "quality.overview", roles: [...INTERNAL], args: v.obj({ days: v.dflt(v.int({ min: 7, max: 365 }), 90) }) }).run(async (qx, a) => {
@@ -132,7 +140,8 @@ export const qualityOverview = query({ name: "quality.overview", roles: [...INTE
     byCause.set(d.cause, (byCause.get(d.cause) ?? 0) + d.qty);
   }
   const stageDefects = await qx.tx.query<{ stage: string; defects: number }>(`select stage, sum((x->>'defect')::int)::int as defects from production_results r, jsonb_array_elements(r.lines) x where r.status = 'ACTIVE' and r.recorded_at > now() - ($1 || ' days')::interval group by stage`, [String(a.days)]);
-  const rework = await qx.tx.query(`select r.*, o.case_no, ol.line_no, ol.description from rework_orders r join orders o on o.id = r.order_id join order_lines ol on ol.id = r.order_line_id order by r.created_at desc limit 100`);
+  // 재작업 예상·실제 비용은 대표만
+  const rework = await qx.tx.query(`select r.id, r.order_id, r.order_line_id, r.inspection_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.due_impact_days, r.version, r.created_at, r.closed_at${costOk(qx.actor.role) ? ", r.est_cost, r.actual_cost" : ""}, o.case_no, ol.line_no, ol.description from rework_orders r join orders o on o.id = r.order_id join order_lines ol on ol.id = r.order_line_id order by r.created_at desc limit 100`);
   const queue = await qx.tx.query<OrderLineRow & { case_no: string; customer_name: string; status: string }>(`select ol.*, o.case_no, o.status, c.name as customer_name from order_lines ol join orders o on o.id = ol.order_id join customers c on c.id = o.customer_id where o.status in ('IN_PRODUCTION','SCHEDULED','READY_TO_SHIP','PARTIALLY_SHIPPED') order by o.promised_date nulls last`);
   const inspectedBy = new Map<string, number>();
   for (const i of active) for (const l of i.lines) inspectedBy.set(l.orderLineId, (inspectedBy.get(l.orderLineId) ?? 0) + l.passed + l.failed);
@@ -226,6 +235,8 @@ export const labCompare = query({
   const withRemnants = a.useRemnants && remStocks.length ? nestOptimized(pieces, [...remStocks, ...sheets], { ...opts, useRemnants: true }) : null;
   const t3 = Date.now();
   const check = (r: typeof baseline, st: NestStock[], useR: boolean) => validateNest(r, pieces, st, { ...opts, useRemnants: useR }).map((i) => `${i.code}: ${i.message}`);
+  // 원판 단가·신규 원판 원가는 대표만 (배치 형상·장수·활용률은 모두)
+  const view = (r: typeof baseline) => (costOk(qx.actor.role) ? r : stripNestCost(r));
   const furnaceIn = pieces.map((p) => ({ id: p.id, ref: p.ref, process: "TEMPER" as const, thicknessMm: m.thicknessMm, coated: m.coated, w: p.w - 2, h: p.h - 2 }));
   const furnace = planFurnace(furnaceIn, cfg);
   return {
@@ -233,9 +244,10 @@ export const labCompare = query({
     material: m,
     pieces: pieces.length,
     conditions: { kerfMm: opts.kerfMm, trimMm: opts.trimMm, rotation: a.rotation, sheetSizes: sk.map((s) => `${s.widthMm}×${s.heightMm}`), remnantRule: opts.remnantRule },
-    baseline: { result: baseline, ms: t1 - t0, issues: check(baseline, sheets, false) },
-    optimized: { result: optimized, ms: t2 - t1, issues: check(optimized, sheets, false) },
-    withRemnants: withRemnants ? { result: withRemnants, ms: t3 - t2, issues: check(withRemnants, [...remStocks, ...sheets], true) } : null,
+    baseline: { result: view(baseline), ms: t1 - t0, issues: check(baseline, sheets, false) },
+    optimized: { result: view(optimized), ms: t2 - t1, issues: check(optimized, sheets, false) },
+    withRemnants: withRemnants ? { result: view(withRemnants), ms: t3 - t2, issues: check(withRemnants, [...remStocks, ...sheets], true) } : null,
+    canCost: costOk(qx.actor.role),
     furnace: { loads: furnace.totalLoads, avgUtilization: furnace.avgUtilization, cycleSec: furnace.groups[0]?.cycleSec ?? 0 },
     limits: ["휴리스틱 다중 탐색 — 전역 최적해 보장 없음", "일반 방식은 선반형 FFDH(기본 규격 1종·잔재 미사용)로 모사한 비교 기준이며, 한별강화의 실제 현재 재단 방식은 확인되지 않음", "LiSEC·Glaston 등 상용 최적화 결과와의 비교는 같은 조각 세트로 별도 시험 필요"],
   };

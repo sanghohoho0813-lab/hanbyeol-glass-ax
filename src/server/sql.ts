@@ -63,6 +63,12 @@ export async function open(url: string): Promise<Db> {
   return openPostgres(url);
 }
 
+/** 테스트 진단용(HB_SQL_DEBUG=1): 실패한 SQL 문장을 오류에 붙인다 — 운영에서는 끔 (SQL이 로그에 남지 않게) */
+function debugSql(e: unknown, text: string): never {
+  if (process.env.HB_SQL_DEBUG === "1" && e instanceof Error) e.message = `${e.message}\n  SQL: ${text.slice(0, 300)}`;
+  throw e;
+}
+
 async function openPglite(location: string): Promise<Db> {
   const { PGlite } = await import("@electric-sql/pglite");
   const inMemory = location === "memory" || location === "";
@@ -84,7 +90,7 @@ async function openPglite(location: string): Promise<Db> {
       return p as never;
     },
     transaction: (fn) => {
-      const p = chain.then(() => pg.transaction(async (tx) => fn({ query: async (t, ps) => (await tx.query(t, ps as unknown[] | undefined)).rows as never })));
+      const p = chain.then(() => pg.transaction(async (tx) => fn({ query: async (t, ps) => (await tx.query(t, ps as unknown[] | undefined).catch((e) => debugSql(e, t))).rows as never })));
       chain = p.catch(() => undefined);
       return p;
     },

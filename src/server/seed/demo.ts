@@ -105,8 +105,8 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   ];
   let lotN = 0;
   for (const [sku, qty] of lots) {
-    const cost = (await q1<{ unit_cost: number }>(`select unit_cost from sheet_skus where id = $1`, [sku]))!.unit_cost;
-    await run("inventory.receive", "production", { skuId: sku, lotNo: `DEMO-L${String(++lotN).padStart(3, "0")}`, supplier: "원판 공급사 (가상)", receivedOn: todaySeoul(at(75)), qty, unitCost: cost }, at(75, 8));
+    // 생산 담당은 단가 없이 입고 → 원판 규격 기준 단가로 기록 (매입 단가 직접 입력은 대표만)
+    await run("inventory.receive", "production", { skuId: sku, lotNo: `DEMO-L${String(++lotN).padStart(3, "0")}`, supplier: "원판 공급사 (가상)", receivedOn: todaySeoul(at(75)), qty }, at(75, 8));
   }
   for (const [m, w, h] of [
     ["CL8", 1500, 900],
@@ -290,7 +290,7 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   await run("inquiry.create", cust("B"), { subject: "다음 달 난간 물량 일정 문의", body: "청주 현장 2차분(약 40장) 일정 협의가 필요합니다. 통화 가능하신 시간 알려주세요." }, at(1, 17));
   await run("crm.log", "office", { customerId: cid.E, kind: "CALL", summary: "신규 거래처 — 월 2~3회 소량 창호 유리 발주 예정, 포털 사용 안내", done: true }, at(10, 14));
   // 원가 보정 제안 (종료 주문 표본으로) · 데모 KPI 기준값 1개
-  await run("calibration.propose", "office", {}, at(0, 7));
+  await run("calibration.propose", "ceo", {}, at(0, 7));
   await run("kpi.baseline", "ceo", { kpiKey: "KPI3_QUOTE_LEAD_HOURS", periodFrom: todaySeoul(at(120)), periodTo: todaySeoul(at(90)), value: 26, sampleN: 30, method: "데모 기준값 — 실제 기준값은 현장 기록(견적 요청 접수~발송 시각)으로 측정해야 함", source: "DEMO" }, at(0, 7));
   await run("evidence.sync", "ceo", {}, now);
   return { companyId, members };

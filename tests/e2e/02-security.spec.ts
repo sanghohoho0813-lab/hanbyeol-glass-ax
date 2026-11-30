@@ -61,12 +61,35 @@ test("거래처 A는 거래처 B의 주문을 열 수 없다 (DB 행 보안)", a
 
 test("생산 담당: 판매가·마진 없음 · 원가 화면 차단", async ({ page }) => {
   await loginAs(page, "production");
-  const list = await api<{ supply_amount: unknown; est_margin_rate: unknown }[]>(page, "rfq.list");
+  const list = await api<{ supply_amount: unknown; margin_grade: unknown }[]>(page, "rfq.list");
   expect(list.status).toBe(200);
-  expect(list.body.data.every((r) => r.supply_amount === null && r.est_margin_rate === null)).toBe(true);
+  // 판매가·마진 등급 null · 마진율 키는 아예 없음
+  expect(list.body.data.every((r) => r.supply_amount === null && r.margin_grade === null && !("est_margin_rate" in (r as object)))).toBe(true);
   expect((await api(page, "profit.overview")).status).toBe(403);
   await page.goto("/ax/profit");
   await expect(page.getByTestId("role-denied")).toBeVisible();
+});
+
+test("영업(사무실): 견적 판단은 그대로 · 원가·마진율·원판 단가는 화면에도 응답에도 없음", async ({ page }) => {
+  await loginAs(page, "office");
+  const list = await api<{ id: string; verdict: string | null; margin_grade: string | null; supply_amount: number | null }[]>(page, "rfq.list");
+  expect(list.status).toBe(200);
+  const target = list.body.data.find((r) => r.verdict && r.verdict !== "BLOCKED" && r.supply_amount);
+  expect(target).toBeTruthy();
+  expect(JSON.stringify(list.body)).not.toMatch(/est_margin_rate|est_cost|unit_cost/);
+  const d = await api<Record<string, unknown>>(page, "rfq.detail", { rfqId: target!.id });
+  expect(JSON.stringify(d.body)).not.toMatch(/"estCost"|"est_cost"|"estMarginRate"|"unitCost"|"newSheetCost"|"savingAll"|"raw_price"/);
+  await page.goto(`/ax/quotes/${target!.id}`);
+  await expect(page.getByTestId("quote-decision")).toBeVisible();
+  await expect(page.getByTestId("sales-price-card")).toBeVisible();
+  await expect(page.getByText("하한가 (이 아래는 대표 승인)")).toBeVisible();
+  await expect(page.getByText("예상 원가")).toHaveCount(0);
+  await expect(page.getByText("원가 구성")).toHaveCount(0);
+  // 원가·수익성 화면·원판 단가는 대표 전용
+  expect((await api(page, "profit.overview")).status).toBe(403);
+  const inv = await api<{ skus: { unitCost: number | null }[]; lots: Record<string, unknown>[] }>(page, "inventory.overview");
+  expect(inv.body.data.skus.every((s) => s.unitCost === null)).toBe(true);
+  expect(inv.body.data.lots.every((l) => !("unit_cost" in l))).toBe(true);
 });
 
 test("제조 불가(BLOCK) 견적은 화면에서도 서버에서도 승인되지 않는다", async ({ page }) => {

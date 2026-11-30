@@ -26,9 +26,9 @@ interface Row {
   quotes_won: number;
   orders: number;
   revenue: number;
-  est_cost: number;
-  actual_cost: number;
-  closed_revenue: number;
+  /** 대표만 (영업 응답에는 null) */
+  actual_cost: number | null;
+  closed_revenue: number | null;
   quotes_open: number;
   last_order_at: string | null;
   receivable: number;
@@ -92,7 +92,7 @@ function Customers() {
                       </thead>
                       <tbody>
                         {rows.map((r) => {
-                          const margin = r.closed_revenue ? (r.closed_revenue - r.actual_cost) / r.closed_revenue : null;
+                          const margin = r.closed_revenue && r.actual_cost !== null ? (r.closed_revenue - r.actual_cost) / r.closed_revenue : null;
                           return (
                             <tr key={r.id} className="hov-row">
                               <td>
@@ -110,7 +110,7 @@ function Customers() {
                                 {r.quotes_won}/{r.quotes_sent} <span className="text-ink-3">({r.quotes_sent ? pct(r.quotes_won / r.quotes_sent, 0) : "—"})</span>
                               </td>
                               <td className="num text-right">{man(r.revenue)}</td>
-                              <td className={cx("num text-right", margin !== null && margin < 0.08 && "text-bad")}>{margin === null ? <span className="text-ink-3">정산 전</span> : pct(margin)}</td>
+                              <td className={cx("num text-right", margin !== null && margin < 0.08 && "text-bad")}>{r.actual_cost === null ? <span className="text-ink-3">대표 전용</span> : margin === null ? <span className="text-ink-3">정산 전</span> : pct(margin)}</td>
                               <td className={cx("num text-right", r.receivable > 0 && "font-semibold")}>{r.receivable ? won(r.receivable) : "—"}</td>
                               <td className="text-[0.82rem]">{r.last_order_at ? ago(r.last_order_at) : "—"}</td>
                               <td>{r.reorder ? r.reorder.due ? <Badge tone="warn">연락 시점</Badge> : r.reorder.hasOpen ? <Badge tone="info">진행 중</Badge> : <span className="num text-[0.78rem] text-ink-3">{day(r.reorder.nextDate)} 예상</span> : <span className="text-ink-3">—</span>}</td>

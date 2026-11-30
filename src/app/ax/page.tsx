@@ -8,7 +8,8 @@ import { useSession } from "@/lib/client/session";
 import { ORDER_STATUS_LABEL, ORDER_TONE, STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, man, pct, won } from "@/lib/client/format";
 import type { KpiValue } from "@/lib/engine/kpi";
-import { CaseNo, DueBadge, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
+import { CaseNo, DueBadge, GradeBadge, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
+import type { MarginGrade } from "@/lib/engine/salesView";
 import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
 
 interface InboxRow {
@@ -31,7 +32,7 @@ interface Dash {
   topActions: { kind: string; title: string; reason: string; expectedEffect: string; route: string }[];
   role: string;
   queue: Record<string, number>;
-  pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; est_margin_rate: number | null }[];
+  pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; margin_grade: MarginGrade | null }[];
   lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string; status: string; customer_name: string }[];
   dueSoon: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string }[];
   remnants: { materialId: string; n: number; area: number }[];
@@ -101,7 +102,7 @@ export default function TodayPage() {
                             <th>거래처</th>
                             <th>판정</th>
                             <th className="text-right">추천 공급가</th>
-                            <th className="text-right">예상 마진</th>
+                            <th className="text-right">마진 등급</th>
                             <th>출하 가능</th>
                           </tr>
                         </thead>
@@ -120,7 +121,7 @@ export default function TodayPage() {
                                 <SB map={VERDICT} v={p.verdict} />
                               </td>
                               <td className="num text-right">{p.verdict === "BLOCKED" ? "—" : won(p.supply_amount)}</td>
-                              <td className={cx("num text-right font-semibold", (p.est_margin_rate ?? 0) < 0.08 ? "text-bad" : "")}>{p.verdict === "BLOCKED" ? "—" : pct(p.est_margin_rate)}</td>
+                              <td className="text-right">{p.verdict === "BLOCKED" ? "—" : <GradeBadge g={p.margin_grade} />}</td>
                               <td className="num">
                                 {day(p.ship_date)}
                                 {p.requested_date && p.ship_date > p.requested_date && <Badge tone="warn" className="ml-1">희망일 초과</Badge>}

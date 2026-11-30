@@ -9,6 +9,7 @@ import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
 import { checkLines } from "@/lib/engine/rules";
 import { materialMap } from "@/lib/engine/config";
+import { marginGradeOf } from "@/lib/engine/salesView";
 import { elevated } from "../context";
 import { activeConfig, engineContext, lineSpecOf, materials as loadMaterials, type RfqLineRow } from "./common";
 import type { Tx } from "../sql";
@@ -187,12 +188,17 @@ export const declineRfq = command({
 // ─────────────────────────────────────────────────────────────
 
 export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice?: number; rawPricePerM2?: Record<string, number>; requestedDate?: string; includeDelivery?: boolean }) {
-  const r = await one<{ id: string; case_no: string; customer_id: string; status: string; requested_date: string | null; target_price: number | null; raw_price: Record<string, number>; include_delivery: boolean }>(
+  // 원재료 단가 직접 입력은 대표만 (영업·생산은 원재료 단가를 보거나 넣지 않는다 — 계산은 서버가 설정값으로)
+  if (over.rawPricePerM2 && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "원재료 단가 입력은 대표만 할 수 있습니다.");
+  const r0 = await one<{ id: string; case_no: string; customer_id: string; status: string; requested_date: string | null; target_price: number | null; include_delivery: boolean }>(
     cx.tx,
-    `select id, case_no, customer_id, status, requested_date, target_price, raw_price, include_delivery from rfqs where id = $1 for update`,
+    `select id, case_no, customer_id, status, requested_date, target_price, include_delivery from rfqs where id = $1 for update`,
     [rfqId],
     "견적 요청",
   );
+  // 대표가 앞서 넣은 원재료 입력가는 계산에만 쓴다 (영업 DB 역할은 이 열을 읽을 수 없다)
+  const raw = (await elevated(cx.tx, () => cx.tx.query<{ raw_price: Record<string, number> }>(`select raw_price from rfqs where id = $1`, [rfqId])))[0]?.raw_price ?? {};
+  const r = { ...r0, raw_price: raw };
   if (["CONVERTED", "WITHDRAWN", "DECLINED"].includes(r.status)) throw stateError("종료된 요청은 견적을 계산할 수 없습니다.");
   const rows = await cx.tx.query<RfqLineRow>(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [rfqId]);
   if (!rows.length) throw stateError("견적할 품목이 없습니다.");
@@ -319,7 +325,7 @@ export const adjustQuote = command({
 }).run(async (cx, a) => {
     const q = await quoteRow(cx.tx, a.quoteId);
     if (q.status !== "DRAFT") throw stateError("승인 전(작성 중) 견적만 수정할 수 있습니다.");
-    const cost = await one<{ est_cost: number; floor_price: number; recommended_price: number; override: unknown; verdict: string }>(cx.tx, `select est_cost, floor_price, recommended_price, override, verdict from quote_costings where quote_id = $1`, [a.quoteId]);
+    const cost = await one<{ floor_price: number; recommended_price: number; override: unknown; verdict: string }>(cx.tx, `select floor_price, recommended_price, override, verdict from quote_costings where quote_id = $1`, [a.quoteId]);
     if (cost.verdict === "BLOCKED") throw new AppError("BLOCKED_RULE", "제조 불가 판정 견적은 가격을 조정할 수 없습니다. 사양을 바꿔 다시 계산하세요.");
     const lines = await cx.tx.query<{ id: string; line_no: number; qty: number; unit_price: number; amount: number }>(`select id, line_no, qty, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [a.quoteId]);
     for (const ch of a.lines) {
@@ -331,13 +337,16 @@ export const adjustQuote = command({
     }
     const supply = lines.reduce((s, l) => s + l.amount, 0);
     const vat = Math.round(supply * 0.1);
-    const margin = supply > 0 ? (supply - cost.est_cost) / supply : -1;
-    const override = { by: cx.actor.memberId, byName: cx.actor.name, at: cx.now.toISOString(), reason: a.reason, recommended: cost.recommended_price, adjusted: supply, marginRate: Math.round(margin * 10000) / 10000, belowFloor: supply < cost.floor_price };
+    // 마진율은 원가가 필요하므로 서버 계산(대표 전용 기록)으로만 — 조정 기록(override)에는 판매가 기준 등급만 남긴다
+    const estCost = (await elevated(cx.tx, () => cx.tx.query<{ est_cost: number }>(`select est_cost from quote_costings where quote_id = $1`, [a.quoteId])))[0]?.est_cost ?? 0;
+    const margin = supply > 0 ? (supply - estCost) / supply : -1;
+    const grade = marginGradeOf(supply, cost.recommended_price, cost.floor_price);
+    const override = { by: cx.actor.memberId, byName: cx.actor.name, at: cx.now.toISOString(), reason: a.reason, recommended: cost.recommended_price, adjusted: supply, grade, belowFloor: supply < cost.floor_price };
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { supply_amount: supply, vat, total: supply + vat, ship_date: a.shipDate ?? q.ship_date, valid_until: a.validUntil ?? q.valid_until, customer_note: a.customerNote });
     await cx.tx.query(`update quote_costings set override = $2 where quote_id = $1`, [a.quoteId, JSON.stringify(override)]);
     await cx.audit("quote", a.quoteId, { supply: q.supply_amount, shipDate: q.ship_date }, { supply, shipDate: a.shipDate ?? q.ship_date, reason: a.reason }, q.case_no);
     await cx.emit({ type: "QUOTE_ADJUSTED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { supply, margin, belowFloor: override.belowFloor } });
-    return { supply, marginRate: override.marginRate, belowFloor: override.belowFloor };
+    return { supply, grade, belowFloor: override.belowFloor, ...(cx.actor.role === "ceo" ? { marginRate: Math.round(margin * 10000) / 10000 } : {}) };
 });
 
 async function sendQuote(cx: Cx, q: { id: string; rfq_id: string; case_no: string; customer_id: string }) {
@@ -353,7 +362,9 @@ export const approveQuote = command({
 }).run(async (cx, a) => {
     const q = await quoteRow(cx.tx, a.quoteId);
     if (q.status !== "DRAFT") throw stateError("작성 중인 견적만 승인할 수 있습니다.");
-    const c = await one<{ verdict: string; est_cost: number; floor_price: number }>(cx.tx, `select verdict, est_cost, floor_price from quote_costings where quote_id = $1`, [a.quoteId]);
+    const c0 = await one<{ verdict: string; floor_price: number }>(cx.tx, `select verdict, floor_price from quote_costings where quote_id = $1`, [a.quoteId]);
+    // 실증 기록용 예상 원가는 서버 계산으로 (승인자에게 응답하지 않음)
+    const c = { ...c0, est_cost: (await elevated(cx.tx, () => cx.tx.query<{ est_cost: number }>(`select est_cost from quote_costings where quote_id = $1`, [a.quoteId])))[0]?.est_cost ?? 0 };
     if (c.verdict === "BLOCKED") throw new AppError("BLOCKED_RULE", "안전·필수 제조조건을 위반한 견적은 승인할 수 없습니다 (우회 불가). 사양을 바꿔 다시 계산하세요.");
     if (q.supply_amount <= 0) throw stateError("견적 금액이 없습니다.");
     if (q.supply_amount < c.floor_price && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "하한 마진보다 낮은 가격입니다. 대표자 승인이 필요합니다.", { needsCeo: true });

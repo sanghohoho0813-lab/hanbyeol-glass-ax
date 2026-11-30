@@ -354,13 +354,14 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
 function Skus() {
   const q = useQuery<{ skus: { id: string; materialId: string; widthMm: number; heightMm: number; unitCost: number | null }[]; materials: { id: string; name: string }[] }>("inventory.overview", {});
   const { me } = useSession();
-  const can = me?.role === "ceo" || me?.role === "production";
+  // 원판 규격·기준 단가 수정은 대표만 (영업·생산은 규격만 보고 단가는 서버가 보내지 않음)
+  const can = me?.role === "ceo";
   return (
     <Q q={q} rows={4}>
       {(d) => (
         <Section
-          title="원판 규격 · 기준 단가"
-          sub="견적 계산의 원판 단가 · 실제 정산은 입고 LOT 단가"
+          title={can ? "원판 규격 · 기준 단가" : "원판 규격"}
+          sub={can ? "견적 계산의 원판 단가 · 실제 정산은 입고 LOT 단가" : "단가는 대표 전용입니다 (견적 계산은 서버가 단가를 적용)"}
           right={
             can && (
               <CmdForm
@@ -388,7 +389,7 @@ function Skus() {
                     {s.widthMm}×{s.heightMm}
                   </span>
                 </span>
-                <span className="num">{won(s.unitCost)}</span>
+                {can && <span className="num">{won(s.unitCost)}</span>}
               </li>
             ))}
           </ul>

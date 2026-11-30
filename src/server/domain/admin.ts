@@ -145,7 +145,8 @@ export const updateCostParams = command({
 
 export const upsertSku = command({
   name: "sku.upsert",
-  roles: ["ceo", "production"],
+  // 원판 규격·기준 단가는 대표만 (단가가 들어 있으므로)
+  roles: ["ceo"],
   args: v.obj({ materialId: v.id(), widthMm: v.int({ min: 300, max: 6000, label: "가로" }), heightMm: v.int({ min: 300, max: 4000, label: "세로" }), unitCost: v.int({ min: 0, max: 10_000_000, label: "장당 단가" }), active: v.dflt(v.bool(), true) }),
 }).run(async (cx, a) => {
   await one(cx.tx, `select id from materials where id = $1`, [a.materialId], "재질");

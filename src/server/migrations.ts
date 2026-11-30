@@ -854,6 +854,17 @@ create table if not exists import_batches (
 create index if not exists import_batches_company on import_batches(company_id, created_at)
 `,
   },
+  {
+    // 영업·생산 역할 원가 차단: 생산계획의 원가 지표를 별도 열(대표 전용)로 분리
+    name: "005_plan_cost_metrics",
+    sql: `
+alter table cut_plans add column if not exists cost_metrics jsonb not null default '{}'::jsonb;
+update cut_plans set cost_metrics = jsonb_build_object('newSheetCost', coalesce(metrics->'newSheetCost', '0'::jsonb), 'baselineNewSheetCost', coalesce(baseline_metrics->'newSheetCost', 'null'::jsonb)), metrics = metrics - 'newSheetCost', baseline_metrics = case when baseline_metrics is null then null else baseline_metrics - 'newSheetCost' end where metrics ? 'newSheetCost';
+update cut_plans set layout = (select coalesce(jsonb_agg(e - 'unitCost'), '[]'::jsonb) from jsonb_array_elements(layout) e) where jsonb_typeof(layout) = 'array' and exists (select 1 from jsonb_array_elements(layout) e where e ? 'unitCost');
+update production_results set sheets_used = (select coalesce(jsonb_agg(case when jsonb_typeof(u->'lots') = 'array' then jsonb_set(u, '{lots}', coalesce((select jsonb_agg(l - 'unitCost') from jsonb_array_elements(u->'lots') l), '[]'::jsonb)) else u end), '[]'::jsonb) from jsonb_array_elements(sheets_used) u) where jsonb_typeof(sheets_used) = 'array' and sheets_used::text like '%unitCost%';
+update quote_costings set override = override - 'marginRate' where override is not null and jsonb_typeof(override) = 'object' and override ? 'marginRate'
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -867,12 +878,16 @@ function securitySql(tables: string[]): string[] {
   // 거래처 요청 전용 역할: 같은 행 정책 + 열 단위 읽기 권한(내부 열 제외) — 거래처 화면 조회가 열을 잘못 고르더라도 DB가 거부
   out.push(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_customer') then create role hb_customer nologin; end if; end $$`);
   out.push(`do $$ begin execute format('grant hb_customer to %I', current_user); exception when insufficient_privilege then raise exception 'hb_customer 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_customer to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$`);
-  out.push(`grant usage on schema public to hb_app, hb_customer`);
+  // 영업(사무실)·생산 전용 역할: 같은 행 정책 + 원가 정보 차단(원가설정·원가 정산·보정·실증·기준값 표 권한 없음, 원판·LOT 단가·견적 원가 상세 열 권한 없음)
+  // 원가가 필요한 계산(견적 엔진·정산·실증 동기화)은 서버가 범위 제한 내부 권한(elevated)으로 하고, 결과는 원가를 뺀 DTO로만 돌려준다.
+  out.push(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_staff') then create role hb_staff nologin; end if; end $$`);
+  out.push(`do $$ begin execute format('grant hb_staff to %I', current_user); exception when insufficient_privilege then raise exception 'hb_staff 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_staff to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$`);
+  out.push(`grant usage on schema public to hb_app, hb_staff, hb_customer`);
   for (const t of tables) {
     out.push(`alter table ${t} enable row level security`);
     out.push(`grant select, insert, update, delete on ${t} to hb_app`);
     out.push(`drop policy if exists hb_tenant on ${t}`);
-    out.push(`create policy hb_tenant on ${t} as permissive for all to hb_app, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true))`);
+    out.push(`create policy hb_tenant on ${t} as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true))`);
     out.push(`drop policy if exists hb_customer_scope on ${t}`);
     out.push(`drop policy if exists hb_internal_read on ${t}`);
     out.push(`drop policy if exists hb_internal_write on ${t}`);
@@ -881,29 +896,72 @@ function securitySql(tables: string[]): string[] {
     out.push(`drop policy if exists hb_no_production on ${t}`);
     if (CUSTOMER_SCOPED.includes(t))
       out.push(
-        `create policy hb_customer_scope on ${t} as restrictive for all to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
+        `create policy hb_customer_scope on ${t} as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
       );
     if (INTERNAL_ONLY.includes(t)) {
-      out.push(`create policy hb_internal_read on ${t} as restrictive for select to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer')`);
-      out.push(`create policy hb_internal_update on ${t} as restrictive for update to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer')`);
-      out.push(`create policy hb_internal_delete on ${t} as restrictive for delete to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer')`);
-      if (!CUSTOMER_APPEND.includes(t)) out.push(`create policy hb_internal_write on ${t} as restrictive for insert to hb_app, hb_customer with check (current_setting('app.role', true) <> 'customer')`);
+      out.push(`create policy hb_internal_read on ${t} as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer')`);
+      out.push(`create policy hb_internal_update on ${t} as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer')`);
+      out.push(`create policy hb_internal_delete on ${t} as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer')`);
+      if (!CUSTOMER_APPEND.includes(t)) out.push(`create policy hb_internal_write on ${t} as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer')`);
     }
-    if (NO_PRODUCTION.includes(t)) out.push(`create policy hb_no_production on ${t} as restrictive for all to hb_app, hb_customer using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production')`);
+    if (NO_PRODUCTION.includes(t)) out.push(`create policy hb_no_production on ${t} as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'production') with check (current_setting('app.role', true) <> 'production')`);
   }
   // 감사기록·업무 이벤트는 추가만 (수정·삭제 권한 회수)
   out.push(`revoke update, delete on audit_log from hb_app`);
   out.push(`revoke update, delete on domain_events from hb_app`);
-  out.push(`grant usage, select on all sequences in schema public to hb_app, hb_customer`);
+  out.push(...staffGrantSql(tables));
+  out.push(`grant usage, select on all sequences in schema public to hb_app, hb_staff, hb_customer`);
   out.push(...customerGrantSql(tables));
   // 비밀번호 해시·로그인 실패 기록은 앱 역할 누구도 읽지 않는다 (로그인·비밀번호 변경은 시스템 경로)
   out.push(`revoke select on members from hb_app`);
   out.push(`grant select (${MEMBER_READABLE.join(", ")}) on members to hb_app`);
+  out.push(`revoke select on members from hb_staff`);
+  out.push(`grant select (${MEMBER_READABLE.join(", ")}) on members to hb_staff`);
   // 시스템 표: 앱 역할은 접근 불가 (소유자 경로만)
   for (const t of ["system_meta", "sessions", "schema_migrations"]) {
     out.push(`alter table ${t} enable row level security`);
     out.push(`revoke all on ${t} from hb_app`);
+    out.push(`revoke all on ${t} from hb_staff`);
     out.push(`revoke all on ${t} from hb_customer`);
+  }
+  return out;
+}
+
+/**
+ * 영업(사무실)·생산 역할(hb_staff)이 읽을 수 없는 원가 정보
+ * - 표 전체: 원가 설정·원가 정산·원가 보정 제안·실증 기록·KPI 기준값 (대표 전용 · 서버 계산은 elevated)
+ * - 열: 원판·LOT 매입 단가, 견적 원가 상세(입력·계산 결과·예상 원가·마진율), 원재료 입력가, 재작업 비용, 생산계획 원가 지표, 업무 이벤트 상세(payload)
+ * 원가 열을 새로 만들면 여기에 추가해야 한다 (테스트: tests/integration/staffCost.test.ts).
+ */
+export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines"];
+export const STAFF_HIDDEN_COLUMNS: Record<string, string[]> = {
+  sheet_skus: ["unit_cost"],
+  sheet_lots: ["unit_cost"],
+  quote_costings: ["input", "result", "est_cost", "est_margin_rate"],
+  rfqs: ["raw_price"],
+  rework_orders: ["est_cost", "actual_cost"],
+  cut_plans: ["cost_metrics"],
+  domain_events: ["payload"],
+};
+
+function staffGrantSql(tables: string[]): string[] {
+  const out: string[] = [];
+  for (const t of tables) {
+    out.push(`revoke all on ${t} from hb_staff`);
+    if (STAFF_DENY_TABLES.includes(t)) continue;
+    if (t === "audit_log") {
+      out.push(`grant insert on audit_log to hb_staff`);
+      continue;
+    }
+    const hidden = STAFF_HIDDEN_COLUMNS[t];
+    if (hidden) {
+      // 숨김 열을 뺀 나머지 열만 읽기 (열 목록은 실제 표에서 — 새 일반 열은 자동 포함, 원가 열은 위 목록에 추가)
+      const deny = hidden.map((c) => `'${c}'`).join(",");
+      out.push(`do $$ declare cols text; begin select string_agg(quote_ident(column_name), ', ' order by ordinal_position) into cols from information_schema.columns where table_schema = 'public' and table_name = '${t}' and column_name not in (${deny}); execute format('grant select (%s) on ${t} to hb_staff', cols); end $$`);
+      out.push(t === "domain_events" ? `grant insert on domain_events to hb_staff` : `grant insert, update, delete on ${t} to hb_staff`);
+      continue;
+    }
+    out.push(`grant select, insert, update, delete on ${t} to hb_staff`);
   }
   return out;
 }
@@ -1030,7 +1088,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v5";
+export const SECURITY_VERSION = "security_v6";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");
@@ -1048,28 +1106,28 @@ function extraPolicySql(): string[] {
   return [
     // 사용자: 거래처는 자기 거래처 사용자만, 사용자 추가는 대표만
     `drop policy if exists hb_member_scope on members`,
-    `create policy hb_member_scope on members as restrictive for all to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
+    `create policy hb_member_scope on members as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,
     `drop policy if exists hb_member_write on members`,
-    `create policy hb_member_write on members as restrictive for insert to hb_app, hb_customer with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'))`,
+    `create policy hb_member_write on members as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer'))`,
     // 사용자 수정: 대표는 전부, 사무실 직원은 거래처 계정만, 그 외는 자기 행만
     `drop policy if exists hb_member_update on members`,
-    `create policy hb_member_update on members as restrictive for update to hb_app, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true))`,
+    `create policy hb_member_update on members as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) = 'ceo' or (current_setting('app.role', true) = 'office' and role = 'customer') or id = current_setting('app.member_id', true))`,
     // 명령 기록(중복 방지): 거래처는 자기 명령만
     `drop policy if exists hb_cmd_scope on command_log`,
-    `create policy hb_cmd_scope on command_log as restrictive for all to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true))`,
+    `create policy hb_cmd_scope on command_log as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true))`,
     // 파일: 내부 전용 파일은 거래처가 볼 수 없음
     `drop policy if exists hb_file_internal on files`,
-    `create policy hb_file_internal on files as restrictive for select to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or internal_only = false)`,
+    `create policy hb_file_internal on files as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or internal_only = false)`,
     // 견적: 거래처는 발송된 견적만 (작성 중·승인 대기 견적과 그 줄은 0행)
     `drop policy if exists hb_quote_sent on quotes`,
-    `create policy hb_quote_sent on quotes as restrictive for select to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or status in ${SENT})`,
+    `create policy hb_quote_sent on quotes as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or status in ${SENT})`,
     `drop policy if exists hb_quote_line_sent on quote_lines`,
-    `create policy hb_quote_line_sent on quote_lines as restrictive for select to hb_app, hb_customer using (current_setting('app.role', true) <> 'customer' or exists (select 1 from quotes q where q.id = quote_id and q.status in ${SENT}))`,
+    `create policy hb_quote_line_sent on quote_lines as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or exists (select 1 from quotes q where q.id = quote_id and q.status in ${SENT}))`,
     // 오류 기록: 회사 구분 없이 시스템이 기록 — 앱 역할은 추가만
     `alter table error_log enable row level security`,
-    `grant insert on error_log to hb_app`,
+    `grant insert on error_log to hb_app, hb_staff`,
     `drop policy if exists hb_error_insert on error_log`,
-    `create policy hb_error_insert on error_log as permissive for insert to hb_app, hb_customer with check (true)`,
+    `create policy hb_error_insert on error_log as permissive for insert to hb_app, hb_staff, hb_customer with check (true)`,
   ];
 }
 

@@ -7,7 +7,8 @@ import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { CRM_KIND, CUSTOMER_STATUS, INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, QUOTE_STATUS, RFQ_STATUS, SEGMENT_LABEL, VERDICT } from "@/lib/client/labels";
 import { ago, day, dt, man, pct, won } from "@/lib/client/format";
-import { CaseNo, Q, SB, Section } from "@/components/common";
+import { CaseNo, GradeBadge, Q, SB, Section } from "@/components/common";
+import type { MarginGrade } from "@/lib/engine/salesView";
 import { CmdButton } from "@/components/actions";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { CUSTOMER_FIELDS } from "@/components/forms/customerFields";
@@ -18,8 +19,9 @@ import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/compo
 
 interface CD {
   customer: Record<string, unknown> & { id: string; code: string; name: string; segment: string; grade: string; status: string; region: string; phone: string; email: string; address: string; biz_no: string; payment_terms_days: number; note: string; version: number };
-  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; quote_status: string | null; supply_amount: number | null; verdict: string | null; est_margin_rate: number | null }[];
-  orders: { id: string; case_no: string; status: string; supply_amount: number; promised_date: string | null; confirmed_at: string; est_cost: number; est_margin_rate: number; actual_cost: number | null }[];
+  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; quote_status: string | null; supply_amount: number | null; verdict: string | null; margin_grade: MarginGrade | null }[];
+  orders: { id: string; case_no: string; status: string; supply_amount: number; promised_date: string | null; confirmed_at: string; margin_grade: MarginGrade | null; est_cost?: number | null; est_margin_rate?: number | null; actual_cost?: number | null }[];
+  canCost: boolean;
   activities: { id: string; kind: string; summary: string; due_on: string | null; done_at: string | null; case_no: string | null; created_at: string; version: number; owner_name: string | null }[];
   inquiries: { id: string; subject: string; status: string; case_no: string | null; updated_at: string }[];
   accounts: { id: string; email: string; name: string; title: string; active: boolean; last_login_at: string | null; version: number; must_change_password: boolean }[];
@@ -38,7 +40,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
       {(d) => {
         const c = d.customer;
         const revenue = d.orders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + o.supply_amount, 0);
-        const closed = d.orders.filter((o) => o.actual_cost !== null);
+        const closed = d.orders.filter((o) => o.actual_cost != null);
         const cRev = closed.reduce((s, o) => s + o.supply_amount, 0);
         const cCost = closed.reduce((s, o) => s + (o.actual_cost ?? 0), 0);
         const receivable = d.invoices.filter((i) => ["ISSUED", "PARTIALLY_PAID"].includes(i.status)).reduce((s, i) => s + i.outstanding, 0);
@@ -99,7 +101,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
             <div className="mt-4 grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
               <Stat label="발주 매출" value={man(revenue)} sub={`주문 ${d.orders.length}건`} />
               <Stat label="견적 전환" value={`${wonN}/${sent}`} sub={sent ? pct(wonN / sent, 0) : "발송 견적 없음"} />
-              <Stat label="실제 마진 (정산 주문)" value={cRev ? pct((cRev - cCost) / cRev) : "—"} sub={`정산 ${closed.length}건`} />
+              {d.canCost ? <Stat label="실제 마진 (정산 주문)" value={cRev ? pct((cRev - cCost) / cRev) : "—"} sub={`정산 ${closed.length}건`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}
               <Stat label="미수금" value={receivable ? won(receivable) : "없음"} tone={receivable ? "warn" : undefined} />
             </div>
             <Tabs className="mt-5" value={tab} onChange={setTab} items={[{ id: "deals", label: "견적·주문·청구" }, { id: "crm", label: "영업 활동·문의", count: d.activities.filter((a) => !a.done_at).length + d.inquiries.filter((i) => i.status === "OPEN").length }, { id: "accounts", label: "포털 계정", count: d.accounts.length }]} />
@@ -133,9 +135,13 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           <span className="flex items-center gap-2">
                             <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                             <span className="num">{won(o.supply_amount)}</span>
-                            <span className={cx("num w-28 text-right text-[0.78rem]", o.actual_cost !== null && (o.supply_amount - o.actual_cost) / o.supply_amount < 0.08 ? "text-bad" : "text-ink-3")}>
-                              마진 {o.actual_cost === null ? `예상 ${pct(o.est_margin_rate)}` : pct((o.supply_amount - o.actual_cost) / o.supply_amount)}
-                            </span>
+                            {d.canCost ? (
+                              <span className={cx("num w-28 text-right text-[0.78rem]", o.actual_cost != null && o.supply_amount > 0 && (o.supply_amount - o.actual_cost) / o.supply_amount < 0.08 ? "text-bad" : "text-ink-3")}>
+                                마진 {o.actual_cost == null ? `예상 ${pct(o.est_margin_rate ?? null)}` : pct((o.supply_amount - o.actual_cost) / o.supply_amount)}
+                              </span>
+                            ) : (
+                              <GradeBadge g={o.margin_grade} />
+                            )}
                           </span>
                         </li>
                       ))}

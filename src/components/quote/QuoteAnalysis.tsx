@@ -6,18 +6,25 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, CircleSlash, Info, Lightbulb, ShieldAlert } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
+import type { MarginGrade } from "@/lib/engine/salesView";
 import { STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, num, pct, won } from "@/lib/client/format";
-import { HBars, SB, Section } from "@/components/common";
+import { GradeBadge, HBars, SB, Section } from "@/components/common";
 import { NestingView, FurnaceBed } from "@/components/viz/NestingView";
 import { Badge, Card, KV, Notice, Tabs, cx } from "@/components/ui/ui";
 
 const LEVEL_ICON = { OK: CheckCircle2, INFO: Info, WARN: AlertTriangle, RISK: ShieldAlert, BLOCK: CircleSlash } as const;
 const LEVEL_CLS = { OK: "text-ok", INFO: "text-info", WARN: "text-warn", RISK: "text-bad", BLOCK: "text-bad" } as const;
+/** 영업용 결과(서버가 원가를 뺀 것)인가 */
+export const isSales = (r: QuoteResult) => (r as QuoteResult & { scope?: string }).scope === "SALES";
+const gradeOf = (r: QuoteResult) => (r.price as QuoteResult["price"] & { marginGrade?: MarginGrade; targetGrade?: MarginGrade | null });
+export { GradeBadge };
+
 const COST_LABEL: Record<string, string> = { material: "원판(재료)", remnantCredit: "잔재 환입(차감)", cutting: "재단", drilling: "타공·따내기", edging: "연마", furnace: "강화로", lamination: "접합", inspectPack: "검사·포장", delivery: "운송", breakage: "파손 예비", overhead: "간접비" };
 
-export function DecisionCard({ r, override }: { r: QuoteResult; override?: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null }) {
+export function DecisionCard({ r, override }: { r: QuoteResult; override?: { reason: string; byName: string; adjusted: number; marginRate?: number | null; grade?: MarginGrade | null; belowFloor: boolean } | null }) {
   const v = r.decision.verdict;
+  const sales = isSales(r);
   return (
     <Card className={cx("overflow-hidden", v === "BLOCKED" ? "border-bad/40" : v === "RECOMMEND" ? "border-ok/30" : "border-warn/30")} data-tour="quote-decision" data-testid="quote-decision">
       <div className={cx("flex flex-wrap items-center justify-between gap-3 px-5 py-4", v === "BLOCKED" ? "bg-bad-soft" : v === "RECOMMEND" ? "bg-ok-soft" : "bg-warn-soft")}>
@@ -31,7 +38,10 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
         {v !== "BLOCKED" && (
           <div className="text-right">
             <p className="num text-[1.5rem] font-extrabold">{won(override?.adjusted ?? r.price.recommended)}</p>
-            <p className="text-[0.74rem] text-ink-3">{override ? "조정 공급가" : "추천 공급가"} · 예상 마진 {pct(override?.marginRate ?? r.price.estMarginRate)}</p>
+            <p className="text-[0.74rem] text-ink-3">
+              {override ? "조정 공급가" : "추천 공급가"} ·{" "}
+              {sales ? <GradeBadge g={override?.grade ?? gradeOf(r).marginGrade} /> : <>예상 마진 {pct(override?.marginRate ?? r.price.estMarginRate)}</>}
+            </p>
           </div>
         )}
       </div>
@@ -85,7 +95,7 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
                   {(a.price !== undefined || a.saving !== undefined || a.shipDate) && (
                     <p className="num mt-1 text-[0.74rem] text-ink-3">
                       {a.price !== undefined && `공급가 ${won(a.price)} `}
-                      {a.saving !== undefined && `· 절감 ${won(a.saving)} `}
+                      {a.saving !== undefined && !sales && `· 절감 ${won(a.saving)} `}
                       {a.shipDate && `· 출하 ${day(a.shipDate)}`}
                     </p>
                   )}
@@ -105,6 +115,7 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
 }
 
 export function PriceCard({ r }: { r: QuoteResult }) {
+  if (isSales(r)) return <SalesPriceCard r={r} />;
   return (
     <Section title="가격 · 원가" sub={`원가 기준: ${r.cost.basis === "MERGED" ? "통합 생산 적용" : "단독 생산"} · 최저가 = 원가 ÷ (1 − 최소 마진)`}>
       <KV
@@ -148,15 +159,61 @@ export function PriceCard({ r }: { r: QuoteResult }) {
   );
 }
 
+/** 영업용 가격 카드: 판매가 기준선(추천가·하한가)과 마진 등급 — 원가·마진율·원가 열 없음 (서버가 보내지 않음) */
+function SalesPriceCard({ r }: { r: QuoteResult }) {
+  const g = gradeOf(r);
+  return (
+    <Section title="가격 기준선" sub={`추천가 = 목표 마진 · 하한가 = 최소 마진 (마진 기준·원가는 대표 전용) · ${r.cost.basis === "MERGED" ? "통합 생산 기준" : "단독 생산 기준"}`} testid="sales-price-card">
+      <KV
+        cols={3}
+        items={[
+          ["추천 공급가", <span key="a" className="num">{won(r.price.recommended)}</span>],
+          ["하한가 (이 아래는 대표 승인)", <span key="b" className="num">{won(r.price.floor)}</span>],
+          ["부가세 포함", <span key="e" className="num">{won(r.price.totalWithVat)}</span>],
+          ["거래처 희망가", r.price.targetPrice ? <span key="f" className="num">{won(r.price.targetPrice)} <GradeBadge g={g.targetGrade} /></span> : "—"],
+          ["추천가 등급", <GradeBadge key="g" g={g.marginGrade} />],
+        ]}
+      />
+      <div className="-mx-5 mt-4 overflow-x-auto border-t border-line">
+        <table className="tbl min-w-[480px]">
+          <thead>
+            <tr>
+              <th>품목</th>
+              <th className="text-right">수량</th>
+              <th className="text-right">면적</th>
+              <th className="text-right">단가</th>
+              <th className="text-right">금액</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.price.lines.map((l) => (
+              <tr key={l.key}>
+                <td className="max-w-[260px] truncate">{l.label || `품목 ${l.key.replace(/^L/, "")}`}</td>
+                <td className="num text-right">{l.qty}</td>
+                <td className="num text-right">{l.areaM2.toFixed(2)}㎡</td>
+                <td className="num text-right">{won(l.unitPrice)}</td>
+                <td className="num text-right font-semibold">{won(l.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
 export function CostMergeCard({ r }: { r: QuoteResult }) {
-  const c = r.cost.basis === "MERGED" && r.cost.merged ? r.cost.merged : r.cost.standalone;
+  const sales = isSales(r);
+  const c = sales ? null : r.cost.basis === "MERGED" && r.cost.merged ? r.cost.merged : r.cost.standalone;
   const m = r.merge;
   return (
-    <div className="grid gap-5 @4xl:grid-cols-2">
-      <Section title="원가 구성" sub={`원판 ${c.sheets}장 · 강화로 ${c.loads}회 기준`}>
-        <HBars items={Object.entries(COST_LABEL).map(([k, label]) => ({ label, value: Math.abs((c as unknown as Record<string, number>)[k] ?? 0) })).filter((x) => x.value > 0)} format={(v) => won(v)} />
-        <p className="num mt-3 border-t border-line pt-2 text-right text-[0.86rem] font-bold">합계 {won(c.total)}</p>
-      </Section>
+    <div className={cx("grid gap-5", c && "@4xl:grid-cols-2")}>
+      {c && (
+        <Section title="원가 구성" sub={`원판 ${c.sheets}장 · 강화로 ${c.loads}회 기준`}>
+          <HBars items={Object.entries(COST_LABEL).map(([k, label]) => ({ label, value: Math.abs((c as unknown as Record<string, number>)[k] ?? 0) })).filter((x) => x.value > 0)} format={(v) => won(v)} />
+          <p className="num mt-3 border-t border-line pt-2 text-right text-[0.86rem] font-bold">합계 {won(c.total)}</p>
+        </Section>
+      )}
       <Section title="단독 생산 vs 통합 생산" sub="같은 재질의 계획 전 주문과 한 번에 재단·강화할 때 (같은 엔진·같은 조건)" testid="merge-compare">
         {m.candidates.length === 0 ? (
           <p className="text-[0.84rem] text-ink-3">함께 생산할 수 있는 계획 전 주문이 없습니다.</p>
@@ -185,12 +242,12 @@ export function CostMergeCard({ r }: { r: QuoteResult }) {
                     <td className="num text-right">{m.mergedLoads}회</td>
                     <td className={cx("num text-right font-bold", m.mergedLoads < m.standaloneLoads && "text-ok")}>{m.mergedLoads - m.standaloneLoads}</td>
                   </tr>
-                  <tr>
+                  {!sales && <tr>
                     <td>원가 (전체 주문)</td>
                     <td className="num text-right">{won(m.standaloneCostAll)}</td>
                     <td className="num text-right">{won(m.mergedCostAll)}</td>
                     <td className={cx("num text-right font-bold", m.savingAll > 0 && "text-ok")}>{m.savingAll > 0 ? `−${won(m.savingAll)}` : won(-m.savingAll)}</td>
-                  </tr>
+                  </tr>}
                 </tbody>
               </table>
             </div>
@@ -209,7 +266,7 @@ export function CostMergeCard({ r }: { r: QuoteResult }) {
                 {m.delayed.map((d) => `${d.caseNo} ${d.lateDays}일 (약속 ${day(d.promisedDate ?? null)} → ${day(d.shipDate)})`).join(" · ")}
               </Notice>
             )}
-            <p className="mt-2 text-[0.74rem] text-ink-3">이 견적의 몫(면적 비중 배분): 통합 시 원가 {won(m.newOrderMergedCost)} · 절감 {won(m.newOrderSaving)} · {m.feasible ? "적용 가능" : "적용 불가"}</p>
+            <p className="mt-2 text-[0.74rem] text-ink-3">{sales ? `통합 생산 ${m.feasible ? "적용 가능" : "적용 불가"} · 원가 절감액은 대표 화면에서 확인` : `이 견적의 몫(면적 비중 배분): 통합 시 원가 ${won(m.newOrderMergedCost)} · 절감 ${won(m.newOrderSaving)} · ${m.feasible ? "적용 가능" : "적용 불가"}`}</p>
           </>
         )}
       </Section>
@@ -230,7 +287,7 @@ export function NestingCard({ r }: { r: QuoteResult }) {
     ["실질 사용률 (재사용 잔재 제외)", "effectiveUtilization", (v) => pct(v)],
     ["재사용 잔재 발생", "reusableRemnants", (v) => `${v}장`],
     ["폐기 면적", "scrapAreaM2", (v) => `${v.toFixed(2)}㎡`],
-    ["신규 원판 원가", "newSheetCost", (v) => won(v)],
+    ...(isSales(r) ? [] : ([["신규 원판 원가", "newSheetCost", (v: number) => won(v)]] as [string, keyof typeof n.baseline.metrics, (v: number) => string][])),
   ];
   const res = n[view];
   return (

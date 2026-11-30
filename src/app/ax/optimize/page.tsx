@@ -15,7 +15,7 @@ import { Badge, Button, Card, Empty, Field, Input, Notice, PageHead, Select, Tab
 interface Inv {
   skus: { id: string; materialId: string; widthMm: number; heightMm: number; unitCost: number | null; onHand: number; reserved: number; available: number }[];
   materials: { id: string; name: string; thicknessMm: number }[];
-  lots: { id: string; lot_no: string; sku_id: string; supplier: string; received_on: string; qty_received: number; unit_cost: number; remaining: number }[];
+  lots: { id: string; lot_no: string; sku_id: string; supplier: string; received_on: string; qty_received: number; unit_cost?: number; remaining: number }[];
   remnants: { id: string; material_id: string; width_mm: number; height_mm: number; status: string; location: string; version: number; created_at: string; source_plan: string | null; reserved_plan: string | null }[];
   moves: { id: string; kind: string; sku_id: string; d_on_hand: number; d_reserved: number; ref_type: string; note: string; created_at: string; lot_no: string | null; plan_no: string | null }[];
 }
@@ -49,6 +49,7 @@ export default function OptimizePage() {
 
 interface LabR {
   empty?: boolean;
+  canCost?: boolean;
   source: string;
   material: { id: string; name: string };
   pieces: number;
@@ -164,7 +165,7 @@ function Lab({ materials }: { materials: Inv["materials"] }) {
                           ["실질 사용률", (x: NestResult) => pct(x.metrics.effectiveUtilization)],
                           ["재사용 잔재 발생", (x: NestResult) => `${x.metrics.reusableRemnants}장 (${x.metrics.reusableRemnantAreaM2.toFixed(2)}㎡)`],
                           ["폐기 면적", (x: NestResult) => `${x.metrics.scrapAreaM2.toFixed(2)}㎡`],
-                          ["신규 원판 원가", (x: NestResult) => won(x.metrics.newSheetCost)],
+                          ...(r.canCost ? ([["신규 원판 원가", (x: NestResult) => won(x.metrics.newSheetCost)]] as [string, (x: NestResult) => string][]) : []),
                           ["규격 초과(배치 불가)", (x: NestResult) => `${x.unplaced.length}개`],
                         ] as [string, (x: NestResult) => string][]
                       ).map(([label, f]) => (
@@ -235,6 +236,7 @@ function Lab({ materials }: { materials: Inv["materials"] }) {
 function Sheets({ d }: { d: Inv }) {
   const { me } = useSession();
   const canEdit = me?.role === "ceo" || me?.role === "production" || me?.role === "office";
+  const isCeo = me?.role === "ceo";
   const mat = useMemo(() => new Map(d.materials.map((m) => [m.id, m.name])), [d.materials]);
   return (
     <div className="space-y-5">
@@ -254,8 +256,10 @@ function Sheets({ d }: { d: Inv }) {
                 { k: "supplier", label: "공급사", type: "text", optional: true },
                 { k: "receivedOn", label: "입고일", type: "date", today: true },
                 { k: "qty", label: "수량(장)", type: "number" },
-                { k: "unitCost", label: "장당 단가(원)", type: "number" },
+                // 매입 단가 입력은 대표만 — 영업·생산은 비우면 기준 단가로 기록 (서버가 처리)
+                ...(isCeo ? [{ k: "unitCost", label: "장당 단가(원)", type: "number" as const, optional: true, hint: "비우면 원판 기준 단가" }] : []),
               ]}
+              intro={isCeo ? undefined : "매입 단가는 대표 전용입니다. 이 입고는 원판 규격의 기준 단가로 기록됩니다."}
             />
           )
         }
@@ -269,7 +273,7 @@ function Sheets({ d }: { d: Inv }) {
                 <th className="text-right">재고</th>
                 <th className="text-right">예약</th>
                 <th className="text-right">가용</th>
-                <th className="text-right">기준 단가</th>
+                {isCeo && <th className="text-right">기준 단가</th>}
                 <th />
               </tr>
             </thead>
@@ -283,7 +287,7 @@ function Sheets({ d }: { d: Inv }) {
                   <td className="num text-right">{s.onHand}</td>
                   <td className="num text-right text-ink-3">{s.reserved}</td>
                   <td className={cx("num text-right font-bold", s.available <= 0 ? "text-bad" : s.available < 5 ? "text-warn" : "")}>{s.available}</td>
-                  <td className="num text-right">{won(s.unitCost)}</td>
+                  {isCeo && <td className="num text-right">{won(s.unitCost)}</td>}
                   <td className="text-right">
                     {(me?.role === "ceo" || me?.role === "production") && (
                       <ReasonButton name="inventory.adjust" args={{ skuId: s.id }} title={`재고 조정 · ${s.id}`} label="조정 사유 (실사 차이·파손 등)" size="sm" variant="ghost" done="재고를 조정했습니다." extra={(v, set) => (
@@ -301,7 +305,7 @@ function Sheets({ d }: { d: Inv }) {
           </table>
         </div>
       </Section>
-      <Section title="입고 LOT" sub="재단 시 먼저 들어온 LOT부터 소비(FIFO) — 실제 원가 정산에 LOT 단가 사용">
+      <Section title="입고 LOT" sub={isCeo ? "재단 시 먼저 들어온 LOT부터 소비(FIFO) — 실제 원가 정산에 LOT 단가 사용" : "재단 시 먼저 들어온 LOT부터 소비(FIFO) · 단가는 대표 전용"}>
         <div className="-mx-5 overflow-x-auto border-t border-line">
           <table className="tbl min-w-[620px]">
             <thead>
@@ -312,7 +316,7 @@ function Sheets({ d }: { d: Inv }) {
                 <th>입고일</th>
                 <th className="text-right">입고</th>
                 <th className="text-right">남음</th>
-                <th className="text-right">단가</th>
+                {isCeo && <th className="text-right">단가</th>}
               </tr>
             </thead>
             <tbody>
@@ -324,7 +328,7 @@ function Sheets({ d }: { d: Inv }) {
                   <td className="num">{day(l.received_on)}</td>
                   <td className="num text-right">{l.qty_received}</td>
                   <td className="num text-right font-semibold">{l.remaining}</td>
-                  <td className="num text-right">{won(l.unit_cost)}</td>
+                  {isCeo && <td className="num text-right">{won(l.unit_cost)}</td>}
                 </tr>
               ))}
             </tbody>

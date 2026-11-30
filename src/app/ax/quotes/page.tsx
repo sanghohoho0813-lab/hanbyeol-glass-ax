@@ -6,9 +6,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, Search } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import type { MarginGrade } from "@/lib/engine/salesView";
 import { CHANNEL_LABEL, ORDER_STATUS_LABEL, ORDER_TONE, RFQ_STATUS, VERDICT } from "@/lib/client/labels";
 import { ago, day, pct, won } from "@/lib/client/format";
-import { CaseNo, Q, SB } from "@/components/common";
+import { CaseNo, GradeBadge, Q, SB } from "@/components/common";
 import { Badge, Card, Empty, Input, LinkButton, PageHead, Tabs, cx } from "@/components/ui/ui";
 
 interface Row {
@@ -28,7 +29,8 @@ interface Row {
   ship_date: string | null;
   valid_until: string | null;
   verdict: string | null;
-  est_margin_rate: number | null;
+  est_margin_rate?: number | null;
+  margin_grade?: MarginGrade | null;
   order_id: string | null;
   order_status: string | null;
 }
@@ -58,6 +60,7 @@ function Quotes() {
   const [text, setText] = useState("");
   const q = useQuery<Row[]>("rfq.list", {});
   const canPrice = me?.role !== "production";
+  const isCeo = me?.role === "ceo";
   const canCreate = me?.role === "ceo" || me?.role === "office";
 
   // 시연 모드: 첫 판단 대기 건을 바로 연다
@@ -106,7 +109,7 @@ function Quotes() {
                         <th>상태</th>
                         <th>판정</th>
                         {canPrice && <th className="text-right">공급가</th>}
-                        {canPrice && <th className="text-right">예상 마진</th>}
+                        {canPrice && <th className="text-right">{isCeo ? "예상 마진" : "마진 등급"}</th>}
                         <th>출하 가능</th>
                         <th>주문</th>
                       </tr>
@@ -135,7 +138,7 @@ function Quotes() {
                           </td>
                           <td>{r.verdict ? <SB map={VERDICT} v={r.verdict} /> : <span className="text-ink-3">계산 전</span>}</td>
                           {canPrice && <td className="num text-right">{r.verdict === "BLOCKED" ? "—" : won(r.supply_amount)}</td>}
-                          {canPrice && <td className={cx("num text-right font-semibold", r.est_margin_rate !== null && r.est_margin_rate < 0.08 && "text-bad")}>{r.verdict === "BLOCKED" ? "—" : pct(r.est_margin_rate)}</td>}
+                          {canPrice && (isCeo ? <td className={cx("num text-right font-semibold", r.est_margin_rate != null && r.est_margin_rate < 0.08 && "text-bad")}>{r.verdict === "BLOCKED" ? "—" : pct(r.est_margin_rate ?? null)}</td> : <td className="text-right">{r.verdict === "BLOCKED" ? "—" : <GradeBadge g={r.margin_grade} />}</td>)}
                           <td className="num whitespace-nowrap text-[0.84rem]">
                             {day(r.ship_date)}
                             {r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="block text-[0.7rem] font-semibold text-warn">희망 {day(r.requested_date)}</span>}
@@ -161,7 +164,7 @@ function Quotes() {
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[0.8rem]">
                           {r.verdict && <SB map={VERDICT} v={r.verdict} />}
                           {canPrice && r.verdict !== "BLOCKED" && r.supply_amount !== null && <span className="num font-bold">{won(r.supply_amount)}</span>}
-                          {canPrice && r.verdict !== "BLOCKED" && <span className="num text-ink-3">마진 {pct(r.est_margin_rate)}</span>}
+                          {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className="num text-ink-3">마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
                           {r.ship_date && <span className="text-ink-3">출하 {day(r.ship_date)}</span>}
                         </div>
                       </Link>

@@ -3,8 +3,9 @@ import { KPI_CONTRACTS, deltaOf, median, type KpiKey, type KpiValue } from "@/li
 import { addDays } from "@/lib/engine/calendar";
 import { areaM2 } from "@/lib/engine/types";
 import { v } from "@/lib/shared/v";
-import { query } from "../kernel";
-import { redactProofs } from "./redact";
+import { query, type Qx } from "../kernel";
+import { costOk, redactKpis, redactProofs } from "./redact";
+import { elevated } from "../context";
 import type { Tx } from "../sql";
 import { CALIBRATION_MIN_N } from "../domain/finance";
 
@@ -19,7 +20,15 @@ async function baselineOf(tx: Tx, key: KpiKey, cls: string) {
   return b ? { value: Number(b.value), sampleN: b.sample_n, period: `${b.period_from}~${b.period_to}`, method: b.method, dataClass: b.data_class } : null;
 }
 
+/**
+ * KPI 계산 — 원판 사용원가(KPI-1)는 LOT 단가·원판 단가가 필요하므로 서버 정의 계산(범위 제한 내부 권한)으로 한다.
+ * 화면 응답에서는 역할별로 줄인다 (redactKpis: KPI-1 값은 대표만).
+ */
 export async function computeKpis(tx: Tx, from: string, to: string): Promise<KpiValue[]> {
+  return elevated(tx, () => computeKpisInner(tx, from, to));
+}
+
+async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiValue[]> {
   const cls = await sampleClass(tx);
   const out: KpiValue[] = [];
   const contract = (k: KpiKey) => KPI_CONTRACTS.find((c) => c.key === k)!;
@@ -137,10 +146,16 @@ export async function computeKpis(tx: Tx, from: string, to: string): Promise<Kpi
 export const kpis = query({ name: "evidence.kpis", roles: ["ceo", "office", "production"], args: v.obj({ from: v.opt(v.date()), to: v.opt(v.date()) }) }).run(async (q, a) => {
   const to = a.to ?? q.today;
   const from = a.from ?? addDays(to, -89);
-  return { from, to, contracts: KPI_CONTRACTS, values: await computeKpis(q.tx, from, to) };
+  return { from, to, contracts: KPI_CONTRACTS, values: redactKpis(q.actor.role, await computeKpis(q.tx, from, to)) };
 });
 
 export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo", "office", "production"], args: v.obj({ cls: v.opt(v.str({ max: 20 })), type: v.opt(v.str({ max: 30 })) }) }).run(async (q, a) => {
+  const tx = q.tx;
+  // 실증 기록·기준값·원가 정산 수·원가 설정 출처는 대표 전용 표 → 서버가 읽고 역할별로 줄인다
+  return elevated(tx, () => evidenceOverviewInner(q, a));
+});
+
+async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) {
   const tx = q.tx;
   const cls = await sampleClass(tx);
   const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null]);
@@ -165,8 +180,19 @@ export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo"
     { key: "INSPECTION", label: "출하 주문 검사 기록", ok: cutWithoutInspect === 0, note: cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
     { key: "OWNER", label: "AX Owner 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
   ];
-  return { sampleClass: cls, proofs: redactProofs(q.actor.role, proofs as { event_type: string }[]), byClass, byType, baselines, readiness, kpis: kp, plan: twelveWeekPlan(readiness) };
-});
+  const isCeo = costOk(q.actor.role);
+  return {
+    sampleClass: cls,
+    proofs: redactProofs(q.actor.role, proofs as { event_type: string }[]),
+    byClass,
+    byType,
+    // 원판 사용원가 기준값은 원가 정보 → 대표만 값 표시
+    baselines: isCeo ? baselines : (baselines as { kpi_key: string }[]).map((b) => (b.kpi_key === "KPI1_SHEET_COST_PER_M2" ? { ...b, value: null } : b)),
+    readiness,
+    kpis: redactKpis(q.actor.role, kp),
+    plan: twelveWeekPlan(readiness),
+  };
+}
 
 function twelveWeekPlan(readiness: { key: string; ok: boolean }[]) {
   const ok = (k: string) => readiness.find((r) => r.key === k)?.ok ?? false;

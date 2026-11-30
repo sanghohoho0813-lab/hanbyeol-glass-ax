@@ -8,6 +8,7 @@
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, one, updateVersioned, type Cx } from "../kernel";
+import { elevated } from "../context";
 import type { Tx } from "../sql";
 
 export async function lockInventory(tx: Tx, companyId: string) {
@@ -65,21 +66,22 @@ export async function reservedFor(tx: Tx, skuId: string, refId: string): Promise
 /** 소비: 입고 순서(FIFO)로 LOT 배정. fromReserved=true면 예약에서 차감 */
 export async function consumeSheets(cx: Cx, skuId: string, count: number, refType: string, refId: string, fromReserved: number) {
   if (count <= 0) return [];
-  const lots = await cx.tx.query<{ id: string; lot_no: string; unit_cost: number; remaining: number }>(
-    `select l.id, l.lot_no, l.unit_cost, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining
+  // 단가는 읽지 않는다 (원가 정산은 재고 원장 + LOT 단가로 서버가 따로 계산) — 생산 실적에는 LOT·장수만 남긴다
+  const lots = await cx.tx.query<{ id: string; lot_no: string; remaining: number }>(
+    `select l.id, l.lot_no, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining
      from sheet_lots l where l.sku_id = $1 order by l.received_on, l.created_at`,
     [skuId],
   );
   let left = count;
   let res = fromReserved;
-  const used: { lotId: string | null; lotNo: string; count: number; unitCost: number }[] = [];
+  const used: { lotId: string | null; lotNo: string; count: number }[] = [];
   for (const l of lots) {
     if (left <= 0) break;
     const take = Math.min(left, Number(l.remaining));
     if (take <= 0) continue;
     const r = Math.min(res, take);
     await addMove(cx, { skuId, kind: "CONSUME", dOnHand: -take, dReserved: -r, refType, refId, lotId: l.id });
-    used.push({ lotId: l.id, lotNo: l.lot_no, count: take, unitCost: l.unit_cost });
+    used.push({ lotId: l.id, lotNo: l.lot_no, count: take });
     left -= take;
     res -= r;
   }
@@ -87,8 +89,7 @@ export async function consumeSheets(cx: Cx, skuId: string, count: number, refTyp
     // LOT 없이 조정으로 들어온 재고 (기초 재고 등)
     const r = Math.min(res, left);
     await addMove(cx, { skuId, kind: "CONSUME", dOnHand: -left, dReserved: -r, refType, refId, note: "LOT 미지정 재고" });
-    const sku = await one<{ unit_cost: number }>(cx.tx, `select unit_cost from sheet_skus where id = $1`, [skuId]);
-    used.push({ lotId: null, lotNo: "-", count: left, unitCost: sku.unit_cost });
+    used.push({ lotId: null, lotNo: "-", count: left });
   }
   return used;
 }
@@ -96,16 +97,19 @@ export async function consumeSheets(cx: Cx, skuId: string, count: number, refTyp
 export const receiveLot = command({
   name: "inventory.receive",
   roles: ["production", "office", "ceo"],
-  args: v.obj({ skuId: v.id(), lotNo: v.str({ min: 1, max: 60, label: "LOT 번호" }), supplier: v.dflt(v.str({ max: 80 }), ""), receivedOn: v.date("입고일"), qty: v.int({ min: 1, max: 5000, label: "수량" }), unitCost: v.int({ min: 0, max: 10_000_000, label: "장당 단가" }) }),
+  args: v.obj({ skuId: v.id(), lotNo: v.str({ min: 1, max: 60, label: "LOT 번호" }), supplier: v.dflt(v.str({ max: 80 }), ""), receivedOn: v.date("입고일"), qty: v.int({ min: 1, max: 5000, label: "수량" }), unitCost: v.opt(v.int({ min: 0, max: 10_000_000, label: "장당 단가" })) }),
 }).run(async (cx, a) => {
+    // 매입 단가: 대표만 직접 입력 · 비우면 원판 규격의 기준 단가(서버가 읽음) — 영업·생산은 단가를 보지도 넣지도 않는다
+    if (a.unitCost !== undefined && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "매입 단가 입력은 대표만 할 수 있습니다. 단가를 비우면 기준 단가로 기록됩니다.");
     await lockInventory(cx.tx, cx.actor.companyId);
     await one(cx.tx, `select id from sheet_skus where id = $1`, [a.skuId], "원판 규격");
+    const unitCost = a.unitCost ?? (await elevated(cx.tx, () => cx.tx.query<{ unit_cost: number }>(`select unit_cost from sheet_skus where id = $1`, [a.skuId])))[0].unit_cost;
     const dup = await cx.tx.query(`select id from sheet_lots where lot_no = $1`, [a.lotNo]);
     if (dup.length) throw new AppError("DUPLICATE", "같은 LOT 번호가 이미 입고되었습니다.");
     const id = newId("lot");
-    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: a.unitCost, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
     await addMove(cx, { skuId: a.skuId, kind: "RECEIPT", dOnHand: a.qty, dReserved: 0, refType: "lot", refId: id, lotId: id });
-    await cx.audit("sheet_lot", id, null, a);
+    await cx.audit("sheet_lot", id, null, { ...a, unitCost: a.unitCost === undefined ? "기준 단가" : a.unitCost });
     await cx.emit({ type: "SHEET_RECEIVED", entityType: "sheet_lot", entityId: id, payload: { skuId: a.skuId, qty: a.qty } });
     return { lotId: id };
 });

@@ -8,6 +8,8 @@ import { appMode } from "../mode";
 import { activeConfig, activeCost, availableRemnants } from "../domain/common";
 import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
+import { costOk, marginGradeSql, redactKpis } from "./redact";
+import { elevated } from "../context";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -19,7 +21,8 @@ export const shell = query({ name: "ax.shell", roles: [...INTERNAL], args: v.obj
   const company = (await tx.query<{ name: string; data_class: string; settings: Record<string, unknown> }>(`select name, data_class, settings from companies limit 1`))[0];
   const cfg = await activeConfig(tx);
   // 생산 담당은 원가 설정 표를 볼 수 없다 (DB 행 보안) → 원가 버전 정보도 보내지 않는다
-  const cost = qx.actor.role === "production" ? null : await activeCost(tx);
+  // 원가 설정 버전·출처는 대표만 (원가 표는 영업·생산 DB 역할이 읽을 수 없다)
+  const cost = costOk(qx.actor.role) ? await activeCost(tx) : null;
   const badges = {
     quotes: await n(tx, `select count(*)::int as n from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED')`),
     production: await n(tx, `select count(*)::int as n from orders where status = 'CONFIRMED'`) + (await n(tx, `select count(*)::int as n from cut_plans where status = 'RELEASED'`)),
@@ -52,7 +55,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
     inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
   };
   const pendingQuotes = await tx.query(
-    `select r.id as rfq_id, r.case_no, r.created_at, r.requested_date, c.name as customer_name, q.id as quote_id, q.supply_amount, q.ship_date, qc.verdict, qc.est_margin_rate, qc.est_cost, qc.floor_price
+    `select r.id as rfq_id, r.case_no, r.created_at, r.requested_date, c.name as customer_name, q.id as quote_id, q.supply_amount, q.ship_date, qc.verdict, qc.floor_price, ${marginGradeSql("q.supply_amount", "qc")} as margin_grade
      from rfqs r join customers c on c.id = r.customer_id join quotes q on q.rfq_id = r.id and q.status = 'DRAFT' join quote_costings qc on qc.quote_id = q.id where r.status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') order by r.created_at limit 8`,
   );
   // 접수함: 회신을 기다리는 거래처 요청·문의 (담당자·기한·다음 행동) — 기한 지난 것부터
@@ -90,14 +93,15 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
         `select to_char(s.dispatched_at at time zone 'Asia/Seoul', 'YYYY-MM') as month, sum((x->>'qty')::int * ol.unit_price)::float as revenue from shipments s, jsonb_array_elements(s.lines) x join order_lines ol on ol.id = x->>'orderLineId' where s.status in ('DISPATCHED','DELIVERED') group by 1 order by 1 desc limit 6`,
       )
     : [];
-  const profit = priceOk
+  const profit = costOk(role)
     ? await tx.query(`select o.case_no, o.id, c.name as customer_name, o.supply_amount, qc.est_cost, qc.est_margin_rate, oc.actual_cost, o.status from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 8`)
     : [];
   const opportunities = role === "production" ? [] : (await reorderSignals(tx, today)).filter((r) => r.due || calendarDaysBetween(today, r.nextDate) <= 14).slice(0, 6);
   const followups = role === "production" ? [] : await tx.query(`select q.id, q.case_no, q.sent_at, q.valid_until, q.supply_amount, c.name as customer_name, c.id as customer_id from quotes q join customers c on c.id = q.customer_id where q.status = 'SENT' order by q.sent_at limit 6`);
   const cls = await sampleClass(tx);
-  const kpis = await computeKpis(tx, addDays(today, -89), today);
-  const proof = await tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events group by 1,2`);
+  const kpis = redactKpis(role, await computeKpis(tx, addDays(today, -89), today));
+  // 실증 기록은 대표 전용 표 — 분류별 건수만 서버가 세어 보낸다
+  const proof = await elevated(tx, () => tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events where company_id = $1 group by 1,2`, [qx.actor.companyId]));
   const loadNext = await tx.query<{ stage: string; sec: number }>(`select stage, coalesce(sum(work_sec),0)::float as sec from production_jobs where status in ('PLANNED','IN_PROGRESS') and planned_start <= $1 group by stage`, [addDays(today, 6)]);
   const cfg = await activeConfig(tx);
   // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
@@ -116,7 +120,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
   const overdueReplies = inbox.filter((i) => i.dueState === "OVERDUE").length;
   if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "RULE: 회신 기한(업무시간) < 현재 · 회신 전 상태" });
-  return { today, role, queue: { ...queue, overdueReplies }, inbox, topActions, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, est_margin_rate: null, est_cost: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
+  return { today, role, queue: { ...queue, overdueReplies }, inbox, topActions, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, margin_grade: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
 });
 
 export const financeOverview = query({ name: "finance.overview", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
@@ -164,9 +168,9 @@ export const settingsGet = query({ name: "settings.get", roles: [...INTERNAL], a
   const company = (await qx.tx.query(`select name, biz_no, settings, data_class from companies limit 1`))[0];
   const cfg = await activeConfig(qx.tx);
   const priceOk = qx.actor.role !== "production";
-  const cost = priceOk ? await activeCost(qx.tx) : null;
+  const cost = costOk(qx.actor.role) ? await activeCost(qx.tx) : null;
   const staff = await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`);
-  return { company, config: cfg, cost: priceOk ? cost : null, mode: appMode(), staff };
+  return { company, config: cfg, cost, canCost: costOk(qx.actor.role), mode: appMode(), staff };
 });
 
 export const inquiriesInternal = query({ name: "inquiry.list", roles: ["ceo", "office"], args: v.obj({ status: v.opt(v.str({ max: 10 })) }) }).run(async (qx, a) => {

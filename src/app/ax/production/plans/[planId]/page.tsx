@@ -21,12 +21,11 @@ interface Metrics {
   effectiveUtilization: number;
   reusableRemnants: number;
   scrapAreaM2: number;
-  newSheetCost: number;
   shortageSheets: number;
   sheetsBySku: Record<string, number>;
 }
 interface PlanD {
-  plan: { id: string; plan_no: string; material_id: string; status: string; algorithm: string; engine_version: string; layout: VizStock[]; metrics: Metrics; baseline_metrics: Metrics | null; order_ids: string[]; planned_date: string | null; created_at: string; released_at: string | null; cut_at: string | null; version: number };
+  plan: { id: string; plan_no: string; material_id: string; status: string; algorithm: string; engine_version: string; layout: VizStock[]; metrics: Metrics; baseline_metrics: Metrics | null; order_ids: string[]; planned_date: string | null; created_at: string; released_at: string | null; cut_at: string | null; version: number; cost_metrics?: { newSheetCost?: number; baselineNewSheetCost?: number | null } };
   items: { order_line_id: string; pieces: number; line_no: number; description: string; case_no: string; order_id: string; customer_name: string }[];
   loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; layout: { ref: string; x: number; y: number; w: number; h: number }[]; utilization: number; cycle_sec: number; version: number }[];
   moves: { kind: string; sku_id: string; d_on_hand: number; d_reserved: number; created_at: string; lot_no: string | null }[];
@@ -82,7 +81,11 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                 <Mini label="신규 원판" v={`${m.newSheets}장`} sub={b ? `일반 방식 ${b.newSheets}장` : undefined} good={!!b && m.newSheets < b.newSheets} />
                 <Mini label="사용률" v={pct(m.utilization)} sub={b ? `일반 방식 ${pct(b.utilization)}` : undefined} />
                 <Mini label="사용 잔재 · 새 잔재" v={`${m.remnantsUsed} · ${m.reusableRemnants}장`} />
-                <Mini label="신규 원판 원가" v={won(m.newSheetCost)} sub={b ? `일반 방식 ${won(b.newSheetCost)}` : undefined} />
+                {p.cost_metrics ? (
+                  <Mini label="신규 원판 원가" v={won(p.cost_metrics.newSheetCost ?? null)} sub={p.cost_metrics.baselineNewSheetCost != null ? `일반 방식 ${won(p.cost_metrics.baselineNewSheetCost)}` : undefined} />
+                ) : (
+                  <Mini label="폐기 면적" v={`${m.scrapAreaM2.toFixed(2)}㎡`} sub={b ? `일반 방식 ${b.scrapAreaM2.toFixed(2)}㎡` : undefined} good={!!b && m.scrapAreaM2 < b.scrapAreaM2} />
+                )}
               </div>
               <p className="text-[0.74rem] text-ink-3">일반 방식 = 같은 조각을 선반형(FFDH)·기본 규격 1종·잔재 미사용으로 배치한 비교 기준 (한별강화의 실제 현재 재단 방식은 확인 전). 개선 효과의 실측은 재단 완료 기록이 쌓인 뒤 실증·성과 화면에서 봅니다.</p>
               <Section title="배치도" sub={`조각 ${m.pieces}개 · 칼날·트림 반영 실제 좌표`}>

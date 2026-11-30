@@ -38,7 +38,7 @@ export const NAV: NavGroup[] = [
     label: "AX·최적화",
     items: [
       { href: "/ax/optimize", label: "원판·잔재 최적화", short: "최적화", icon: Boxes, roles: ALL },
-      { href: "/ax/profit", label: "원가·수익성", short: "원가", icon: BarChart3, roles: BIZ },
+      { href: "/ax/profit", label: "원가·수익성", short: "원가", icon: BarChart3, roles: ["ceo"] },
       { href: "/ax/coach", label: "AX 코치", short: "코치", icon: Sparkles, roles: ALL, badge: "coach" },
       { href: "/ax/evidence", label: "실증·성과", short: "실증", icon: Activity, roles: ALL },
     ],

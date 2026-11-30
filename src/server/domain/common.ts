@@ -7,6 +7,7 @@ import type { LineSpec, Material, RemnantStock, SheetSku } from "@/lib/engine/ty
 import { materialMap } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
 import type { Tx } from "../sql";
+import { elevated } from "../context";
 
 export interface RfqLineRow {
   id: string;
@@ -51,8 +52,12 @@ export async function activeConfig(tx: Tx): Promise<FactoryConfig> {
   return { ...DEMO_FACTORY_CONFIG, ...r.config, version: r.version_no, status: r.status };
 }
 
+/**
+ * 원가 설정 — 계산(견적 엔진·정산·KPI)용. 영업·생산 DB 역할은 원가 표를 읽을 수 없으므로 서버 정의 계산으로 읽는다.
+ * 반환값을 화면 응답에 그대로 넣지 말 것 (응답은 역할별 DTO에서 원가를 뺀다 — tests/integration/staffCost.test.ts).
+ */
 export async function activeCost(tx: Tx): Promise<CostParams> {
-  const r = (await tx.query<{ params: CostParams; version_no: number; source: CostParams["source"] }>(`select params, version_no, source from cost_params where active order by version_no desc limit 1`))[0];
+  const r = (await elevated(tx, () => tx.query<{ params: CostParams; version_no: number; source: CostParams["source"] }>(`select params, version_no, source from cost_params where active order by version_no desc limit 1`)))[0];
   if (!r) throw new AppError("CONFIG", "사용 중인 원가 설정이 없거나 이 역할로 볼 수 없습니다.");
   return { ...DEMO_COST_PARAMS, ...r.params, version: r.version_no, source: r.source };
 }
@@ -63,7 +68,8 @@ export async function materials(tx: Tx): Promise<Material[]> {
 }
 
 export async function skus(tx: Tx): Promise<SheetSku[]> {
-  const rows = await tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number }>(`select id, material_id, width_mm, height_mm, unit_cost from sheet_skus where active order by material_id, width_mm desc`);
+  // 원판 단가는 계산용 (영업·생산 DB 역할은 단가 열을 읽을 수 없다 → 서버 정의 계산)
+  const rows = await elevated(tx, () => tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number }>(`select id, material_id, width_mm, height_mm, unit_cost from sheet_skus where active order by material_id, width_mm desc`));
   return rows.map((r) => ({ id: r.id, materialId: r.material_id, widthMm: r.width_mm, heightMm: r.height_mm, unitCost: r.unit_cost }));
 }
 

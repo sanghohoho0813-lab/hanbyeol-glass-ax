@@ -53,8 +53,9 @@ describe("역할별 서버 권한", () => {
     for (const n of ["ax.dashboard", "rfq.list", "prod.board", "profit.overview", "customer.list", "evidence.overview", "admin.overview", "lab.compare"]) await expect(q("custA", n)).rejects.toThrow(/권한/);
   });
   it("생산 담당은 판매가·마진을 받지 않는다", async () => {
-    const list = (await q("production", "rfq.list")) as { supply_amount: unknown; est_margin_rate: unknown }[];
-    expect(list.every((r) => r.supply_amount === null && r.est_margin_rate === null)).toBe(true);
+    const list = (await q("production", "rfq.list")) as { supply_amount: unknown; margin_grade: unknown }[];
+    // 판매가·마진 등급은 null, 마진율 키는 아예 없다 (원가가 필요한 값은 대표 응답에만)
+    expect(list.every((r) => r.supply_amount === null && r.margin_grade === null && !("est_margin_rate" in r))).toBe(true);
     const rfq = list[0] as unknown as { id: string };
     const d = (await q("production", "rfq.detail", { rfqId: rfq.id })) as { costing: unknown; quoteLines: unknown[] };
     expect(d.costing).toBeNull();
