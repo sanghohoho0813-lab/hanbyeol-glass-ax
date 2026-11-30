@@ -226,6 +226,12 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
       expect(r.reserved).toBeGreaterThanOrEqual(0);
     }
     expect(inv.find((r) => r.sku_id === "CL8-3660x2440")!.consumed).toBeGreaterThan(0);
+    // 월 마감 점검 화면이 같은 대사를 하고 마감 가능으로 판단 (첫 달: 2026-12)
+    const close = await q<{ ready: boolean; checks: { key: string; ok: boolean; advisory?: boolean; detail: string }[]; totals: { arEnd: number } }>("ceo", "close.check", { month: "2026-12" });
+    const blocking = close.checks.filter((x) => !x.ok && !x.advisory);
+    expect(blocking, JSON.stringify(blocking)).toEqual([]);
+    expect(close.ready).toBe(true);
+    expect(close.totals.arEnd).toBe(fin.aging.total);
   });
 
   it("10. 백업 → 격리 DB 복원 → 행 수·관계·집계 대조 → 복원 후 업무 계속", async () => {

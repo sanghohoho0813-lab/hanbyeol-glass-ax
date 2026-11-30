@@ -11,7 +11,7 @@ import { setPreviewCustomer, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { DeviceSwitch } from "@/components/device/DeviceStage";
 import { Badge, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
-import { Brand, ForcePasswordChange, PrefsButton } from "./parts";
+import { Brand, ForcePasswordChange, OfflineBanner, PrefsButton } from "./parts";
 
 interface PortalCtx {
   preview: string | null;
@@ -79,6 +79,7 @@ function Inner({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ preview, href, readOnly: !!preview }}>
       <div className="min-h-[calc(100dvh-var(--demo-h,0px))] bg-[#f6f6f4]">
+        <OfflineBanner />
         {preview && (
           <div className="no-print sticky top-[var(--demo-h,0px)] z-40 flex flex-wrap items-center justify-between gap-2 bg-[#1d2733] px-4 py-2 text-[0.8rem] text-white" data-testid="preview-banner">
             <span className="inline-flex items-center gap-1.5">

@@ -172,3 +172,24 @@ export function Watermark({ className, children }: { className?: string; childre
     </p>
   );
 }
+
+/** 연결 끊김 안내 — 입력은 화면에 남고, 다시 저장하면 같은 요청 번호로 한 번만 처리된다 */
+export function OfflineBanner() {
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    const up = () => setOff(!navigator.onLine);
+    up();
+    window.addEventListener("online", up);
+    window.addEventListener("offline", up);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", up);
+    };
+  }, []);
+  if (!off) return null;
+  return (
+    <div role="status" aria-live="polite" className="sticky top-0 z-[60] bg-warn px-4 py-2 text-center text-[0.84rem] font-semibold text-white" data-testid="offline-banner">
+      인터넷 연결이 끊겼습니다 — 입력한 내용은 화면에 남아 있습니다. 연결되면 다시 저장하세요 (같은 요청은 한 번만 처리됩니다).
+    </div>
+  );
+}

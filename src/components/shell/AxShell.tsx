@@ -16,7 +16,7 @@ import { ROLE_LABEL } from "@/lib/shared/roles";
 import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
 import { Drawer, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
-import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, PrefsButton, Watermark } from "./parts";
+import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, Watermark } from "./parts";
 import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, titleOf, type NavItem } from "./nav";
 
 interface ShellData {
@@ -135,6 +135,7 @@ export function AxShell({ children }: { children: ReactNode }) {
             </div>
           )}
         </header>
+        <OfflineBanner />
         <main id="main" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
           {denied ? (
             <div className="mx-auto max-w-lg py-10" data-testid="role-denied">

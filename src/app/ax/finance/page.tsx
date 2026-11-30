@@ -36,7 +36,7 @@ function Finance() {
   const sp = useSearchParams();
   const { me } = useSession();
   const priceOk = me?.role !== "production";
-  const [tab, setTab] = useState<"ready" | "ship" | "bill" | "rev">(sp.get("tab") === "bill" ? "bill" : "ready");
+  const [tab, setTab] = useState<"ready" | "ship" | "bill" | "rev" | "close">(sp.get("tab") === "bill" ? "bill" : "ready");
   const q = useQuery<FD>("finance.overview", {});
   return (
     <div>
@@ -53,10 +53,11 @@ function Finance() {
                 {priceOk && <Stat label="출하 후 미청구" value={unbilled.length} tone={unbilled.length ? "warn" : undefined} onClick={() => setTab("bill")} testid="unbilled" />}
                 {priceOk && d.aging && <Stat label="미수금" value={man(d.aging.total)} sub={`기한 경과 ${man(d.aging.d1_30 + d.aging.d31_60 + d.aging.d61)}`} tone={d.aging.d31_60 + d.aging.d61 > 0 ? "bad" : undefined} onClick={() => setTab("bill")} />}
               </div>
-              <Tabs value={tab} onChange={setTab} items={[{ id: "ready", label: "출하 대기", count: readyN }, { id: "ship", label: "출하" }, ...(priceOk ? [{ id: "bill" as const, label: "청구·입금", count: unbilled.length }, { id: "rev" as const, label: "월별 매출" }] : [])]} />
+              <Tabs value={tab} onChange={setTab} items={[{ id: "ready", label: "출하 대기", count: readyN }, { id: "ship", label: "출하" }, ...(priceOk ? [{ id: "bill" as const, label: "청구·입금", count: unbilled.length }, { id: "rev" as const, label: "월별 매출" }, { id: "close" as const, label: "월 마감 점검" }] : [])]} />
               {tab === "ready" && <Ready d={d} preselect={sp.get("order")} />}
               {tab === "ship" && <Shipments d={d} priceOk={priceOk} />}
               {tab === "bill" && priceOk && <Billing d={d} unbilled={unbilled} />}
+              {tab === "close" && priceOk && <MonthClose />}
               {tab === "rev" && priceOk && (
                 <Section title="월별 출하 매출" sub="출하 기준 (청구·입금과 별도)">
                   <VBars items={d.revenue.map((r) => ({ label: r.month.slice(2), value: r.revenue }))} format={man} />
@@ -367,5 +368,67 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
         )}
       </Section>
     </div>
+  );
+}
+
+interface CloseD {
+  month: string;
+  totals: { shippedValue: number; invoicedSupply: number; invoicedTotal: number; collected: number; arStart: number; arEnd: number };
+  checks: { key: string; label: string; ok: boolean; count: number; detail: string; route?: string; advisory?: boolean }[];
+  ready: boolean;
+  summary: string;
+}
+
+/** 월 마감 점검 — 매출·청구·입금·미수·재고·주문 수량을 기록에서 다시 계산해 대조 */
+function MonthClose() {
+  const [month, setMonth] = useState(() => todayStr().slice(0, 7));
+  const q = useQuery<CloseD>("close.check", { month });
+  return (
+    <Section
+      title="월 마감 점검"
+      sub="기록에서 다시 계산해 서로 맞는지 대조합니다. 안내 항목(회색)은 마감을 막지 않습니다."
+      right={
+        <label className="flex items-center gap-2 text-[0.8rem] font-semibold text-ink-2">
+          마감 월
+          <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="h-9 w-auto" aria-label="마감 월" data-testid="close-month" />
+        </label>
+      }
+      testid="month-close"
+    >
+      <Q q={q} rows={5}>
+        {(d) => (
+          <div className="space-y-4">
+            <div className={cx("rounded-xl border p-3 text-[0.9rem] font-bold", d.ready ? "border-ok/30 bg-ok-soft text-ok" : "border-warn/30 bg-warn-soft text-warn")} data-testid="close-summary">
+              {d.summary}
+            </div>
+            <div className="grid grid-cols-2 gap-3 @3xl/main:grid-cols-3">
+              <Stat label="출하 매출 (공급가)" value={man(d.totals.shippedValue)} />
+              <Stat label="청구 (공급가)" value={man(d.totals.invoicedSupply)} sub={`부가세 포함 ${man(d.totals.invoicedTotal)}`} />
+              <Stat label="입금" value={man(d.totals.collected)} />
+              <Stat label="미수 기초" value={man(d.totals.arStart)} />
+              <Stat label="미수 기말" value={man(d.totals.arEnd)} />
+            </div>
+            <ul className="divide-y divide-line" data-testid="close-checks">
+              {d.checks.map((c) => (
+                <li key={c.key} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-[0.86rem]" data-testid={`close-${c.key}`}>
+                  <span className="min-w-0">
+                    <span className="font-semibold">{c.label}</span>
+                    <span className="block text-[0.76rem] text-ink-3">{c.detail}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <Badge tone={c.ok ? "ok" : c.advisory ? "neutral" : "bad"}>{c.ok ? "일치" : c.advisory ? "확인 권장" : "확인 필요"}</Badge>
+                    {!c.ok && c.route && (
+                      <Link href={c.route} className="hov text-[0.78rem] font-semibold text-tink hover:underline">
+                        이동
+                      </Link>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Q>
+    </Section>
   );
 }
