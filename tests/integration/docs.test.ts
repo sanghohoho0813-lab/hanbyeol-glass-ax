@@ -150,6 +150,12 @@ describe("데이터 사전 · 상태 값 (DATA_DICTIONARY.md · STATE_MACHINE.md
   });
 });
 
+it("Supabase에 붙여넣는 스키마 SQL 파일이 현재 마이그레이션과 같다 (npm run db:sql)", () => {
+  const file = readFileSync(path.join(ROOT, "supabase/migrations/001_hanbyeol_glass_ax.sql"), "utf8");
+  expect(file.includes(M.migrationSqlFile()), "supabase/migrations/001_hanbyeol_glass_ax.sql 이 오래되었습니다 → npm run db:sql").toBe(true);
+  for (const m of M.MIGRATIONS) expect(file).toContain(`-- ${m.name}`);
+});
+
 it("생성 구역을 가진 문서 4종이 있다", () => {
   for (const f of ["PERMISSION_MATRIX.md", "ROUTE_INVENTORY.md", "DATA_DICTIONARY.md", "STATE_MACHINE.md"]) expect(existsSync(path.join(ROOT, f)), f).toBe(true);
 });
