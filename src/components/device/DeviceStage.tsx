@@ -13,6 +13,7 @@ import { setPrefs, usePrefs, type DeviceView } from "@/lib/client/prefs";
 import { useSession } from "@/lib/client/session";
 import { DemoBar } from "./DemoBar";
 import { Tour } from "@/components/tour/Tour";
+import { DemoCourse } from "@/components/tour/DemoCourse";
 import { cx } from "@/components/ui/ui";
 
 const MSG = "hb:route";
@@ -86,6 +87,7 @@ export function DeviceStage({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ inFrame: false, compact: mode === "dual", mode, canSwitch }}>
       {appMode === "demo" && mounted && <DemoBar />}
       {mounted && <Tour />}
+      {appMode === "demo" && mounted && <DemoCourse />}
       {mode === "pc" && children}
       {mode === "mobile" && (
         <Suspense>

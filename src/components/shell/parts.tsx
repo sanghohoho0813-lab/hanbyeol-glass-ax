@@ -20,16 +20,17 @@ export function BrandMark({ size = 30 }: { size?: number }) {
   );
 }
 
-export function Brand({ compact, sub = true, light }: { compact?: boolean; sub?: boolean; light?: boolean }) {
+/** 기본: 흰 화면 위(본문 글자색) · shell: 테마 사이드바 위(테마 색) · light: 어두운 사진·배경 위 흰 글씨 */
+export function Brand({ compact, sub = true, light, shell }: { compact?: boolean; sub?: boolean; light?: boolean; shell?: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-2.5">
       <BrandMark />
       {!compact && (
         <span className="min-w-0 leading-tight">
-          <span className={cx("block whitespace-nowrap text-[0.8rem] font-extrabold tracking-tight", light ? "text-white" : "text-[var(--t-shell-strong)]")}>
-            HANBYEOL <span className="text-[var(--t-wordmark)]">GLASS</span> AX
+          <span className={cx("block whitespace-nowrap text-[0.8rem] font-extrabold tracking-tight", light ? "text-white" : shell ? "text-[var(--t-shell-strong)]" : "text-ink")}>
+            HANBYEOL <span className={light || shell ? "text-[var(--t-wordmark)]" : "text-tink"}>GLASS</span> AX
           </span>
-          {sub && <span className={cx("block truncate text-[0.66rem] font-medium", light ? "text-white/65" : "text-[var(--t-shell-muted)]")}>㈜한별강화 · 판유리 가공 AX</span>}
+          {sub && <span className={cx("block truncate text-[0.66rem] font-medium", light ? "text-white/65" : shell ? "text-[var(--t-shell-muted)]" : "text-ink-3")}>㈜한별강화 · 판유리 가공 AX</span>}
         </span>
       )}
     </span>

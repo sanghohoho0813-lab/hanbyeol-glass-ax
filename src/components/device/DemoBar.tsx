@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { ChevronDown, Play, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import { call } from "@/lib/client/api";
 import { invalidateAll } from "@/lib/client/data";
 import { broadcastSession, useSession } from "@/lib/client/session";
@@ -107,12 +107,12 @@ export function DemoBar() {
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D47A4A]/20 px-2.5 py-0.5 font-bold text-[#F2B48F]" title="이 화면의 회사·거래처·주문·금액은 모두 가상의 데모 데이터입니다.">
             <span className="h-1.5 w-1.5 rounded-full bg-[#F2B48F]" aria-hidden /> 데모<span className="hidden sm:inline"> · 가상 데이터</span>
           </span>
-          <span className="hidden truncate text-[#aab2bd] md:inline">실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값</span>
-          <div className="ml-auto flex min-w-0 items-center gap-1">
+          <span className="hidden min-w-0 flex-1 truncate text-[#aab2bd] xl:inline">실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값</span>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <div className="relative" ref={menu}>
               <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18" data-testid="persona-switch">
                 <UserRound size={15} aria-hidden />
-                <span className="max-w-[7.5rem] truncate sm:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
+                <span className="max-w-[7.5rem] truncate lg:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
               {open && (
@@ -123,14 +123,17 @@ export function DemoBar() {
                 </div>
               )}
             </div>
-            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:tour"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2.5 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex" data-testid="tour-start">
-              <Sparkles size={15} aria-hidden /> 투어
+            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:tour"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex xl:px-2.5" data-testid="tour-start" aria-label="화면 투어" title="화면 투어">
+              <Sparkles size={15} aria-hidden /> <span className="hidden lg:inline">투어</span>
             </button>
-            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:present"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2.5 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex" data-testid="present-start">
-              <Presentation size={15} aria-hidden /> 시연
+            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:present"))} className="hov press hidden h-8 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:inline-flex xl:px-2.5" data-testid="present-start" aria-label="화면별 설명" title="화면별 설명 (데이터를 바꾸지 않음)">
+              <Presentation size={15} aria-hidden /> <span className="hidden lg:inline">설명</span>
+            </button>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("hb:course"))} className="hov press hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#F2B48F] px-2.5 font-bold text-[#1b232c] hover:brightness-105 sm:inline-flex" data-testid="course-start" title="거래처 포털 ↔ 내부 AX를 오가며 한 사건을 끝까지 실행 (3~5분)">
+              <Play size={14} aria-hidden /> 시연 코스
             </button>
             <button type="button" onClick={() => setReset(true)} className="hov press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:px-2.5" data-testid="demo-reset" aria-label="데모 초기화">
-              <RotateCcw size={15} aria-hidden /> <span className="hidden sm:inline">초기화</span>
+              <RotateCcw size={15} aria-hidden /> <span className="hidden lg:inline">초기화</span>
             </button>
           </div>
         </div>

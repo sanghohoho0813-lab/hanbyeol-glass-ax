@@ -68,7 +68,7 @@ export function AxShell({ children }: { children: ReactNode }) {
         data-testid="sidebar"
       >
         <Link href="/ax" className={cx("hov flex h-16 shrink-0 items-center border-b border-[var(--t-shell-line)]", compact ? "justify-center px-2" : "px-5")} aria-label={compact ? "HANBYEOL GLASS AX 오늘의 업무" : undefined}>
-          <Brand compact={compact} />
+          <Brand compact={compact} shell />
         </Link>
         <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           {groups.map((g) => (
@@ -115,14 +115,14 @@ export function AxShell({ children }: { children: ReactNode }) {
         {/* 상단 바 */}
         <header className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
           <div className="flex h-14 items-center gap-2 px-3 sm:px-5 lg:h-16">
-            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1 rounded-xl p-2 text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴" data-testid="menu-open">
+            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴" data-testid="menu-open">
               <Menu size={22} />
             </button>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]">{titleOf(path)}</p>
-              <LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "lg:hidden")} />
+              <LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "xl:hidden")} />
             </div>
-            {!compact && <LiveClock className="hidden text-[0.8rem] text-ink-3 lg:block" />}
+            {!compact && <LiveClock className="hidden shrink-0 text-[0.8rem] text-ink-3 xl:block" />}
             <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
             <DeviceSwitch className="hidden lg:inline-flex" />
