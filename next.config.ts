@@ -3,6 +3,13 @@ import type { NextConfig } from "next";
 const PROD = process.env.NODE_ENV === "production";
 
 /**
+ * 설정 없는 Vercel 데모(DATABASE_URL 없음 → 서버 메모리 임시 DB)에서는 모든 /api/* 를 한 함수(/api/gw)로 모은다.
+ * Vercel이 경로별로 함수를 나누면 함수마다 임시 DB가 따로 생겨 로그인과 조회가 서로 다른 DB를 보기 때문이다.
+ * 공유 DB가 있는 배포·운영은 원래 경로를 그대로 쓴다. 로컬 시험: HB_SINGLE_API=1
+ */
+const SINGLE_API = process.env.HB_SINGLE_API === "1" || (!!process.env.VERCEL && !process.env.DATABASE_URL?.trim() && process.env.APP_MODE?.trim().toLowerCase() !== "live");
+
+/**
  * 보안 헤더
  * - CSP: 외부 스크립트·글꼴·연결 차단 (자체 호스팅 글꼴·이미지만). 테마 부트 스크립트·Next 인라인 데이터 때문에 script-src 'unsafe-inline'.
  * - frame-ancestors 'self': 같은 주소 안에서만 휴대폰 미리보기(iframe) 허용
@@ -28,6 +35,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["@electric-sql/pglite", "postgres"],
   env: { NEXT_PUBLIC_APP_MODE: process.env.APP_MODE ?? "demo" },
+  async rewrites() {
+    return { beforeFiles: SINGLE_API ? [{ source: "/api/:path((?!gw/).*)", destination: "/api/gw/:path" }] : [], afterFiles: [], fallback: [] };
+  },
   async headers() {
     return [
       {

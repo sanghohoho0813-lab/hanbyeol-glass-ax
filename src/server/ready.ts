@@ -1,6 +1,7 @@
 /** 데모 배포: 빈 DB면 첫 요청에서 데모 데이터를 만든다. 운영 배포: 아무것도 하지 않는다 (최초 설정 화면에서 시작) */
 import { asSystem } from "./context";
-import { isDemo } from "./mode";
+import { ephemeralDemoDb, isDemo } from "./mode";
+import { withDeterministicIds } from "./ids";
 import { assertDeployment, companyCount } from "./system";
 
 let seeding: Promise<void> | null = null;
@@ -16,7 +17,9 @@ export async function ensureReady(): Promise<void> {
   seeding ??= (async () => {
     const { seedDemo } = await import("./seed/demo");
     try {
-      await seedDemo();
+      // 서버 메모리 임시 DB 데모: 서버가 여러 대여도 같은 데모 id가 되도록 (공유 DB 데모·운영은 무작위 id)
+      if (ephemeralDemoDb()) await withDeterministicIds("hanbyeol-demo-v1", () => seedDemo());
+      else await seedDemo();
     } catch (e) {
       // 다른 인스턴스가 먼저 만든 경우
       if (!String((e as Error)?.message ?? e).includes("이미 설정")) throw e;

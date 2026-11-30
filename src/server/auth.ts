@@ -5,10 +5,11 @@
  * - 마지막 사용 후 14일 유지(사용 시 연장), 최초 로그인 후 최대 90일
  * - 연속 실패 8회 → 10분 잠금
  */
-import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { AppError } from "@/lib/shared/errors";
 import type { DataClass, Role } from "@/lib/shared/roles";
 import { asSystem, type Actor } from "./context";
+import { ephemeralDemoDb } from "./mode";
 import type { Tx } from "./sql";
 
 export const SESSION_COOKIE = "hb_session";
@@ -115,10 +116,14 @@ export async function actorForMember(memberId: string): Promise<Actor | null> {
 export async function actorFromToken(token: string | undefined, onRenew?: (exp: Date) => void): Promise<Actor | null> {
   if (!token || token.length < 20 || token.length > 100) return null;
   return asSystem(async (tx) => {
-    const rows = await tx.query<MemberRow & { s_created: Date | string; s_expires: Date | string; s_seen: Date | string }>(
-      `${MEMBER_SELECT.replace("from members m", ", s.created_at as s_created, s.expires_at as s_expires, s.last_seen_at as s_seen from members m")} join sessions s on s.member_id = m.id where s.token_hash = $1`,
-      [tokenHash(token)],
-    );
+    const sel = () =>
+      tx.query<MemberRow & { s_created: Date | string; s_expires: Date | string; s_seen: Date | string }>(
+        `${MEMBER_SELECT.replace("from members m", ", s.created_at as s_created, s.expires_at as s_expires, s.last_seen_at as s_seen from members m")} join sessions s on s.member_id = m.id where s.token_hash = $1`,
+        [tokenHash(token)],
+      );
+    let rows = await sel();
+    // 임시 DB 데모: 다른 서버에서 받은 서명 세션이면 이 서버 DB에 같은 세션을 만든다
+    if (!rows.length && (await adoptDemoToken(tx, token))) rows = await sel();
     const r = rows[0];
     if (!r) return null;
     const exp = new Date(r.s_expires);
@@ -212,7 +217,49 @@ export async function demoLogin(memberId: string, userAgent: string): Promise<{ 
   return asSystem(async (tx) => {
     const m = (await tx.query<MemberRow>(`${MEMBER_SELECT} where m.id = $1 and c.data_class = 'DEMO' and m.active`, [memberId]))[0];
     if (!m) throw new AppError("NOT_FOUND", "데모 계정을 찾을 수 없습니다.");
+    if (ephemeralDemoDb()) {
+      // 서버 메모리 임시 DB 데모: 다른 서버(다른 임시 DB)에서도 확인할 수 있는 서명 토큰 (데모 id는 서버마다 같다 — ids.ts)
+      const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+      const token = signDemoToken(m.id, expires.getTime());
+      await tx.query(`insert into sessions (token_hash, member_id, company_id, expires_at, user_agent) values ($1, $2, $3, $4, $5) on conflict (token_hash) do nothing`, [tokenHash(token), m.id, m.company_id, expires.toISOString(), userAgent.slice(0, 200)]);
+      return { token, expires, actor: toActor(m) };
+    }
     const s = await createSession(tx, m.id, m.company_id, userAgent);
     return { ...s, actor: toActor(m) };
   });
+}
+
+/**
+ * 임시 DB 데모 전용 서명 세션: dm.<계정 id>.<만료 ms>.<서명>
+ * - 이 서버의 임시 DB에 세션이 없어도(다른 서버에서 로그인) 서명이 맞으면 같은 데모 계정 세션을 이 DB에 만든다
+ * - 데모 데이터만 있는 배포에서만 쓴다 (공유 DB·운영은 무작위 토큰 + DB 세션만)
+ * - 서명 키: DEMO_SESSION_SECRET(있으면) → 배포 id. 데모 계정은 원래 누구나 원클릭으로 들어갈 수 있으므로 이 토큰으로 더 얻는 권한은 없다
+ */
+function demoKey(): string {
+  return createHash("sha256").update(`hb-demo-session|${process.env.DEMO_SESSION_SECRET ?? process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_URL ?? "local"}`).digest("base64url");
+}
+function signDemoToken(memberId: string, exp: number): string {
+  const body = `dm.${memberId}.${exp}`;
+  return `${body}.${createHmac("sha256", demoKey()).update(body).digest("base64url").slice(0, 32)}`;
+}
+function verifyDemoToken(token: string): { memberId: string; exp: number } | null {
+  const m = /^dm\.([A-Za-z0-9_-]{4,40})\.(\d{10,15})\.([A-Za-z0-9_-]{32})$/.exec(token);
+  if (!m) return null;
+  const expected = signDemoToken(m[1], Number(m[2]));
+  const a = Buffer.from(token);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  if (Number(m[2]) <= Date.now()) return null;
+  return { memberId: m[1], exp: Number(m[2]) };
+}
+
+/** 이 서버의 임시 DB에 없는 데모 서명 세션 → 같은 데모 계정이 있으면 세션 행을 만든다 */
+async function adoptDemoToken(tx: Tx, token: string): Promise<boolean> {
+  if (!token.startsWith("dm.") || !ephemeralDemoDb()) return false;
+  const v = verifyDemoToken(token);
+  if (!v) return false;
+  const m = (await tx.query<{ id: string; company_id: string }>(`select m.id, m.company_id from members m join companies c on c.id = m.company_id where m.id = $1 and c.data_class = 'DEMO' and m.active`, [v.memberId]))[0];
+  if (!m) return false;
+  await tx.query(`insert into sessions (token_hash, member_id, company_id, expires_at) values ($1, $2, $3, $4) on conflict (token_hash) do nothing`, [tokenHash(token), m.id, m.company_id, new Date(v.exp).toISOString()]);
+  return true;
 }

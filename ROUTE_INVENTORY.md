@@ -51,7 +51,7 @@
 모든 쓰기 API는 같은 출처(origin) 확인 · 로그인 세션 · 요청 번호(Idempotency-Key)를 요구한다. 명령은 `/api/commands`, 조회는 `/api/query` 하나로 받아 등록부 이름으로 실행한다 (등록되지 않은 이름은 거부).
 
 <!-- GEN:api -->
-API 21개
+API 22개
 
 | 경로 | 메서드 |
 |---|---|
@@ -69,6 +69,7 @@ API 21개
 | `/api/demo/reset` | POST · 데모 배포 전용(운영 404) |
 | `/api/files/[id]` | GET |
 | `/api/files` | POST |
+| `/api/gw/[...path]` | GET, POST |
 | `/api/health` | GET |
 | `/api/ops` | GET |
 | `/api/public/capabilities` | GET |
