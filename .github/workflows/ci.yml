@@ -1,0 +1,91 @@
+# 자동 검사 (v5.0 §9 QA ENGINE) — 실행 기록(test-results/qa-runs)을 결과물로 남긴다.
+# 외부 배포·유료 API 호출 없음. 시험 DB는 작업마다 새로 만드는 임시 DB(PGlite 폴더 · 서비스 컨테이너 Postgres)만 쓴다.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 타입 · lint · 단위·통합(PGlite) · 빌드
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/qa-run.mjs typecheck npx tsc --noEmit
+      - run: node scripts/qa-run.mjs lint node scripts/lint.mjs
+      - run: node scripts/qa-run.mjs unit-integration npx vitest run
+      - run: npm run build
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-runs-check
+          path: test-results/qa-runs
+          if-no-files-found: warn
+
+  postgres:
+    name: 통합 — 실제 Postgres 16 (비 슈퍼유저 소유자)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 시험 소유자 역할 (슈퍼유저 아님)
+        run: PGPASSWORD=ci-only-password psql -h localhost -U postgres -c "create role hb_test_owner login createdb createrole password 'hbtest'"
+      - run: npm run test:db
+        env:
+          TEST_PG_URL: postgres://hb_test_owner:hbtest@localhost:5432/postgres
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-runs-postgres
+          path: test-results/qa-runs
+          if-no-files-found: warn
+
+  e2e:
+    name: E2E — 데모 · 운영(빈 DB 최초 설정)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/qa-run.mjs e2e-demo npx playwright test --trace off
+      - run: node scripts/qa-run.mjs e2e-live npx playwright test --config playwright.live.config.ts --trace off
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-runs-e2e
+          path: |
+            test-results/qa-runs
+            test-results/visual
+          if-no-files-found: warn

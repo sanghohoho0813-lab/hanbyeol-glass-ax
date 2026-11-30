@@ -35,6 +35,7 @@ APP_MODE=live npm run dev          # 운영 모드 시험 → http://localhost:3
 | `DATABASE_URL` | `postgres://...:6543/postgres?sslmode=require` |
 | `SETUP_CODE` | 충분히 긴 임의 문자열 (최초 설정·복원 보호 · 운영 필수) |
 | `CRON_SECRET` | 임의 문자열 (매일 점검 호출 보호) |
+| `FILE_LINK_SECRET` | 16자 이상 임의 문자열 (첨부 공유 링크 서명 · 운영에서 없으면 링크 발급 거부) |
 | `DB_POOL_MAX` | 기본 5 |
 
 4. 배포 → `https://<도메인>/api/health` 가 `{"ok":true,"mode":"live"}` 인지 확인.

@@ -60,7 +60,7 @@ describe("업무 이벤트 · Proof Event 추적 필드", () => {
     const afterOrder = await missionRow(m);
     expect(afterOrder.result_status).toBe("SUCCESS");
     expect(afterOrder.result_note).toBe("수주 확정");
-    expect(afterOrder.result_event_seq!).toBeGreaterThan(afterOrder.verify_event_seq!);
+    expect(Number(afterOrder.result_event_seq)).toBeGreaterThan(Number(afterOrder.verify_event_seq));
 
     const ev = await sys<{ type: string; command: string | null; command_id: string | null }>(`select type, command, command_id from domain_events where case_no = $1 order by seq`, [caseNo]);
     expect(ev.length).toBeGreaterThan(3);
@@ -73,7 +73,7 @@ describe("업무 이벤트 · Proof Event 추적 필드", () => {
     expect(p).toMatchObject({ entity_type: "quote", correlation_id: caseNo, outcome: "SUCCESS", status: "RESULT_CONFIRMED" });
     expect(p.entity_id).toBe(ctx.quoteId);
     expect(p.command_id).toMatch(/^course-/);
-    expect(p.result_event_seq!).toBeGreaterThan(p.source_event_seq);
+    expect(Number(p.result_event_seq)).toBeGreaterThan(Number(p.source_event_seq));
     // 같은 요청 번호로 감사 기록과 이어진다
     expect((await sys(`select 1 from audit_log where idem_key = $1`, [p.command_id])).length).toBeGreaterThan(0);
   }, 300_000);

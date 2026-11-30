@@ -245,7 +245,9 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
     const before = await one<Record<string, number>>(AGG);
     const back = B.unpackBackup(new Uint8Array(B.packBackup(await B.dumpCompany(companyId))));
     const prevDb = await S.getDb();
-    const fresh = await S.open(process.env.TEST_DATABASE_URL ? process.env.TEST_DATABASE_URL.replace(/\/[^/]+$/, "/hb_rehearsal_restore") : "pglite:memory").catch(() => S.open("pglite:memory"));
+    // 실제 Postgres 시험이면 복원 전용 빈 DB가 따로 있어야 한다 (scripts/test-db.mjs가 만든다) — 없으면 조용히 다른 DB로 바꾸지 않고 실패
+    if (process.env.TEST_DATABASE_URL && !process.env.TEST_RESTORE_DATABASE_URL) throw new Error("TEST_RESTORE_DATABASE_URL(복원용 빈 Postgres DB)이 필요합니다 — npm run test:db 로 실행하세요.");
+    const fresh = await S.open(process.env.TEST_RESTORE_DATABASE_URL ?? "pglite:memory");
     await M.runMigrations(fresh);
     S.setDbForTest(fresh);
     try {
