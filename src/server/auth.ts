@@ -177,6 +177,20 @@ export async function logout(token: string | undefined) {
   await asSystem((tx) => tx.query(`delete from sessions where token_hash = $1`, [tokenHash(token)]));
 }
 
+/** 사용자 화면 설정 (v5.1 보기 방식) — 본인 행만 · 허용된 키만 (시스템 경로: 앱 역할은 자기 행도 고칠 수 없다) */
+export type UiPrefs = { view?: "standard" | "simple" };
+export async function getUiPrefs(memberId: string): Promise<UiPrefs> {
+  const r = (await asSystem((tx) => tx.query<{ ui_prefs: UiPrefs }>(`select ui_prefs from members where id = $1`, [memberId])))[0];
+  const v = r?.ui_prefs?.view;
+  return v === "simple" || v === "standard" ? { view: v } : {};
+}
+export async function saveUiPrefs(memberId: string, p: unknown): Promise<UiPrefs> {
+  const view = (p as { view?: unknown })?.view;
+  if (view !== "standard" && view !== "simple") throw new AppError("VALIDATION", "보기 방식은 standard 또는 simple입니다.");
+  await asSystem((tx) => tx.query(`update members set ui_prefs = ui_prefs || $2::jsonb where id = $1`, [memberId, JSON.stringify({ view })]));
+  return { view };
+}
+
 /** 비밀번호 초기화·계정 중지 뒤: 그 사람의 모든 로그인 세션을 끝낸다 (명령은 세션 표에 접근할 수 없어 API 계층에서 호출) */
 export async function signOutMember(memberId: string) {
   await asSystem((tx) => tx.query(`delete from sessions where member_id = $1`, [memberId]));

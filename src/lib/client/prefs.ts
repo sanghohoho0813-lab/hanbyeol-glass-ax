@@ -4,7 +4,10 @@ import { useSyncExternalStore } from "react";
 import { DEFAULT_THEME, type ThemeId } from "@/lib/theme/themes";
 
 export type DeviceView = "pc" | "mobile" | "dual";
+/** v5.1 보기 방식: 기본 보기 / 간편하게 보기 — 테마·글자 크기·기기 보기·역할과 독립 */
+export type ViewDensity = "standard" | "simple";
 export interface Prefs {
+  view: ViewDensity;
   theme: ThemeId;
   font: "s" | "m" | "l";
   motion: "full" | "reduce" | "auto";
@@ -13,7 +16,7 @@ export interface Prefs {
 }
 
 const KEY = "hb.prefs.v1";
-const DEFAULTS: Prefs = { theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: process.env.NEXT_PUBLIC_APP_MODE === "live" ? "pc" : "dual", tourDone: false };
+const DEFAULTS: Prefs = { view: "standard", theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: process.env.NEXT_PUBLIC_APP_MODE === "live" ? "pc" : "dual", tourDone: false };
 let state: Prefs = DEFAULTS;
 let loaded = false;
 const subs = new Set<() => void>();
@@ -55,6 +58,7 @@ export function apply() {
   const h = document.documentElement;
   h.dataset.theme = state.theme;
   h.dataset.font = state.font;
+  h.dataset.view = state.view;
   if (state.motion === "auto") delete h.dataset.motion;
   else h.dataset.motion = state.motion;
 }
@@ -90,4 +94,4 @@ export function usePrefs(): Prefs {
 }
 
 /** layout <head>에서 첫 그리기 전에 실행 (깜빡임 방지) */
-export const BOOT_SCRIPT = `(function(){try{var p=JSON.parse(localStorage.getItem('${KEY}')||'{}');var h=document.documentElement;h.dataset.theme=p.theme||'${DEFAULT_THEME}';h.dataset.font=p.font||'m';if(p.motion&&p.motion!=='auto')h.dataset.motion=p.motion;}catch(e){document.documentElement.dataset.theme='${DEFAULT_THEME}';}})();`;
+export const BOOT_SCRIPT = `(function(){try{var p=JSON.parse(localStorage.getItem('${KEY}')||'{}');var h=document.documentElement;h.dataset.theme=p.theme||'${DEFAULT_THEME}';h.dataset.font=p.font||'m';h.dataset.view=p.view==='simple'?'simple':'standard';if(p.motion&&p.motion!=='auto')h.dataset.motion=p.motion;}catch(e){document.documentElement.dataset.theme='${DEFAULT_THEME}';}})();`;

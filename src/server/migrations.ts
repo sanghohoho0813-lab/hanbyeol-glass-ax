@@ -47,6 +47,7 @@ export const INTERNAL_ONLY = [
   "import_batches",
   "file_access_log",
   "evidence_processed",
+  "ai_action_log",
   "audit_log",
   "domain_events",
 ];
@@ -959,6 +960,26 @@ update proof_events set outcome = case when result like '%취소%' then 'PARTIAL
 update coach_missions set result_status = 'NOT_APPLICABLE', result_note = '결과 추적 도입 전에 실행된 추천' where status = 'VERIFIED' and (result_status is null or (result_status in ('PENDING','NO_RESULT') and verified_at < (select coalesce(min(applied_at), now()) from schema_migrations where name = '008_proof_trace')))
 `,
   },
+  {
+    // v5.1: 사용자별 화면 설정(보기 방식 — 운영에서 기기·다시 로그인에도 유지) · AI 버튼 실행 기록(노출과 채택·업무 완료를 구분하기 위한 '실행' 기록)
+    name: "010_v51_view_ai",
+    sql: `
+alter table members add column if not exists ui_prefs jsonb not null default '{}'::jsonb;
+create table if not exists ai_action_log (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  member_id text,
+  actor_role text not null,
+  action_id text not null,
+  target_id text,
+  mode text not null,
+  outcome text not null check (outcome in ('OK','NO_DATA','ERROR')),
+  ${DC},
+  at timestamptz not null default now()
+);
+create index if not exists ai_action_log_company on ai_action_log(company_id, action_id, at)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1028,7 +1049,7 @@ function securitySql(tables: string[]): string[] {
  * 원가 열을 새로 만들면 여기에 추가해야 한다 (테스트: tests/integration/staffCost.test.ts).
  */
 // command_log: 요청 번호별 저장 응답(대표 명령의 원가 결과 포함) — 재전송 확인은 서버가 내부 권한으로만
-export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines", "file_access_log", "command_log", "evidence_processed"];
+export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines", "file_access_log", "command_log", "evidence_processed", "ai_action_log"];
 export const STAFF_HIDDEN_COLUMNS: Record<string, string[]> = {
   sheet_skus: ["unit_cost"],
   sheet_lots: ["unit_cost"],
@@ -1184,13 +1205,14 @@ export const APP_TABLES = [
   "import_batches",
   "file_access_log",
   "evidence_processed",
+  "ai_action_log",
   "audit_log",
   "command_log",
   "error_log",
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v9";
+export const SECURITY_VERSION = "security_v10";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

@@ -961,6 +961,24 @@ update proof_events set outcome = case when result like '%취소%' then 'PARTIAL
 
 update coach_missions set result_status = 'NOT_APPLICABLE', result_note = '결과 추적 도입 전에 실행된 추천' where status = 'VERIFIED' and (result_status is null or (result_status in ('PENDING','NO_RESULT') and verified_at < (select coalesce(min(applied_at), now()) from schema_migrations where name = '008_proof_trace')));
 
+-- 010_v51_view_ai
+alter table members add column if not exists ui_prefs jsonb not null default '{}'::jsonb;
+
+create table if not exists ai_action_log (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  member_id text,
+  actor_role text not null,
+  action_id text not null,
+  target_id text,
+  mode text not null,
+  outcome text not null check (outcome in ('OK','NO_DATA','ERROR')),
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  at timestamptz not null default now()
+);
+
+create index if not exists ai_action_log_company on ai_action_log(company_id, action_id, at);
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1544,6 +1562,20 @@ create policy hb_internal_read on evidence_processed as restrictive for select t
 create policy hb_internal_update on evidence_processed as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_delete on evidence_processed as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_write on evidence_processed as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
+alter table ai_action_log enable row level security;
+grant select, insert, update, delete on ai_action_log to hb_app;
+drop policy if exists hb_tenant on ai_action_log;
+create policy hb_tenant on ai_action_log as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on ai_action_log;
+drop policy if exists hb_internal_read on ai_action_log;
+drop policy if exists hb_internal_write on ai_action_log;
+drop policy if exists hb_internal_update on ai_action_log;
+drop policy if exists hb_internal_delete on ai_action_log;
+drop policy if exists hb_no_production on ai_action_log;
+create policy hb_internal_read on ai_action_log as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on ai_action_log as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on ai_action_log as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on ai_action_log as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
 alter table audit_log enable row level security;
 grant select, insert, update, delete on audit_log to hb_app;
 drop policy if exists hb_tenant on audit_log;
@@ -1659,6 +1691,7 @@ revoke all on import_batches from hb_staff;
 grant select, insert, update, delete on import_batches to hb_staff;
 revoke all on file_access_log from hb_staff;
 revoke all on evidence_processed from hb_staff;
+revoke all on ai_action_log from hb_staff;
 revoke all on audit_log from hb_staff;
 grant insert on audit_log to hb_staff;
 revoke all on command_log from hb_staff;
@@ -1733,6 +1766,7 @@ revoke all on kpi_baselines from hb_customer;
 revoke all on import_batches from hb_customer;
 revoke all on file_access_log from hb_customer;
 revoke all on evidence_processed from hb_customer;
+revoke all on ai_action_log from hb_customer;
 revoke all on audit_log from hb_customer;
 grant insert on audit_log to hb_customer;
 revoke all on command_log from hb_customer;

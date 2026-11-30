@@ -12,12 +12,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Eye, LayoutGrid, LogOut, Menu } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import { useDemoAutoEnter } from "@/lib/client/demo";
 import { ROLE_LABEL } from "@/lib/shared/roles";
 import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
 import { Drawer, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
+import { ViewToggle } from "@/components/view";
+import { CrumbProvider, HeaderTitle } from "./crumb";
 import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, Watermark } from "./parts";
-import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, titleOf, type NavItem } from "./nav";
+import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, type NavItem } from "./nav";
 
 interface ShellData {
   company: { name: string; dataClass: string; practiceMode: boolean };
@@ -29,18 +32,21 @@ interface ShellData {
 }
 
 export function AxShell({ children }: { children: ReactNode }) {
-  const { me, ready, logout } = useSession();
+  const { me, mode, ready, logout } = useSession();
   const router = useRouter();
   const path = usePathname();
   const { compact } = useDevice();
   const [drawer, setDrawer] = useState(false);
   const shell = useQuery<ShellData>(me && me.role !== "customer" ? "ax.shell" : null, {}, { poll: 45_000 });
+  // 데모: 로그인 화면 없이 바로 내부 데모 계정(마지막에 고른 역할, 없으면 대표)으로 들어간다 · 운영은 로그인 화면
+  const auto = useDemoAutoEnter("internal");
 
   useEffect(() => {
     if (!ready) return;
-    if (!me) router.replace(`/login?next=${encodeURIComponent(path)}`);
-    else if (me.role === "customer") router.replace("/portal");
-  }, [ready, me, path, router]);
+    if (!me) {
+      if (mode !== "demo" || auto.failed) router.replace(`/login?next=${encodeURIComponent(path)}`);
+    } else if (me.role === "customer") router.replace("/portal");
+  }, [ready, me, mode, auto.failed, path, router]);
 
   if (!ready || !me || me.role === "customer")
     return (
@@ -57,6 +63,7 @@ export function AxShell({ children }: { children: ReactNode }) {
   const cls = shell.data?.company.dataClass;
 
   return (
+    <CrumbProvider>
     <div className="flex min-h-[calc(100dvh-var(--demo-h,0px))] w-full min-w-0 bg-canvas">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[90] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-white">
         본문으로 건너뛰기
@@ -114,16 +121,15 @@ export function AxShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 상단 바 */}
         <header className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
-          <div className="flex h-14 items-center gap-2 px-3 sm:px-5 lg:h-16">
+          <div className="flex min-h-14 items-center gap-2 px-3 py-1 sm:px-5 lg:min-h-16">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴" data-testid="menu-open">
               <Menu size={22} />
             </button>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]">{titleOf(path)}</p>
-              <LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "xl:hidden")} />
-            </div>
+            <HeaderTitle clock={<LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "xl:hidden")} />} />
             {!compact && <LiveClock className="hidden shrink-0 text-[0.8rem] text-ink-3 xl:block" />}
             <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
+            <ViewToggle compact className={cx("hidden sm:inline-flex", !compact && "xl:hidden")} />
+            {!compact && <ViewToggle className="hidden xl:inline-flex" />}
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
             <DeviceSwitch className="hidden lg:inline-flex" />
             <PrefsButton />
@@ -180,6 +186,10 @@ export function AxShell({ children }: { children: ReactNode }) {
 
       <Drawer open={drawer} onClose={() => setDrawer(false)} title="전체 메뉴" side="left" testid="menu-drawer">
         <div className="flex min-h-full flex-col">
+          <div className="border-b border-line px-4 py-3" data-testid="drawer-view">
+            <p className="mb-1.5 text-[0.7rem] font-bold text-ink-3">보기 방식</p>
+            <ViewToggle />
+          </div>
           <div className="flex-1 px-3 py-3">
             {groups.map((g) => (
               <div key={g.id} className="mb-3">
@@ -211,6 +221,7 @@ export function AxShell({ children }: { children: ReactNode }) {
 
       <ForcePasswordChange />
     </div>
+    </CrumbProvider>
   );
 }
 
@@ -228,7 +239,6 @@ function SideLink({ item, group, active, badge = 0, compact }: { item: NavItem; 
       )}
       data-testid={`nav-${item.href.replace(/\//g, "-").slice(1)}`}
     >
-      {active && !compact && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--t-active)]" aria-hidden />}
       <span className="gicon" data-g={group}>
         <Icon size={17} aria-hidden />
       </span>
@@ -261,7 +271,7 @@ function PreviewButton({ compact }: { compact?: boolean }) {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} title="고객 화면 미리보기" aria-label="고객 화면 미리보기" className="hov press hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-2.5 text-[0.78rem] font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2 sm:inline-flex" data-testid="preview-open">
-        <Eye size={16} aria-hidden /> {!compact && "고객 화면 미리보기"}
+        <Eye size={16} aria-hidden /> {!compact && <span className="hidden xl:inline">고객 화면 미리보기</span>}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="어느 거래처의 화면을 볼까요?">
         <p className="mb-3 text-[0.82rem] text-ink-3">선택한 거래처 계정과 같은 서버 권한으로 포털을 엽니다. 원가·마진·다른 거래처 정보는 서버에서 제외되어 화면에 도착하지 않으며, 저장은 할 수 없습니다(읽기 전용).</p>

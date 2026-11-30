@@ -14,6 +14,18 @@ import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCar
 import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
+import { Disclose, StepBar } from "@/components/view";
+import { usePageCrumb } from "@/components/shell/crumb";
+
+/** 견적 업무 단계 — 접수 → 판단·승인 → 발송 → 거래처 결정 → 발주 (현재 단계는 서버 상태로만 정한다) */
+const QUOTE_STEPS = ["접수", "판단·승인", "발송", "거래처 결정", "발주"];
+function quoteStep(d: { rfq: { status: string }; quotes: { status: string }[]; order: unknown }): number {
+  const latest = d.quotes[0]?.status;
+  if (d.order || d.rfq.status === "CONVERTED") return QUOTE_STEPS.length;
+  if (d.rfq.status === "QUOTED" || latest === "SENT" || latest === "ACCEPTED") return 3;
+  if (latest === "APPROVED") return 2;
+  return 1;
+}
 
 interface Detail {
   routing: { assigneeId: string | null; assigneeName: string | null; replyDueAt: string | null; dueState: string; next: { key: string; label: string; side: string } };
@@ -38,6 +50,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
   const cfg = useQuery<Cfg>("settings.get", {});
   const { me } = useSession();
   const biz = me?.role === "ceo" || me?.role === "office";
+  usePageCrumb(q.data ? `견적 ${q.data.rfq.case_no}` : null);
   return (
     <Q q={q} rows={10}>
       {(d) => {
@@ -68,6 +81,11 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
               </Notice>
             )}
             {d.rfq.status === "DECLINED" && <Notice tone="bad" title="제작 불가로 회신함">{d.rfq.decline_reason}</Notice>}
+            {!["DECLINED", "WITHDRAWN", "EXPIRED"].includes(d.rfq.status) && (
+              <div className="mt-3">
+                <StepBar steps={QUOTE_STEPS} current={quoteStep(d)} label="견적 진행 단계" testid="quote-steps" />
+              </div>
+            )}
             <div className="mt-4 grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_320px]">
               <div className="@container min-w-0 space-y-5">
                 {!d.canPrice && <Notice tone="info" title="생산 담당 화면">판매가·원가·마진은 대표·사무실만 볼 수 있습니다 (서버에서 제외됨).</Notice>}
@@ -75,10 +93,12 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                   <>
                     <DecisionCard r={r} override={d.costing?.override} />
                     {r.decision.verdict !== "BLOCKED" && <PriceCard r={r} />}
-                    {r.decision.verdict !== "BLOCKED" && <CostMergeCard r={r} />}
-                    <NestingCard r={r} />
-                    <FurnaceScheduleCard r={r} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
-                    <CalcSteps r={r} />
+                    <Disclose label="상세 계산 보기" hint={`${r.decision.verdict !== "BLOCKED" ? "단독 vs 통합 생산 원가 · " : ""}원판 배치 · 강화로 일정 · 계산 단계`} testid="quote-more" reveals={["plan-layout"]}>
+                      {r.decision.verdict !== "BLOCKED" && <CostMergeCard r={r} />}
+                      <NestingCard r={r} />
+                      <FurnaceScheduleCard r={r} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
+                      <CalcSteps r={r} />
+                    </Disclose>
                   </>
                 )}
                 {d.canPrice && !r && (
@@ -131,6 +151,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                     ))}
                   </ul>
                 </Section>
+                <Disclose label="견적 이력 · 사건 기록 보기" hint="견적 차수별 금액·승인·발송 · 같은 사건번호의 모든 업무 기록" testid="quote-history">
                 {d.canPrice && d.quotes.length > 0 && (
                   <Section title="견적 이력">
                     <ul className="space-y-2">
@@ -154,6 +175,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                   </Section>
                 )}
                 <CaseTimeline events={d.events} />
+                </Disclose>
               </div>
             </div>
           </div>

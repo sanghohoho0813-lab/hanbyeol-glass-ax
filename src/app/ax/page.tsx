@@ -11,6 +11,8 @@ import type { KpiValue } from "@/lib/engine/kpi";
 import { CaseNo, DueBadge, GradeBadge, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
 import type { MarginGrade } from "@/lib/engine/salesView";
 import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
+import { Disclose, SimpleOnly, revealTarget } from "@/components/view";
+import { useView } from "@/lib/client/view";
 
 interface InboxRow {
   kind: "RFQ" | "INQUIRY";
@@ -51,13 +53,18 @@ export default function TodayPage() {
   const { me } = useSession();
   const q = useQuery<Dash>("ax.dashboard", {});
   const priceOk = me?.role !== "production";
+  const { simple } = useView();
   return (
     <div>
-      <PageHead kicker={day(q.data?.today ?? null)} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub="숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다." />
+      <PageHead kicker={day(q.data?.today ?? null)} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub={simple ? "지금 할 일과 핵심 숫자만 먼저 보여줍니다. 나머지는 ‘전체 현황 보기’에 있습니다." : "숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다."} />
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">
             <TopActions rows={d.topActions} />
+            <SimpleOnly>
+              <SimpleToday d={d} priceOk={priceOk} />
+            </SimpleOnly>
+            <Disclose label="전체 현황 보기" hint="처리할 일 6종 · 거래처 요청 접수함 · 확인 신호 · 견적 판단 대기 · 납기 · 공정 부하 · 매출 · Money KPI" reveals={["today-queue", "today-insights", "inbox"]} testid="today-more">
             <section data-tour="today-queue" aria-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
               {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
               {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub="발송 후 거래처 결정 대기" href="/ax/quotes?status=QUOTED" />}
@@ -248,9 +255,63 @@ export default function TodayPage() {
                 ))}
               </div>
             </Card>
+            </Disclose>
           </div>
         )}
       </Q>
+    </div>
+  );
+}
+
+/** 간편하게 보기: 핵심 숫자 4개 + 놓치면 안 되는 경고(접지 않음) — 전체 내용은 '전체 현황 보기'에 그대로 있다 */
+function SimpleToday({ d, priceOk }: { d: Dash; priceOk: boolean }) {
+  const q = d.queue;
+  const cards = priceOk
+    ? [
+        { label: "견적 판단 대기", value: q.rfqPending, sub: q.blocked ? `제조 불가 ${q.blocked}건 포함` : "열어서 승인·발송", href: "/ax/quotes?status=open", tone: q.rfqPending ? "warn" : undefined },
+        { label: "계획 전 주문", value: q.toPlan, sub: "생산계획 필요", href: "/ax/production", tone: q.toPlan ? "warn" : undefined },
+        { label: "재작업", value: q.reworkOpen, sub: "불합격 처리 대기", href: "/ax/quality", tone: q.reworkOpen ? "bad" : undefined },
+        { label: "출하 대기", value: q.readyToShip, sub: `미청구 ${q.unbilled} · 연체 ${q.overdue}`, href: "/ax/finance", tone: q.overdue ? "bad" : undefined },
+      ]
+    : [
+        { label: "계획 전 주문", value: q.toPlan, sub: "생산계획 필요", href: "/ax/production", tone: q.toPlan ? "warn" : undefined },
+        { label: "작업 지시 · 강화로", value: `${q.plansReleased} · ${q.loadsPlanned}`, sub: "재단 대기 · 적재 대기", href: "/ax/production", tone: undefined },
+        { label: "재작업", value: q.reworkOpen, sub: "불합격 처리 대기", href: "/ax/quality", tone: q.reworkOpen ? "bad" : undefined },
+        { label: "출하 대기", value: q.readyToShip, sub: "검사 합격 · 출하 가능", href: "/ax/finance", tone: undefined },
+      ];
+  const risks = d.insights.filter((i) => i.level === "risk").slice(0, 2);
+  const overdue = priceOk ? (q.overdueReplies ?? 0) : 0;
+  return (
+    <div className="space-y-3" data-testid="simple-today">
+      {overdue > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            revealTarget("inbox");
+            setTimeout(() => document.querySelector("[data-testid=inbox]")?.scrollIntoView({ block: "center", behavior: "smooth" }), 120);
+          }}
+          className="hov press flex min-h-[48px] w-full items-center gap-2.5 rounded-[var(--radius-card)] border border-bad/30 bg-bad-soft/60 px-4 py-3 text-left"
+          data-testid="simple-overdue"
+        >
+          <Siren size={18} className="shrink-0 text-bad" aria-hidden />
+          <span className="min-w-0 flex-1 text-[0.88rem] font-bold text-ink">회신 기한이 지난 거래처 요청 {overdue}건</span>
+          <span className="shrink-0 text-[0.78rem] font-semibold text-bad">접수함 열기</span>
+        </button>
+      )}
+      <section aria-label="핵심 숫자" className="grid grid-cols-2 gap-3 @5xl/main:grid-cols-4">
+        {cards.map((c) => (
+          <Stat key={c.label} label={c.label} value={c.value} sub={c.sub} href={c.href} tone={c.tone as "warn" | "bad" | undefined} />
+        ))}
+      </section>
+      {risks.map((it, i) => (
+        <Link key={i} href={it.route} className="hov press flex gap-3 rounded-[var(--radius-card)] border border-bad/25 bg-bad-soft/50 p-3.5" data-testid="simple-risk">
+          <Siren size={18} className="mt-0.5 shrink-0 text-bad" aria-hidden />
+          <span className="min-w-0">
+            <span className="block text-[0.9rem] font-bold text-ink">{it.title}</span>
+            <span className="mt-0.5 block text-[0.68rem] font-semibold text-ink-3">근거 · {it.basis}</span>
+          </span>
+        </Link>
+      ))}
     </div>
   );
 }

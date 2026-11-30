@@ -1,6 +1,7 @@
 import { asSystem } from "@/server/context";
 import { json } from "@/server/http";
-import { appMode } from "@/server/mode";
+import { appMode, ephemeralDemoDb } from "@/server/mode";
+import { instanceId } from "@/server/sql";
 import { SECURITY_VERSION, MIGRATIONS } from "@/server/migrations";
 
 export const runtime = "nodejs";
@@ -18,7 +19,7 @@ export async function GET() {
     const expected = [...MIGRATIONS.map((m) => m.name), SECURITY_VERSION];
     const missing = expected.filter((m) => !r.mig.includes(m));
     const modeOk = !r.kind || r.kind === appMode();
-    return json({ ok: missing.length === 0 && modeOk, mode: appMode(), dbKind: r.kind, migrations: { applied: r.mig.length, missing }, modeOk, dbMs: Date.now() - t0, region: process.env.VERCEL_REGION ?? "local" }, missing.length || !modeOk ? 503 : 200);
+    return json({ ok: missing.length === 0 && modeOk, mode: appMode(), dbKind: r.kind, migrations: { applied: r.mig.length, missing }, modeOk, dbMs: Date.now() - t0, region: process.env.VERCEL_REGION ?? "local", temporaryDemoDb: ephemeralDemoDb(), instance: ephemeralDemoDb() ? instanceId() : undefined }, missing.length || !modeOk ? 503 : 200);
   } catch (e) {
     return json({ ok: false, error: String((e as Error).message ?? e).slice(0, 200) }, 503);
   }

@@ -59,6 +59,17 @@ body {
   word-break: keep-all;
   overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
+  /* v5.1 서체 계약: 실제 파일이 있는 굵기(400·500·600·700·800)만 쓴다 — 가짜 굵게(합성) 금지 */
+  font-synthesis: none;
+}
+/* 입력·버튼·표·SVG 글자도 같은 서체 (브라우저 기본 글꼴 상속 방지) */
+input,
+select,
+textarea,
+button,
+table,
+svg text {
+  font-family: inherit;
 }
 .num {
   font-variant-numeric: tabular-nums;
@@ -301,5 +312,9 @@ html[data-motion="reduce"] *::after {
 @media print {
   .no-print {
     display: none !important;
+  }
+  /* 인쇄·PDF 저장에도 같은 서체 */
+  body {
+    font-family: var(--font-sans);
   }
 }

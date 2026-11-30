@@ -9,6 +9,9 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   // 운영 배포에는 데모 API가 없다
   expect((await page.request.get("/api/demo/accounts")).status()).toBe(404);
   expect((await page.request.post("/api/demo/reset", { headers: { origin: BASE } })).status()).toBe(404);
+  // 운영: 로그인 없이 AX 주소로 오면 데모 자동 입장 없이 로그인(빈 DB면 최초 설정) 화면으로
+  await page.goto("/ax");
+  await page.waitForURL(/\/(login|setup)/);
   // 설정 코드 없이는 거부
   const bad = await page.request.post("/api/setup", { data: { companyName: "㈜테스트", ceoName: "대표", email: "ceo@test.local", password: "Passw0rd!x" }, headers: { origin: BASE } });
   expect(bad.status()).toBe(403);

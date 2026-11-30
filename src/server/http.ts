@@ -4,10 +4,20 @@ import { AppError } from "@/lib/shared/errors";
 import { cleanText } from "@/lib/shared/v";
 import { actorFromToken, SESSION_COOKIE, SESSION_MAX_DAYS } from "./auth";
 import type { Actor } from "./context";
-import { ConfigError } from "./sql";
+import { ephemeralDemoDb } from "./mode";
+import { ConfigError, instanceId } from "./sql";
 import { assertDeployment, logError } from "./system";
 
-export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
+/** 임시 메모리 DB 데모: 응답마다 서버 프로세스 식별값을 붙인다 (요청이 다른 서버로 가서 데이터가 달라 보이는지 진단) */
+function instanceHeader(): Record<string, string> {
+  try {
+    return ephemeralDemoDb() ? { "x-hb-instance": instanceId() } : {};
+  } catch {
+    return {};
+  }
+}
+
+export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", ...instanceHeader(), ...headers } });
 
 export function clientIp(req: NextRequest): string {
   return (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "local";

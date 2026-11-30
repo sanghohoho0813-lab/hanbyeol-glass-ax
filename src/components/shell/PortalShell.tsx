@@ -9,8 +9,11 @@ import { createContext, Suspense, useContext, useEffect, useState, type ReactNod
 import { Eye, History, Home, LogOut, MessageSquare, Plus, UserRound, X } from "lucide-react";
 import { setPreviewCustomer, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import { useDemoAutoEnter } from "@/lib/client/demo";
 import { DeviceSwitch } from "@/components/device/DeviceStage";
 import { Badge, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
+import { ViewToggle } from "@/components/view";
+import { PortalCrumb } from "./crumb";
 import { Brand, ForcePasswordChange, OfflineBanner, PrefsButton } from "./parts";
 
 interface PortalCtx {
@@ -52,10 +55,12 @@ function Inner({ children }: { children: ReactNode }) {
     setArmed(true);
     return () => setPreviewCustomer(null);
   }, [preview]);
+  // 데모: 로그인 화면 없이 바로 거래처 데모 계정(마지막에 고른 거래처, 없으면 첫 거래처)으로 들어간다 · 운영은 로그인 화면
+  const auto = useDemoAutoEnter("customer");
   useEffect(() => {
     if (!ready) return;
-    if (!me) router.replace(`/login?next=${encodeURIComponent(path)}`);
-  }, [ready, me, path, router]);
+    if (!me && (appMode !== "demo" || auto.failed)) router.replace(`/login?next=${encodeURIComponent(path)}`);
+  }, [ready, me, appMode, auto.failed, path, router]);
 
   const href = (p: string) => (preview ? `${p}${p.includes("?") ? "&" : "?"}as=${preview}` : p);
   const home = useQuery<{ customer: { name: string } }>(me && armed && (me.role === "customer" || preview) ? "portal.home" : null, {});
@@ -107,6 +112,7 @@ function Inner({ children }: { children: ReactNode }) {
               })}
             </nav>
             <div className="ml-auto flex items-center gap-1 md:ml-2">
+              <ViewToggle compact className="hidden lg:inline-flex" />
               <DeviceSwitch className="hidden lg:inline-flex" />
               <PrefsButton />
               {!preview && (
@@ -128,6 +134,7 @@ function Inner({ children }: { children: ReactNode }) {
               {name} {me.role === "customer" && <span className="font-normal">· {me.name}님</span>}
             </p>
           )}
+          <PortalCrumb href={href} />
           {children}
           <p className="mt-10 text-center text-[0.68rem] text-ink-3">㈜한별강화 거래처 포털 · Developed by 미래에이아이랩</p>
         </main>

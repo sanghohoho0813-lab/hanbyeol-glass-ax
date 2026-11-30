@@ -6,6 +6,7 @@
  * - ←/→ 이동, ESC 종료 · 경로 이동 시 대상이 나타날 때까지 기다린다 (최대 4초)
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { revealTarget } from "@/components/view";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -134,6 +135,7 @@ export function Tour() {
       setRect(null);
       const t0 = Date.now();
       while (!cancelled && my === waitRef.current && Date.now() - t0 < 4000) {
+        if (step.target) revealTarget(step.target);
         const el = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"], [data-testid="${step.target}"]`) : null;
         if (el && el.offsetParent !== null) {
           el.scrollIntoView({ block: "center", behavior: "smooth" });

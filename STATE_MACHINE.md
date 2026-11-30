@@ -58,6 +58,8 @@ DB의 check 제약이 허용하지 않는 값은 저장 자체가 거부된다 (
 <!-- GEN:enums -->
 | 표.열 | 허용 값 (DB 제약) |
 |---|---|
+| `ai_action_log.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
+| `ai_action_log.outcome` | `OK` · `NO_DATA` · `ERROR` |
 | `calibration_proposals.status` | `PROPOSED` · `APPLIED` · `DISMISSED` |
 | `coach_missions.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `coach_missions.result_status` | `PENDING` · `SUCCESS` · `FAILURE` · `NO_RESULT` · `NOT_APPLICABLE` |

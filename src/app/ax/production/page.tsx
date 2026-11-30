@@ -12,6 +12,8 @@ import { CaseNo, Q, SB, Section } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
+import { Disclose, revealTarget } from "@/components/view";
+import { useView } from "@/lib/client/view";
 
 interface Board {
   today: string;
@@ -40,11 +42,12 @@ function Production() {
   const { me } = useSession();
   const canPlan = me?.role === "ceo" || me?.role === "production";
   const rush = sp.get("rush");
+  const { simple } = useView();
   return (
     <div>
       <PageHead
         title="생산계획"
-        sub="발주 확정 주문을 재질별로 묶어 원판·잔재 배치와 강화로 적재를 계산하고, 유한용량 일정으로 출하일을 다시 계산합니다."
+        sub={simple ? "계획할 주문 → 재단 → 강화로 순서로 처리하세요. 전체 일정·공정 부하는 아래에서 펼쳐 봅니다." : "발주 확정 주문을 재질별로 묶어 원판·잔재 배치와 강화로 적재를 계산하고, 유한용량 일정으로 출하일을 다시 계산합니다."}
         right={
           <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done="전체 일정을 다시 계산했습니다.">
             일정 다시 계산
@@ -54,13 +57,24 @@ function Production() {
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">
+            {simple && d.orders.some((o) => o.late) && (
+              // 간편 보기에서도 납기 위험은 접지 않는다
+              <Notice tone="bad" title={`납기 지연 위험 ${d.orders.filter((o) => o.late).length}건`}>
+                계획 출하일이 약속일보다 늦습니다.{" "}
+                <button type="button" className="font-semibold underline" onClick={() => revealTarget("prod-orders")} data-testid="prod-late-open">
+                  진행 주문 일정 열기
+                </button>
+              </Notice>
+            )}
             <PlanBuilder d={d} canPlan={canPlan} />
-            <div className="grid gap-5 @5xl/main:grid-cols-2">
+            <div className={cx("grid gap-5", !simple && "@5xl/main:grid-cols-2")}>
               <PlansCard d={d} canPlan={canPlan} />
               <FurnaceQueue d={d} canPlan={canPlan} />
             </div>
-            <LoadChart d={d} />
-            <OrdersCard d={d} onRush={(id) => router.replace(`/ax/production?rush=${id}`)} />
+            <Disclose label="전체 일정 · 공정 부하 보기" hint={`진행 주문 ${d.orders.length}건의 약속·계획 출하일 · 긴급 주문 영향 미리보기 · 공정별 부하`} testid="prod-more" reveals={["prod-orders"]}>
+              <LoadChart d={d} />
+              <OrdersCard d={d} onRush={(id) => router.replace(`/ax/production?rush=${id}`)} />
+            </Disclose>
           </div>
         )}
       </Q>

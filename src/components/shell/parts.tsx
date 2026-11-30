@@ -8,6 +8,7 @@ import { useSession } from "@/lib/client/session";
 import { THEMES } from "@/lib/theme/themes";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Button, ErrorBox, Field, Input, Tabs, cx } from "@/components/ui/ui";
+import { ViewToggle } from "@/components/view";
 
 export function BrandMark({ size = 30 }: { size?: number }) {
   return (
@@ -75,6 +76,11 @@ export function PrefsModal({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <Modal open={open} onClose={onClose} title="화면 설정" testid="prefs-modal">
       <div className="space-y-5">
+        <section data-testid="prefs-view">
+          <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">보기 방식</h3>
+          <ViewToggle />
+          <p className="mt-2 text-[0.74rem] text-ink-3">간편하게 보기는 지금 할 일과 핵심 숫자를 먼저 보여주고 나머지는 펼쳐서 봅니다. 기능·데이터·권한은 두 보기가 같습니다. 테마·글자 크기·PC/모바일 보기와는 따로 저장됩니다.</p>
+        </section>
         <section>
           <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">테마 (7종)</h3>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">

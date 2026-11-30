@@ -1,6 +1,6 @@
 import { asSystem } from "@/server/context";
 import { errorResponse, json } from "@/server/http";
-import { isDemo } from "@/server/mode";
+import { ephemeralDemoDb, isDemo } from "@/server/mode";
 import { ensureReady } from "@/server/ready";
 
 export const runtime = "nodejs";
@@ -16,7 +16,8 @@ export async function GET() {
         `select m.id, m.name, m.title, m.role, c.name as customer_name from members m join companies co on co.id = m.company_id left join customers c on c.id = m.customer_id where co.data_class = 'DEMO' and m.active order by case m.role when 'ceo' then 1 when 'office' then 2 when 'production' then 3 else 4 end, c.name`,
       ),
     );
-    return json({ accounts: rows.map((r) => ({ id: r.id, name: r.name, title: r.title, role: r.role, customerName: r.customer_name })) });
+    // temporaryDb: 공유 DB 없이 서버 메모리 임시 DB로 도는 데모 (화면에 정직하게 알림)
+    return json({ accounts: rows.map((r) => ({ id: r.id, name: r.name, title: r.title, role: r.role, customerName: r.customer_name })), temporaryDb: ephemeralDemoDb() });
   } catch (e) {
     return errorResponse(e);
   }

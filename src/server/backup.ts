@@ -57,12 +57,15 @@ export const BACKUP_TABLES = [
   "kpi_baselines",
   "import_batches",
   "file_access_log",
+  // 업무 이벤트를 실증에 반영했는지 기록 — 빠지면 복원 뒤 모든 이벤트를 다시 처리해 증거가 중복된다
+  "evidence_processed",
+  "ai_action_log",
   "audit_log",
 ] as const;
 
 const GENERATED: Record<string, string[]> = { companies: ["company_id"], customers: ["customer_id"] };
-const IDENTITY = new Set(["domain_events", "audit_log", "file_access_log"]);
-const ORDER_BY: Record<string, string> = { production_results: "recorded_at", inspections: "inspected_at", domain_events: "seq", audit_log: "seq", inventory_moves: "created_at" };
+const IDENTITY = new Set(["domain_events", "audit_log", "file_access_log", "ai_action_log"]);
+const ORDER_BY: Record<string, string> = { production_results: "recorded_at", inspections: "inspected_at", domain_events: "seq", audit_log: "seq", inventory_moves: "created_at", evidence_processed: "seq", ai_action_log: "seq" };
 
 function encode(v: unknown): unknown {
   if (v instanceof Date) return v.toISOString();
@@ -114,6 +117,8 @@ export function unpackBackup(buf: Uint8Array): BackupFile {
   }
   if (b.format !== "hanbyeol-glass-ax-backup" || b.version !== 1) throw new AppError("VALIDATION", "HANBYEOL GLASS AX 백업 파일이 아닙니다.");
   for (const t of BACKUP_TABLES) {
+    // 이전 버전 백업에는 나중에 생긴 표가 없을 수 있다 (표 자체가 없으면 건너뜀 · 있으면 반드시 일치)
+    if (!(t in b.tables) && b.counts[t] === undefined && b.sha256[t] === undefined) continue;
     const rows = b.tables[t] ?? [];
     if (rows.length !== b.counts[t]) throw new AppError("VALIDATION", `백업 행 수 불일치: ${t}`);
     if (createHash("sha256").update(JSON.stringify(rows)).digest("hex") !== b.sha256[t]) throw new AppError("VALIDATION", `백업 무결성 확인 실패: ${t} (파일이 수정되었거나 손상됨)`);
@@ -147,6 +152,8 @@ export async function restoreBackup(b: BackupFile): Promise<{ companyId: string;
     await tx.query(`insert into system_meta (key, value) values ('deployment_kind', $1) on conflict (key) do update set value = excluded.value`, [mode]);
     for (const t of BACKUP_TABLES) await insertAll(tx, t, b.tables[t] ?? []);
     for (const t of IDENTITY) await tx.query(`select setval(pg_get_serial_sequence('${t}', 'seq'), greatest((select coalesce(max(seq), 0) from ${t}), 1))`);
+    // 실증 반영 기록이 없는 이전 백업: 복원한 업무 이벤트는 이미 증거에 반영된 것으로 표시 (다시 처리해 증거가 중복되지 않게)
+    if (!("evidence_processed" in b.tables)) await tx.query(`insert into evidence_processed (company_id, seq, processed_at) select company_id, seq, now() - interval '1 day' from domain_events on conflict do nothing`);
   });
   resetModeCache();
   return { companyId: b.company.id, counts: b.counts };

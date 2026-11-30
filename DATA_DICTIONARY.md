@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 48개 · 열 642개 (마이그레이션 9개 적용 결과)
+표 49개 · 열 653개 (마이그레이션 10개 적용 결과)
 
 ### `companies`
 
@@ -97,6 +97,7 @@
 | `version` | integer |  | 1 |
 | `created_at` | timestamp with time zone |  | now() |
 | `updated_at` | timestamp with time zone |  | now() |
+| `ui_prefs` | jsonb |  | '{}'::jsonb |
 
 ### `counters`
 
@@ -864,6 +865,21 @@
 | `company_id` | text |  |  |
 | `seq` | bigint |  |  |
 | `processed_at` | timestamp with time zone |  | now() |
+
+### `ai_action_log`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `seq` | bigint |  |  |
+| `company_id` | text |  |  |
+| `member_id` | text | ✓ |  |
+| `actor_role` | text |  |  |
+| `action_id` | text |  |  |
+| `target_id` | text | ✓ |  |
+| `mode` | text |  |  |
+| `outcome` | text |  |  |
+| `data_class` | text |  | 'LIVE'::text |
+| `at` | timestamp with time zone |  | now() |
 
 ### `audit_log`
 

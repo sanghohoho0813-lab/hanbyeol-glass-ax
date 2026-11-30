@@ -9,6 +9,8 @@ import { Q } from "@/components/common";
 import { Steps } from "@/components/portal/Steps";
 import { PortalLink, usePortal } from "@/components/shell/PortalShell";
 import { Badge, Card, Empty, cx } from "@/components/ui/ui";
+import { Disclose } from "@/components/view";
+import { useView } from "@/lib/client/view";
 
 interface Home {
   customer: { id: string; name: string };
@@ -23,6 +25,7 @@ interface Home {
 export default function PortalHome() {
   const q = useQuery<Home>("portal.home", {});
   const { readOnly } = usePortal();
+  const { simple } = useView();
   return (
     <Q q={q} rows={8}>
       {(d) => {
@@ -36,7 +39,7 @@ export default function PortalHome() {
               <div className="min-w-0">
                 <h1 className="text-[1.6rem] font-extrabold tracking-tight">안녕하세요</h1>
                 <p className="mt-0.5 text-[0.84rem] text-ink-3" data-testid="portal-benefit">
-                  도면을 올리면 제작 가능 여부·견적·출하일 회신 예정 시각을 바로 받고, 생산·출하 진행을 전화 없이 확인합니다.
+                  {simple ? "견적 요청 · 도착한 견적 · 주문 진행을 여기서 바로 확인합니다." : "도면을 올리면 제작 가능 여부·견적·출하일 회신 예정 시각을 바로 받고, 생산·출하 진행을 전화 없이 확인합니다."}
                 </p>
               </div>
               {!readOnly && (
@@ -77,7 +80,7 @@ export default function PortalHome() {
                 </Card>
               ) : (
                 <div className="space-y-3">
-                  {active.map((o) => (
+                  {(simple ? active.slice(0, 2) : active).map((o) => (
                     <PortalLink key={o.id} href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -92,9 +95,16 @@ export default function PortalHome() {
                       <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />
                     </PortalLink>
                   ))}
+                  {simple && active.length > 2 && (
+                    <PortalLink href="/portal/history" className="hov press flex min-h-[48px] items-center justify-between rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3 text-[0.9rem] font-semibold" testid="portal-orders-all">
+                      진행 중 주문 전체 {active.length}건 보기 <ArrowRight size={16} aria-hidden />
+                    </PortalLink>
+                  )}
                 </div>
               )}
             </section>
+
+            <Disclose label="출하 · 보낸 견적 요청 보기" hint={`출하 예정·운송 중 ${d.shipments.length}건 · 답변 기다리는 요청 ${pending.length}건${declined.length ? ` · 제작 불가 회신 ${declined.length}건` : ""}`} testid="portal-more">
 
             {d.shipments.length > 0 && (
               <section aria-label="출하">
@@ -140,6 +150,7 @@ export default function PortalHome() {
                 </Card>
               </section>
             )}
+            </Disclose>
             {d.openInquiries > 0 && (
               <PortalLink href="/portal/inquiries" className={cx("hov block rounded-2xl border border-line bg-surface px-4 py-3 text-[0.86rem] font-semibold")}>
                 진행 중인 문의 {d.openInquiries}건 →

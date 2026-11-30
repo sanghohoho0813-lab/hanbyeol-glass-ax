@@ -138,9 +138,39 @@ test("데모 초기화: 바꾼 데이터가 처음 상태로 · 로그인 해제
   expect(c.status).toBe(200);
   expect(JSON.stringify((await api(page, "customer.list")).body)).toContain(name);
   await page.goto("/ax");
+  const before = (await context.cookies()).find((c) => c.name === "hb_session")?.value;
+  expect(before).toBeTruthy();
   await page.getByTestId("demo-reset").click();
   await page.getByTestId("demo-reset-confirm").click();
-  await page.waitForURL(/\/login$/);
-  await loginAs(page, "ceo");
+  // 초기화 → 기존 세션 모두 끊김 → 같은 쪽(내부 AX)의 같은 역할로 바로 다시 들어온다 (로그인 화면 없이 · 새 세션)
+  await expect.poll(async () => (await context.cookies()).find((c) => c.name === "hb_session")?.value, { timeout: 60_000 }).not.toBe(before);
+  await expect(page).toHaveURL(/\/ax$/);
+  await expect(page.getByTestId("sidebar")).toBeVisible({ timeout: 30_000 });
+  const old = await page.request.get("/api/auth/me", { headers: { cookie: `hb_session=${before}` } });
+  expect(((await old.json()) as { me: unknown }).me).toBeNull();
   expect(JSON.stringify((await api(page, "customer.list")).body)).not.toContain(name);
+});
+
+test("데모: 로그인 없이 AX 업무 화면 ↔ 거래처 포털 한 번에 전환 (실제 세션·서버 권한)", async ({ page, context }) => {
+  await prefs(context);
+  await page.goto("/");
+  await page.getByTestId("switch-ax").click();
+  await page.waitForURL(/\/ax$/);
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await expect(page.getByTestId("switch-ax")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("switch-portal").click();
+  await page.waitForURL(/\/portal$/);
+  await expect(page.getByTestId("portal-customer")).toBeVisible();
+  // 거래처 세션이면 내부 조회는 서버가 막는다
+  expect((await api(page, "rfq.list")).status).toBe(403);
+  // 마지막에 고른 내부 역할로 돌아간다
+  await page.getByTestId("persona-switch").click();
+  await page.getByTestId("persona-office").click();
+  await page.waitForURL(/\/ax$/);
+  await page.getByTestId("switch-portal").click();
+  await page.waitForURL(/\/portal$/);
+  await page.getByTestId("switch-ax").click();
+  await page.waitForURL(/\/ax$/);
+  const me = (await (await page.request.get("/api/auth/me")).json()) as { me: { role: string } };
+  expect(me.me.role).toBe("office");
 });

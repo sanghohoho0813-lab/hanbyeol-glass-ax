@@ -1,0 +1,148 @@
+"use client";
+/**
+ * 현재 위치 표시 (v5.1 §2.4)
+ * - PC: 상단에 `업무 그룹 › 현재 화면 › 상세 대상` 경로, 아래 큰 제목
+ * - Mobile: 상세 화면이면 뒤로가기(상위 목록 이름을 함께 알림) + 상세 제목 · 활성 하단 탭이 상위 영역을 보여준다
+ * - 상세 화면은 usePageCrumb("견적 Q-…")로 상세 대상 이름을 알려준다 (없으면 기본 이름)
+ */
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { ChevronLeft } from "lucide-react";
+import { cx } from "@/components/ui/ui";
+import { NAV, WHY_ITEM, isActive, type NavItem } from "./nav";
+
+interface Crumb {
+  group: string | null;
+  item: NavItem | null;
+  /** 상세 화면이면 기본 이름과 돌아갈 목록 */
+  detail: { label: string; back: { href: string; label: string } } | null;
+}
+
+/** 상세 화면 규칙 — 목록 주소 · 기본 상세 이름 */
+const DETAIL: { re: RegExp; label: string; back: { href: string; label: string } }[] = [
+  { re: /^\/ax\/quotes\/new$/, label: "새 견적 요청", back: { href: "/ax/quotes", label: "견적·수주" } },
+  { re: /^\/ax\/quotes\/[^/]+$/, label: "견적 상세", back: { href: "/ax/quotes", label: "견적·수주" } },
+  { re: /^\/ax\/orders\/[^/]+$/, label: "주문 상세", back: { href: "/ax/quotes?status=CONVERTED", label: "견적·수주" } },
+  { re: /^\/ax\/production\/plans\/[^/]+$/, label: "생산계획 상세", back: { href: "/ax/production", label: "생산계획" } },
+  { re: /^\/ax\/customers\/[^/]+$/, label: "거래처 상세", back: { href: "/ax/customers", label: "거래처" } },
+];
+
+export function crumbOf(path: string): Crumb {
+  let group: string | null = null;
+  let item: NavItem | null = null;
+  for (const g of NAV)
+    for (const i of g.items)
+      if (!item && isActive(i, path)) {
+        group = g.label;
+        item = i;
+      }
+  if (!item && path.startsWith("/ax/why")) {
+    group = "소개";
+    item = WHY_ITEM;
+  }
+  const d = DETAIL.find((x) => x.re.test(path));
+  return { group, item, detail: d ? { label: d.label, back: d.back } : null };
+}
+
+const Ctx = createContext<{ label: string | null; set: (v: string | null) => void }>({ label: null, set: () => {} });
+
+export function CrumbProvider({ children }: { children: ReactNode }) {
+  const [label, set] = useState<string | null>(null);
+  const path = usePathname();
+  // 다른 화면으로 가면 이전 상세 이름을 지운다
+  useEffect(() => set(null), [path]);
+  return <Ctx.Provider value={{ label, set }}>{children}</Ctx.Provider>;
+}
+
+/** 상세 화면이 자기 이름(예: 견적번호·거래처명)을 상단 경로에 알려준다 */
+export function usePageCrumb(label: string | null | undefined) {
+  const { set } = useContext(Ctx);
+  useEffect(() => {
+    if (label) set(label);
+    return () => set(null);
+  }, [label, set]);
+}
+
+/** AX 상단 바의 현재 위치 + 제목 (+ 상세 화면 뒤로가기) */
+export function HeaderTitle({ clock }: { clock?: ReactNode }) {
+  const path = usePathname();
+  const { label } = useContext(Ctx);
+  const c = crumbOf(path);
+  const title = c.detail ? (label ?? c.detail.label) : (c.item?.label ?? "HANBYEOL GLASS AX");
+  return (
+    <>
+      {c.detail && (
+        <Link href={c.detail.back.href} className="hov press -ml-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3]" aria-label={`${c.detail.back.label} 목록으로 돌아가기`} title={`${c.detail.back.label} 목록으로`} data-testid="header-back">
+          <ChevronLeft size={22} aria-hidden />
+        </Link>
+      )}
+      <div className="min-w-0 flex-1">
+        <nav aria-label="현재 위치" className="hidden lg:block" data-testid="breadcrumb">
+          <ol className="flex min-w-0 items-center gap-1 text-[0.7rem] font-semibold text-ink-3">
+            {c.group && (
+              <li className="shrink-0">
+                {c.group}
+                <span aria-hidden className="ml-1">
+                  ›
+                </span>
+              </li>
+            )}
+            {c.item && (
+              <li className="min-w-0 truncate">
+                {c.detail ? (
+                  <Link href={c.detail.back.href} className="hov rounded hover:text-ink hover:underline">
+                    {c.item.label}
+                  </Link>
+                ) : (
+                  <span aria-current="page">{c.item.label}</span>
+                )}
+                {c.detail && (
+                  <span aria-hidden className="ml-1">
+                    ›
+                  </span>
+                )}
+              </li>
+            )}
+            {c.detail && (
+              <li className="min-w-0 truncate" aria-current="page">
+                {title}
+              </li>
+            )}
+          </ol>
+        </nav>
+        <p className={cx("truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]")} data-testid="page-title">
+          {title}
+        </p>
+        {clock}
+      </div>
+    </>
+  );
+}
+
+/** 거래처 포털 상세 화면 위의 경로 · 뒤로가기 (포털은 상단 메뉴가 현재 영역을 이미 보여준다) */
+const PORTAL_DETAIL: { re: RegExp; label: string; back: { href: string; label: string } }[] = [
+  { re: /^\/portal\/orders\/[^/]+$/, label: "주문 진행 상세", back: { href: "/portal/history", label: "거래 내역" } },
+  { re: /^\/portal\/rfq\/[^/]+$/, label: "견적 요청 상세", back: { href: "/portal/history", label: "거래 내역" } },
+];
+
+export function PortalCrumb({ href }: { href: (p: string) => string }) {
+  const path = usePathname();
+  const d = PORTAL_DETAIL.find((x) => x.re.test(path));
+  if (!d) return null;
+  return (
+    <nav aria-label="현재 위치" className="mb-2" data-testid="portal-breadcrumb">
+      <ol className="flex min-w-0 flex-wrap items-center gap-1 text-[0.78rem] font-semibold text-ink-3">
+        <li>
+          <Link href={href(d.back.href)} className="hov press -ml-1.5 inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-1.5 hover:text-ink" data-testid="portal-back">
+            <ChevronLeft size={17} aria-hidden /> {d.back.label}
+          </Link>
+        </li>
+        <li aria-hidden>›</li>
+        <li aria-current="page" className="text-ink-2">
+          {d.label}
+        </li>
+      </ol>
+    </nav>
+  );
+}

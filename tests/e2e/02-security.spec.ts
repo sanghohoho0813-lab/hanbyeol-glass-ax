@@ -6,11 +6,21 @@ import { BASE, api, cmd, loginAs, prefs } from "./helpers";
 
 test.beforeEach(async ({ context }) => prefs(context));
 
-test("로그인 없이 조회·명령 불가", async ({ page }) => {
+test("로그인 없이 조회·명령 불가 (서버) · 데모 화면은 데모 계정으로만 자동 입장 · 직접 로그아웃하면 다시 들어가지 않음", async ({ page }) => {
   const r = await page.request.post("/api/query", { data: { name: "rfq.list", args: {} }, headers: { origin: BASE } });
   expect(r.status()).toBe(401);
+  const c = await page.request.post("/api/commands", { data: { name: "customer.create", args: { name: "x" } }, headers: { origin: BASE } });
+  expect(c.status()).toBe(401);
+  // 데모 배포: 로그인 화면 없이 /ax → 데모 대표 계정 세션이 실제로 만들어진다 (서버 권한은 그대로)
   await page.goto("/ax");
+  await expect(page.getByTestId("sidebar")).toBeVisible({ timeout: 30_000 });
+  const me = (await (await page.request.get("/api/auth/me")).json()) as { me: { role: string } | null; mode: string };
+  expect(me.mode).toBe("demo");
+  expect(me.me?.role).toBe("ceo");
+  await page.getByTestId("logout").click();
   await page.waitForURL(/\/login/);
+  await page.waitForTimeout(800);
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("다른 사이트에서 보낸 쓰기 요청 차단", async ({ page }) => {

@@ -4,30 +4,26 @@
  * 운영(live) 배포에서는 렌더되지 않고, 서버의 데모 API도 404를 돌려준다.
  */
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ChevronDown, Play, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Building2, ChevronDown, LayoutDashboard, Play, Presentation, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import { call } from "@/lib/client/api";
-import { invalidateAll } from "@/lib/client/data";
+import { demoAccounts, demoLogin, pickDemo, type DemoSide } from "@/lib/client/demo";
 import { broadcastSession, useSession } from "@/lib/client/session";
 import { ROLE_LABEL, type Role } from "@/lib/shared/roles";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Button, cx } from "@/components/ui/ui";
 
-interface Account {
-  id: string;
-  name: string;
-  title: string;
-  role: Role;
-  customerName: string | null;
-}
+type Account = import("@/lib/client/demo").DemoAccount;
 
 export const homeOf = (role: Role | undefined) => (role === "customer" ? "/portal" : "/ax");
 
 export function DemoBar() {
   const { me, reload } = useSession();
   const router = useRouter();
+  const path = usePathname();
   const toast = useToast();
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [temporaryDb, setTemporaryDb] = useState(false);
   const [open, setOpen] = useState(false);
   const [reset, setReset] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,8 +31,11 @@ export function DemoBar() {
   const menu = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    call<{ accounts: Account[] }>("/api/demo/accounts")
-      .then((r) => setAccounts(r.accounts))
+    demoAccounts()
+      .then((r) => {
+        setAccounts(r.accounts);
+        setTemporaryDb(r.temporaryDb);
+      })
       .catch(() => setAccounts([]));
   }, [me?.id]);
 
@@ -69,10 +68,7 @@ export function DemoBar() {
   async function loginAs(a: Account) {
     setBusy(a.id);
     try {
-      await call("/api/demo/login", { json: { memberId: a.id } });
-      invalidateAll();
-      await reload();
-      broadcastSession();
+      await demoLogin(a, reload);
       setOpen(false);
       router.push(homeOf(a.role));
       toast("ok", `${a.customerName ?? "한별강화"} · ${a.name} (${ROLE_LABEL[a.role]})로 전환했습니다.`);
@@ -81,6 +77,16 @@ export function DemoBar() {
     } finally {
       setBusy(null);
     }
+  }
+
+  /** 한 번에 AX 업무 화면 ↔ 거래처 포털 (로그인 화면 없이 — 마지막에 고른 역할·거래처로) */
+  const side: DemoSide | null = path.startsWith("/ax") ? "internal" : path.startsWith("/portal") && me?.role !== "ceo" && me?.role !== "office" && me?.role !== "production" ? "customer" : null;
+  async function go(to: DemoSide) {
+    const mine = me && (to === "customer" ? me.role === "customer" : me.role !== "customer");
+    if (mine) return router.push(to === "customer" ? "/portal" : "/ax");
+    const a = pickDemo(accounts.length ? accounts : (await demoAccounts().catch(() => ({ accounts: [] as Account[] }))).accounts, to);
+    if (!a) return toast("bad", "데모 계정을 불러오지 못했습니다. 잠시 후 다시 눌러주세요.");
+    await loginAs(a);
   }
 
   async function doReset() {
@@ -94,8 +100,8 @@ export function DemoBar() {
       } catch {
         // 저장소를 못 쓰는 브라우저 — 무시
       }
-      // 모든 화면 캐시·로그인 상태를 깨끗하게: 로그인 화면으로 새로 연다
-      window.location.assign("/login");
+      // 모든 화면 캐시·로그인 상태를 깨끗하게 새로 연다 — 데모는 같은 쪽(내부/거래처)의 같은 역할로 바로 다시 들어간다
+      window.location.assign(path.startsWith("/portal") ? "/portal" : "/ax");
     } catch (e) {
       toast("bad", (e as Error).message);
     } finally {
@@ -115,15 +121,27 @@ export function DemoBar() {
           </span>
           <span className="hidden min-w-0 flex-1 truncate text-[#aab2bd] xl:inline">실제 ㈜한별강화의 실적·시설·거래처가 아닙니다 · 제조조건·원가는 수정 가능한 가설 설정값</span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            <div role="group" aria-label="화면 전환 (로그인 없이)" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-white/10 p-0.5" data-testid="demo-switch">
+              <button type="button" onClick={() => void go("internal")} disabled={!!busy} aria-pressed={side === "internal"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "internal" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-ax" title="한별강화 내부 AX 업무 화면 (마지막에 고른 역할, 처음엔 대표)">
+                <LayoutDashboard size={14} aria-hidden /> AX<span className="hidden md:inline"> 업무 화면</span>
+              </button>
+              <button type="button" onClick={() => void go("customer")} disabled={!!busy} aria-pressed={side === "customer"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "customer" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-portal" title="거래처가 쓰는 B2B 포털 (마지막에 고른 거래처, 처음엔 첫 거래처)">
+                <Building2 size={14} aria-hidden /> 거래처<span className="hidden md:inline"> 포털</span>
+              </button>
+            </div>
             <div className="relative" ref={menu}>
               <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18" data-testid="persona-switch">
                 <UserRound size={15} aria-hidden />
-                <span className="max-w-[7.5rem] truncate lg:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
+                <span className="hidden max-w-[7.5rem] truncate sm:inline lg:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
+                <span className="sr-only sm:hidden">{me ? `${me.name} · ${ROLE_LABEL[me.role]} (역할 바꾸기)` : "역할 선택"}</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
               {open && (
                 <div role="menu" className="sheet-in absolute right-0 top-10 z-50 w-[min(92vw,320px)] overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-2xl">
-                  <p className="border-b border-line px-4 py-2.5 text-[0.74rem] text-ink-3">역할을 고르면 실제 로그인 세션으로 바뀝니다. 권한은 서버·DB에서 확인합니다.</p>
+                  <p className="border-b border-line px-4 py-2.5 text-[0.74rem] text-ink-3">
+                    역할을 고르면 로그인 화면 없이 실제 세션으로 바뀝니다. 권한은 서버·DB에서 확인합니다.
+                    {temporaryDb && <span className="mt-1 block font-semibold text-warn">이 데모 서버는 공유 DB 없이 서버 메모리 임시 DB로 동작합니다. 한동안 쓰지 않으면 처음 데모 상태로 돌아갈 수 있습니다.</span>}
+                  </p>
                   <MenuGroup title="㈜한별강화 내부" items={internal} me={me?.id} busy={busy} onPick={loginAs} />
                   <MenuGroup title="거래처 (B2B 포털)" items={customers} me={me?.id} busy={busy} onPick={loginAs} />
                 </div>
@@ -160,7 +178,7 @@ export function DemoBar() {
         }
       >
         <p className="text-[0.9rem] text-ink-2">데모 시연 중 만든 견적·주문·생산 기록을 모두 지우고, 같은 시나리오(가상 거래처 5곳 · 진행 중 주문 · 오늘 들어온 견적 요청 3건)로 다시 만듭니다.</p>
-        <p className="mt-2 text-[0.8rem] text-ink-3">데모 DB에서만 동작합니다. 운영 DB에는 이 기능이 없습니다. 로그인도 해제됩니다.</p>
+        <p className="mt-2 text-[0.8rem] text-ink-3">데모 DB에서만 동작합니다. 운영 DB에는 이 기능이 없습니다. 기존 로그인 세션은 모두 끊기고, 지금 보던 쪽(내부 AX / 거래처 포털)의 같은 역할로 다시 들어갑니다.</p>
       </Modal>
     </>
   );

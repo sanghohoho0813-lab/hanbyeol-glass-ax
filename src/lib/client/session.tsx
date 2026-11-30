@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { call } from "./api";
 import { invalidateAll } from "./data";
+import { getPrefs, setPrefs, type ViewDensity } from "./prefs";
 
 export type Role = "ceo" | "office" | "production" | "customer";
 export interface Me {
@@ -32,11 +33,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const r = await call<{ me: Me | null; mode: "demo" | "live"; setupDone: boolean }>("/api/auth/me");
       setS({ ...r, ready: true, error: null });
+      if (r.me) {
+        // 어떤 방법으로든 다시 로그인했으면 '직접 로그아웃함' 표시를 지운다 (데모 자동 입장 다시 허용)
+        try {
+          sessionStorage.removeItem("hb-demo-out");
+        } catch {
+          // 무시
+        }
+      }
+      // 운영: 계정에 저장된 보기 방식(기본/간편)을 이 기기에도 적용 — 데모는 브라우저 설정만
+      if (r.me && r.mode === "live") {
+        try {
+          const p = await call<{ prefs: { view?: ViewDensity } }>("/api/auth/prefs");
+          // 계정에 저장된 값이 없으면 기본 보기 — 같은 브라우저를 쓰던 다른 사용자의 선택을 이어받지 않는다
+          const v: ViewDensity = p.prefs.view === "simple" ? "simple" : "standard";
+          if (v !== getPrefs().view) setPrefs({ view: v });
+        } catch {
+          // 설정을 못 읽어도 업무는 계속 (현재 기기 설정 사용)
+        }
+      }
     } catch (e) {
       setS((x) => ({ ...x, ready: true, error: (e as Error).message }));
     }
   }, []);
   const logout = useCallback(async () => {
+    // 데모: 직접 로그아웃하면 자동 입장(데모 계정)으로 다시 들어가지 않게 — 로그인 화면에서 고르면 다시 풀린다
+    try {
+      sessionStorage.setItem("hb-demo-out", "1");
+    } catch {
+      // 무시
+    }
     await call("/api/auth/logout", { json: {} }).catch(() => {});
     invalidateAll();
     await reload();

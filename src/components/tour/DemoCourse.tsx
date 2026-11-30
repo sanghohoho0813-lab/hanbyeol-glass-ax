@@ -8,6 +8,7 @@
  * - 진행 상황은 이 브라우저 탭에 저장되어 새로고침·역할 전환 후에도 이어진다
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { revealTarget } from "@/components/view";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Play, Timer, X } from "lucide-react";
@@ -164,6 +165,7 @@ export function DemoCourse() {
     const t0 = Date.now();
     const find = () => {
       if (!alive) return;
+      revealTarget(target);
       const el = document.querySelector<HTMLElement>(`[data-tour="${target}"], [data-testid="${target}"]`);
       if (el && el.offsetParent !== null) {
         el.scrollIntoView({ block: "center", behavior: "smooth" });
