@@ -1,7 +1,7 @@
 # PROJECT_STATE — 지금 상태 (2026-11-30)
 
 ## 한 줄
-**PILOT READY (code/local · 조건부)** — v5.0 기준 단계 표기. 업무 전 과정이 격리 DB(PGlite·실제 Postgres 16)와 실제 화면으로 검증되었고, 독립 검토 3건(보안·데이터 정합성·정직성)에서 나온 P0·P1은 모두 고치고 재발 방지 시험을 넣었습니다. **LIVE VERIFIED 아님**: Supabase·Vercel 실배포, 한별강화 실제 데이터·계정·기기 검증은 하지 않았습니다(승인 필요).
+**PILOT READY (code/local · 조건부) + 데모 배포 동작 확인** — v5.1 적용(2026-11-30): 로그인 없는 AX↔포털 전환·판매 품목 우선 포털·간편 보기·규칙 기반 AI 버튼 6개·서체·편측 테두리 금지. 2차 독립 검토(보안 P0·P1 0 / 정직성·사용성 P1 5건 → 모두 수정). 아래는 v5.0 기준 단계 표기. 업무 전 과정이 격리 DB(PGlite·실제 Postgres 16)와 실제 화면으로 검증되었고, 독립 검토 3건(보안·데이터 정합성·정직성)에서 나온 P0·P1은 모두 고치고 재발 방지 시험을 넣었습니다. **LIVE VERIFIED 아님**: Supabase·Vercel 실배포, 한별강화 실제 데이터·계정·기기 검증은 하지 않았습니다(승인 필요).
 
 조건: ① 제조조건·원가·원판 단가를 공장 기준으로 확정(W1~2) ② 운영 배포 후 연기 시험·E2E 통과 ③ 파일럿 조건 합의.
 
@@ -26,6 +26,8 @@
 | Q15 편측 강조 테두리 금지 (lint 규칙 8 + 7테마×두 보기 화면 검사) | ✅ | `scripts/lint.mjs` · `08-v51` |
 | Q16 AI 버튼 6개 (규칙 기반 · 권한·누출·입력별 결과 시험) | ✅ | AI_ACTION_REGISTRY · `ai.test.ts` · `08-v51` |
 | Q17 영구 자율 절차 문서 (CLAUDE.md · PROJECT_MASTER_PLAN · BACKLOG) | ✅ | 저장소 루트 |
+| 2차 독립 검토 반영 (보안 P2 6 · 정직성·사용성 P1 5 · P2 9) | ✅ | QA_REPORT §3 · `ai.test.ts` · `ephemeralDemo.test.ts` |
+| 최종 회귀 | ✅ | 단위+통합 283/283 · 실제 Postgres 192/193(skip 1 의도) · E2E 데모 44/44 · E2E 운영 1/1 · 배포 사이트 수동 확인 |
 
 ## 브랜치 · 실행
 
@@ -72,8 +74,9 @@
 - 실제 Postgres: 로컬 16.15 · CI 서비스 컨테이너 16 (둘 다 시험용 빈 DB)
 
 ## 남은 P0 / P1 / P2
-- P0: 0 · P1: 0 (독립 검토에서 나온 것은 모두 수정 + `tests/integration/redteam.test.ts`)
-- P2: [RECOMMENDATIONS.md](RECOMMENDATIONS.md) §6 (9건 · 이유와 대안 포함)
+- P0: 0 · P1: 0 (1·2차 독립 검토에서 나온 것은 모두 수정 + `redteam.test.ts` · `ai.test.ts` · `ephemeralDemo.test.ts`)
+- P2: [RECOMMENDATIONS.md](RECOMMENDATIONS.md) §6 (1차 9건 + 2차 2건: 공개 데모 서명 키 · 데모 초기화 틈)
+- 알려진 운영 제약: 배포 데모는 임시 메모리 DB — 새 서버 첫 입장 약 20~36초 · 서버마다 저장 데이터 분리 가능 (BACKLOG B-01)
 
 ## 바로 다음 할 일 (순서 — 자세히는 BACKLOG.md)
 1. 한별강화 현장 확인 반나절 — [RECOMMENDATIONS.md](RECOMMENDATIONS.md) 질문 15개 · 파일럿 조건 합의
