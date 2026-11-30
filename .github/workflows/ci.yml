@@ -25,7 +25,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node scripts/qa-run.mjs typecheck npx tsc --noEmit
+      - run: node scripts/qa-run.mjs --no-count typecheck npx tsc --noEmit
       - run: node scripts/qa-run.mjs lint node scripts/lint.mjs
       - run: node scripts/qa-run.mjs unit-integration npx vitest run
       - run: npm run build
