@@ -3,13 +3,14 @@
  * 내부 Business AX Shell
  * - PC: 그룹별 사이드바(운영·AX·고객·관리) + 상단 바(실시간 시계·데이터 구분·기기 보기·고객 화면 미리보기·화면 설정)
  * - PC+Mobile 보기에서는 좁아진 PC 화면에 맞춰 사이드바를 아이콘 레일로 줄인다
- * - Mobile(실제 390px 포함): 상단 바 + 하단 탭 + 전체 메뉴 서랍
+ * - Mobile(실제 390px 포함): 상단 바(둘째 줄: 현재 위치 · 날짜·요일·시계) + 하단 탭 + 왼쪽 전체 메뉴 서랍
+ *   상단 ☰ 과 하단 '전체'는 같은 왼쪽 서랍을 연다 (v5.2 Q21 · 아래에서 올라오는 시트 아님) — PC 사이드바와 같은 그룹·순서·권한·현재 위치
  * - 왼쪽 아래: 로그인 사용자 · 로그아웃 · 개발사 표시(미래에이아이랩)
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Eye, LayoutGrid, LogOut, Menu } from "lucide-react";
+import { Eye, LayoutGrid, LogOut, Menu, Palette } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { DemoEnterNotice, useDemoAutoEnter } from "@/lib/client/demo";
@@ -18,8 +19,8 @@ import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
 import { Drawer, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
-import { CrumbProvider, HeaderTitle } from "./crumb";
-import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, Watermark } from "./parts";
+import { CrumbProvider, HeaderTitle, MobileCrumb, useCurrentPlace } from "./crumb";
+import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, Watermark } from "./parts";
 import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, type NavItem } from "./nav";
 
 interface ShellData {
@@ -35,8 +36,9 @@ export function AxShell({ children }: { children: ReactNode }) {
   const { me, mode, ready, logout } = useSession();
   const router = useRouter();
   const path = usePathname();
-  const { compact } = useDevice();
+  const { compact, render } = useDevice();
   const [drawer, setDrawer] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const shell = useQuery<ShellData>(me && me.role !== "customer" ? "ax.shell" : null, {}, { poll: 45_000 });
   // 데모: 로그인 화면 없이 바로 내부 데모 계정(마지막에 고른 역할, 없으면 대표)으로 들어간다 · 운영은 로그인 화면
   const auto = useDemoAutoEnter("internal");
@@ -123,17 +125,23 @@ export function AxShell({ children }: { children: ReactNode }) {
         {/* 상단 바 */}
         <header className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
           <div className="flex min-h-14 items-center gap-2 px-3 py-1 sm:px-5 lg:min-h-16">
-            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴" data-testid="menu-open">
-              <Menu size={22} />
+            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
+              <Menu size={22} aria-hidden />
             </button>
-            <HeaderTitle clock={<LiveClock className={cx("block text-[0.72rem] text-ink-3", !compact && "xl:hidden")} />} />
+            <HeaderTitle clock={<LiveClock className={cx("hidden text-[0.72rem] text-ink-3 lg:block", !compact && "xl:hidden")} />} />
             {!compact && <LiveClock className="hidden shrink-0 text-[0.8rem] text-ink-3 xl:block" />}
             <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
             {/* 상단 바는 짧은 이름(기본·간편) — 전체 이름은 메뉴 서랍·화면 설정에 */}
             <ViewToggle compact className="hidden sm:block" />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
-            {mode !== "demo" && <DeviceSwitch className="hidden lg:inline-flex" />}
+            {/* 운영: 넓은 PC 상단 바에서 바로 · 그 밖의 폭은 화면 설정과 기기 미리보기 도구 막대에서 (기능은 같음) */}
+            {mode !== "demo" && render === "native" && <DeviceSwitch className="hidden xl:inline-flex" />}
             <PrefsButton />
+          </div>
+          {/* 모바일 둘째 줄: 현재 위치 + 날짜·요일·시계 (메뉴를 열지 않아도 항상 보임) */}
+          <div className="flex h-8 items-center justify-between gap-3 border-t border-line/70 px-3 sm:px-5 lg:hidden" data-testid="header-sub">
+            <MobileCrumb />
+            <LiveClock className="shrink-0 text-[0.74rem] text-ink-3" />
           </div>
           {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT") && (
             <div className="border-t border-line bg-warn-soft/60 px-3 py-1 text-[0.72rem] text-warn sm:px-5">
@@ -177,7 +185,7 @@ export function AxShell({ children }: { children: ReactNode }) {
             );
           })}
           <li>
-            <button type="button" onClick={() => setDrawer(true)} className="press flex h-14 w-full flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold text-ink-3">
+            <button type="button" onClick={() => setDrawer(true)} className="press flex h-14 w-full flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold text-ink-3" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open-bottom">
               <LayoutGrid size={21} aria-hidden />
               전체
             </button>
@@ -187,11 +195,31 @@ export function AxShell({ children }: { children: ReactNode }) {
 
       <Drawer open={drawer} onClose={() => setDrawer(false)} title="전체 메뉴" side="left" testid="menu-drawer">
         <div className="flex min-h-full flex-col">
+          <div className="border-b border-line px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eef0f3] text-[0.84rem] font-bold text-ink-2" aria-hidden>
+                {me.name.slice(0, 1)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[0.86rem] font-bold">{me.name}</p>
+                <p className="truncate text-[0.72rem] text-ink-3">
+                  {ROLE_LABEL[me.role]} · {shell.data?.company.name ?? "㈜한별강화"}
+                </p>
+              </div>
+            </div>
+            <DrawerPlace />
+          </div>
           <div className="border-b border-line px-4 py-3" data-testid="drawer-view">
             <p className="mb-1.5 text-[0.7rem] font-bold text-ink-3">보기 방식</p>
             <ViewToggle />
+            <button type="button" onClick={() => (setDrawer(false), setPrefsOpen(true))} className="hov press mt-2 inline-flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-line px-3 text-[0.84rem] font-semibold text-ink-2 hover:bg-surface-2" data-testid="drawer-prefs">
+              <Palette size={17} aria-hidden className="shrink-0" />
+                <span className="flex min-w-0 flex-col items-start py-1.5 text-left leading-tight">
+                  화면 설정<span className="truncate text-[0.7rem] font-normal text-ink-3">기기 보기·테마·글자 크기·도움말</span>
+                </span>
+            </button>
           </div>
-          <div className="flex-1 px-3 py-3">
+          <nav className="flex-1 px-3 py-3" aria-label="전체 메뉴" data-testid="drawer-nav">
             {groups.map((g) => (
               <div key={g.id} className="mb-3">
                 <p className="px-2 pb-1 text-[0.7rem] font-bold text-ink-3">{g.label}</p>
@@ -200,29 +228,44 @@ export function AxShell({ children }: { children: ReactNode }) {
                 ))}
               </div>
             ))}
-            <MobileLink item={WHY_ITEM} group="sys" active={path.startsWith("/ax/why")} onGo={() => setDrawer(false)} />
-          </div>
-          <div className="border-t border-line px-4 py-3">
-            <p className="text-[0.86rem] font-bold">{me.name}</p>
-            <p className="text-[0.74rem] text-ink-3">
-              {ROLE_LABEL[me.role]} · {me.email}
-            </p>
-            <div className="mt-2 flex gap-2">
-              <PrefsButton label className="border border-line" />
-              <Button size="sm" variant="secondary" icon={<LogOut size={15} />} onClick={() => void logout().then(() => router.replace("/login"))}>
-                로그아웃
-              </Button>
+            <div className="mt-2 border-t border-line pt-3">
+              <MobileLink item={WHY_ITEM} group="sys" active={path.startsWith("/ax/why")} onGo={() => setDrawer(false)} />
             </div>
+            {(me.role === "ceo" || me.role === "office") && (
+              <button type="button" onClick={() => (setDrawer(false), setTimeout(() => window.dispatchEvent(new Event("hb:customer-preview")), 60))} className="hov press flex h-12 w-full items-center gap-3 rounded-xl px-2 text-left text-[0.92rem] font-semibold text-ink-2 hover:bg-[#f2f4f7]" data-testid="drawer-preview">
+                <span className="gicon" data-g="growth">
+                  <Eye size={17} aria-hidden />
+                </span>
+                고객 화면 미리보기
+              </button>
+            )}
+          </nav>
+          <div className="border-t border-line px-4 py-3">
+            <Button size="sm" variant="secondary" icon={<LogOut size={15} />} onClick={() => void logout().then(() => router.replace("/login"))} data-testid="drawer-logout">
+              로그아웃
+            </Button>
             <p className="mt-3 text-[0.66rem] text-ink-3">
               Developed by <b>미래에이아이랩</b>
             </p>
           </div>
         </div>
       </Drawer>
+      <PrefsModal open={prefsOpen} onClose={() => setPrefsOpen(false)} />
 
       <ForcePasswordChange />
     </div>
     </CrumbProvider>
+  );
+}
+
+/** 서랍 맨 위: 지금 보고 있는 화면 */
+function DrawerPlace() {
+  const place = useCurrentPlace();
+  if (!place) return null;
+  return (
+    <p className="mt-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[0.74rem] text-ink-2" data-testid="drawer-place">
+      <span className="font-bold text-ink-3">현재 위치</span> {place}
+    </p>
   );
 }
 
@@ -267,6 +310,12 @@ function PreviewButton({ compact }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
+  // 상단 버튼이 없는 좁은 화면에서는 전체 메뉴·화면 설정에서 연다 (같은 기능)
+  useEffect(() => {
+    const on = () => setOpen(true);
+    window.addEventListener("hb:customer-preview", on);
+    return () => window.removeEventListener("hb:customer-preview", on);
+  }, []);
   const opts = useQuery<{ customers: { id: string; name: string; segment: string; status: string }[] }>(open ? "form.options" : null, {});
   const list = (opts.data?.customers ?? []).filter((c) => !q || c.name.includes(q));
   return (

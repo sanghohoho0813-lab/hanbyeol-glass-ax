@@ -36,6 +36,18 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   await expect(page.getByTestId("present-overlay")).toHaveCount(0);
   await expect(page.getByTestId("course-start")).toHaveCount(0);
   await expect(page.getByTestId("device-dual")).toBeVisible();
+  // v5.2: 운영에서도 상단 시계(실제 시각 · DEMO 고정 문자 없음) · 기기 보기를 바꾼 뒤 데모 바 없이도 도구 막대로 복귀
+  const clock = page.locator('[data-testid="live-clock"]:visible').first();
+  await expect(clock).toBeVisible();
+  expect((await clock.innerText()).replace(/\s+/g, " ").trim()).toMatch(/^\d{4}\.\d{2}\.\d{2} \([월화수목금토일]\) \d{2}:\d{2}:\d{2}$/);
+  await page.getByTestId("device-mobile").click();
+  await expect(page.getByTestId("device-frame")).toBeVisible();
+  await expect(page.getByTestId("stage-toolbar")).toBeVisible();
+  await page.getByTestId("stage-device-dual").click();
+  await expect(page.getByTestId("dual-view")).toBeVisible();
+  await page.getByTestId("stage-device-auto").click();
+  await expect(page.getByTestId("device-frame")).toHaveCount(0);
+  await expect(page.getByTestId("sidebar")).toBeVisible();
 
   // 두 번째 최초 설정은 거부
   const again = await page.request.post("/api/setup", { data: { companyName: "x", ceoName: "x", email: "x@x.x", password: "Passw0rd1", setupCode: "e2e-setup-code-123" }, headers: { origin: BASE } });

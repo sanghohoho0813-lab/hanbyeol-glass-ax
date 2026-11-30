@@ -96,7 +96,7 @@ export function Drawer({ open, onClose, title, children, side = "right", testid 
   return createPortal(
     <div className="fixed inset-0 z-[55]" data-testid={testid ?? "drawer"}>
       <div className="fade absolute inset-0 bg-[#0b0f14]/40" onClick={onClose} aria-hidden data-testid="drawer-backdrop" />
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} className={cx("drawer-in absolute top-0 flex h-full w-[min(86vw,340px)] flex-col bg-surface shadow-2xl", side === "right" ? "right-0" : "left-0")}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} className={cx("drawer-in absolute top-0 flex h-full w-[min(88vw,340px)] flex-col bg-surface shadow-2xl", side === "right" ? "right-0" : "left-0")} data-side={side}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 className="text-[1rem] font-bold">{title}</h2>
           <button type="button" onClick={onClose} className="hov press rounded-lg p-1.5 text-ink-3 hover:bg-[#eef0f3]" aria-label="닫기">

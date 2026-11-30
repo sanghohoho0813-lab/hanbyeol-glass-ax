@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULT_THEME, type ThemeId } from "@/lib/theme/themes";
 
-export type DeviceView = "pc" | "mobile" | "dual";
+/** 실제 기기에 맞게(auto) · PC · 모바일 · PC+모바일 — 표시 방식은 src/lib/shared/deviceViews.ts resolveRender */
+export type DeviceView = "auto" | "pc" | "mobile" | "dual";
 /** v5.1 보기 방식: 기본 보기 / 간편하게 보기 — 테마·글자 크기·기기 보기·역할과 독립 */
 export type ViewDensity = "standard" | "simple";
 export interface Prefs {
@@ -16,19 +17,20 @@ export interface Prefs {
 }
 
 const KEY = "hb.prefs.v1";
-const DEFAULTS: Prefs = { view: "standard", theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: "pc", tourDone: false };
+const DEFAULTS: Prefs = { view: "standard", theme: DEFAULT_THEME, font: "m", motion: "auto", deviceView: "auto", tourDone: false };
 
 /**
- * PC · Mobile · PC+Mobile 선택은 이 탭에서만 기억한다 (새로고침·화면 이동은 유지)
- * 링크를 새로 열면 항상 PC 화면부터 — 예전에 고른 모바일 보기가 다음 방문에 그대로 뜨지 않게 (대표 피드백)
+ * 기기 보기 선택은 이 탭에서만 기억한다 (새로고침·화면 이동은 유지)
+ * 링크를 새로 열면 항상 '실제 기기에 맞게' — PC에서는 PC 화면, 휴대폰에서는 모바일 화면 (대표 피드백: 링크를 열면 PC 화면)
+ * 같은 탭 안의 미리보기 iframe도 같은 저장소를 읽지만, 바꾸기는 부모 화면에 요청한다 (DeviceStage)
  */
 const DEVICE_KEY = "hb.device.v1";
 function readDevice(): DeviceView {
   try {
     const v = sessionStorage.getItem(DEVICE_KEY);
-    return v === "mobile" || v === "dual" || v === "pc" ? v : "pc";
+    return v === "mobile" || v === "dual" || v === "pc" || v === "auto" ? v : "auto";
   } catch {
-    return "pc";
+    return "auto";
   }
 }
 let state: Prefs = DEFAULTS;
@@ -78,6 +80,11 @@ export function apply() {
   h.dataset.view = state.view;
   if (state.motion === "auto") delete h.dataset.motion;
   else h.dataset.motion = state.motion;
+}
+
+/** 이 탭의 기기 보기 선택 (미리보기 iframe 안에서 부모의 선택을 읽을 때) */
+export function readDeviceView(): DeviceView {
+  return typeof window === "undefined" ? "auto" : readDevice();
 }
 
 export function getPrefs(): Prefs {

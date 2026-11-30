@@ -2,19 +2,21 @@
 /**
  * 거래처 포털 Shell — 거래처 계정 전용. 내부 직원은 ?as=거래처ID 로 '고객 화면 미리보기'(읽기 전용, 서버가 그 거래처 권한·RLS로 조회)만 가능.
  * 주소에 미리보기 대상이 들어 있어 PC ↔ 모바일 미리보기(iframe)도 같은 거래처 화면을 본다.
+ * v5.2: 상단 둘째 줄에 현재 위치 + 날짜·요일·시계(모든 폭) · 모바일 ☰ 과 하단 '전체'는 같은 왼쪽 메뉴(PC 상단 메뉴와 같은 순서)
  */
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
-import { Eye, History, Home, LogOut, MessageSquare, Plus, UserRound, X } from "lucide-react";
+import { Eye, History, Home, LayoutGrid, LogOut, Menu, MessageSquare, Palette, Plus, UserRound, X } from "lucide-react";
 import { setPreviewCustomer, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { DemoEnterNotice, useDemoAutoEnter } from "@/lib/client/demo";
-import { DeviceSwitch } from "@/components/device/DeviceStage";
+import { DeviceSwitch, useDevice } from "@/components/device/DeviceStage";
+import { Drawer } from "@/components/ui/overlay";
 import { Badge, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
-import { PortalCrumb } from "./crumb";
-import { Brand, ForcePasswordChange, OfflineBanner, PrefsButton } from "./parts";
+import { PortalCrumb, portalPlace } from "./crumb";
+import { Brand, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal } from "./parts";
 
 interface PortalCtx {
   preview: string | null;
@@ -49,6 +51,9 @@ function Inner({ children }: { children: ReactNode }) {
   const internal = !!me && me.role !== "customer";
   const preview = internal && as && /^cus_[A-Za-z0-9_\-]{6,40}$/.test(as) ? as : null;
   const [armed, setArmed] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const { render } = useDevice();
 
   useEffect(() => {
     setPreviewCustomer(preview);
@@ -87,6 +92,9 @@ function Inner({ children }: { children: ReactNode }) {
       </div>
     );
   const name = home.data?.customer?.name ?? "";
+  const place = portalPlace(path, NAV);
+  const isOn = (h: string) => (h === "/portal" ? path === "/portal" : path.startsWith(h));
+  const doLogout = () => void logout().then(() => router.replace("/login"));
   return (
     <Ctx.Provider value={{ preview, href, readOnly: !!preview }}>
       <div className="min-h-[calc(100dvh-var(--demo-h,0px))] bg-[#f6f6f4]">
@@ -103,13 +111,16 @@ function Inner({ children }: { children: ReactNode }) {
         )}
         <header className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+2.25rem)]" : "top-[var(--demo-h,0px)]")}>
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 lg:h-16">
-            <Link href={href("/portal")} className="shrink-0">
+            <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#f1f2f4] md:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
+              <Menu size={22} aria-hidden />
+            </button>
+            <Link href={href("/portal")} className="min-w-0 shrink">
               <Brand sub={false} />
             </Link>
             <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-0.5 text-[0.72rem] font-bold text-ink-3 xl:inline">거래처 포털</span>
             <nav className="ml-auto hidden min-w-0 items-center gap-1 md:flex" aria-label="포털 메뉴">
               {NAV.map((n) => {
-                const on = n.href === "/portal" ? path === "/portal" : path.startsWith(n.href);
+                const on = isOn(n.href);
                 return (
                   <Link key={n.href} href={href(n.href)} aria-current={on ? "page" : undefined} className={cx("hov inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-xl px-3.5 text-[0.9rem] font-semibold", on ? "bg-active-soft text-tink" : "text-ink-2 hover:bg-[#f1f2f4]")}>
                     {n.label}
@@ -119,14 +130,22 @@ function Inner({ children }: { children: ReactNode }) {
             </nav>
             <div className="ml-auto flex shrink-0 items-center gap-1 md:ml-1">
               <ViewToggle compact className="hidden xl:block" />
-              {appMode !== "demo" && <DeviceSwitch className="hidden xl:inline-flex" />}
+              {appMode !== "demo" && render === "native" && <DeviceSwitch className="hidden xl:inline-flex" />}
               <PrefsButton />
               {!preview && (
-                <button type="button" onClick={() => void logout().then(() => router.replace("/login"))} className="hov press rounded-lg p-2 text-ink-3 hover:bg-[#f1f2f4]" aria-label="로그아웃" data-testid="portal-logout">
+                <button type="button" onClick={doLogout} className="hov press inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink-3 hover:bg-[#f1f2f4] lg:h-9 lg:w-9" aria-label="로그아웃" data-testid="portal-logout">
                   <LogOut size={18} />
                 </button>
               )}
             </div>
+          </div>
+          {/* 둘째 줄: 현재 위치 + 날짜·요일·시계 — PC·모바일 모두 상단에 항상 */}
+          <div className="mx-auto flex h-8 max-w-6xl items-center justify-between gap-3 border-t border-line/60 px-4" data-testid="header-sub">
+            <p className="min-w-0 truncate text-[0.72rem] font-semibold text-ink-3" data-testid="portal-place">
+              <span className="hidden sm:inline">거래처 포털 › </span>
+              {place}
+            </p>
+            <LiveClock className="shrink-0 text-[0.74rem] text-ink-3" />
           </div>
           {appMode === "demo" && (
             <p className="border-t border-line/70 bg-warn-soft/60 px-4 py-0.5 text-center text-[0.68rem] font-semibold text-warn" data-testid="demo-badge">
@@ -144,10 +163,10 @@ function Inner({ children }: { children: ReactNode }) {
           {children}
           <p className="mt-10 text-center text-[0.68rem] text-ink-3">㈜한별강화 거래처 포털 · Developed by 미래에이아이랩</p>
         </main>
-        <nav className="no-print safe-b fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 backdrop-blur-md md:hidden" aria-label="하단 메뉴">
+        <nav className="no-print safe-b fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 backdrop-blur-md md:hidden" aria-label="하단 메뉴" data-testid="portal-bottom-tabs">
           <ul className="mx-auto grid max-w-lg grid-cols-5">
-            {NAV.map((n) => {
-              const on = n.href === "/portal" ? path === "/portal" : path.startsWith(n.href);
+            {NAV.slice(0, 4).map((n) => {
+              const on = isOn(n.href);
               return (
                 <li key={n.href}>
                   <Link href={href(n.href)} className={cx("press flex h-14 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold", on ? "text-tink" : "text-ink-3")} aria-current={on ? "page" : undefined}>
@@ -157,8 +176,61 @@ function Inner({ children }: { children: ReactNode }) {
                 </li>
               );
             })}
+            <li>
+              <button type="button" onClick={() => setDrawer(true)} className={cx("press flex h-14 w-full flex-col items-center justify-center gap-0.5 text-[0.68rem] font-semibold", isOn("/portal/account") ? "text-tink" : "text-ink-3")} aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open-bottom">
+                <LayoutGrid size={21} aria-hidden />
+                전체
+              </button>
+            </li>
           </ul>
         </nav>
+        <Drawer open={drawer} onClose={() => setDrawer(false)} title="전체 메뉴" side="left" testid="menu-drawer">
+          <div className="flex min-h-full flex-col">
+            <div className="border-b border-line px-4 py-3">
+              <p className="truncate text-[0.86rem] font-bold">{name || "거래처"}</p>
+              <p className="truncate text-[0.72rem] text-ink-3">{preview ? "고객 화면 미리보기 · 읽기 전용" : `${me.name}님 · ㈜한별강화 거래처 포털`}</p>
+              {place && (
+                <p className="mt-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[0.74rem] text-ink-2" data-testid="drawer-place">
+                  <span className="font-bold text-ink-3">현재 위치</span> {place}
+                </p>
+              )}
+            </div>
+            <div className="border-b border-line px-4 py-3" data-testid="drawer-view">
+              <p className="mb-1.5 text-[0.7rem] font-bold text-ink-3">보기 방식</p>
+              <ViewToggle />
+              <button type="button" onClick={() => (setDrawer(false), setPrefsOpen(true))} className="hov press mt-2 inline-flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-line px-3 text-[0.84rem] font-semibold text-ink-2 hover:bg-surface-2" data-testid="drawer-prefs">
+                <Palette size={17} aria-hidden className="shrink-0" />
+                <span className="flex min-w-0 flex-col items-start py-1.5 text-left leading-tight">
+                  화면 설정<span className="truncate text-[0.7rem] font-normal text-ink-3">테마·글자 크기·도움말</span>
+                </span>
+              </button>
+            </div>
+            <nav className="flex-1 px-3 py-3" aria-label="전체 메뉴" data-testid="drawer-nav">
+              {NAV.map((n) => {
+                const on = isOn(n.href);
+                return (
+                  <Link key={n.href} href={href(n.href)} onClick={() => setDrawer(false)} aria-current={on ? "page" : undefined} className={cx("hov press flex h-12 items-center gap-3 rounded-xl px-2 text-[0.92rem] font-semibold", on ? "bg-active-soft text-tink" : "text-ink-2 hover:bg-[#f2f4f7]")}>
+                    <n.icon size={18} aria-hidden />
+                    {n.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="border-t border-line px-4 py-3">
+              {preview ? (
+                <Link href={`/ax/customers/${preview}`} className="hov inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line px-3 text-[0.84rem] font-semibold">
+                  <X size={15} aria-hidden /> 미리보기 끝내기
+                </Link>
+              ) : (
+                <button type="button" onClick={doLogout} className="hov press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line px-3 text-[0.84rem] font-semibold" data-testid="drawer-logout">
+                  <LogOut size={15} aria-hidden /> 로그아웃
+                </button>
+              )}
+              <p className="mt-3 text-[0.66rem] text-ink-3">㈜한별강화 거래처 포털 · Developed by 미래에이아이랩</p>
+            </div>
+          </div>
+        </Drawer>
+        <PrefsModal open={prefsOpen} onClose={() => setPrefsOpen(false)} />
         {!preview && <ForcePasswordChange />}
       </div>
     </Ctx.Provider>

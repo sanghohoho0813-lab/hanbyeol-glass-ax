@@ -1,7 +1,7 @@
 # CLAUDE.md — HANBYEOL GLASS AX 작업 지침 (영구)
 
 > 이 저장소에서 일하는 사람·AI가 **매번 먼저 읽는** 문서입니다. 길게 쓰지 않고, 자세한 내용은 아래 문서로 연결합니다.
-> 개발: 미래에이아이랩 · 고객사: ㈜한별강화 (단일 회사 · 판유리 강화·배강도·접합 가공) · 기준: AX Platform Unified Design & Development System v5.1 요약 반영 (원문은 다른 고객사 자료가 섞여 있어 저장소에 넣지 않음)
+> 개발: 미래에이아이랩 · 고객사: ㈜한별강화 (단일 회사 · 판유리 강화·배강도·접합 가공) · 기준: AX Platform Unified Design & Development System **v5.2 (최상위)** + v5.1 요약 반영 (원문은 다른 고객사 자료가 섞여 있어 저장소에 넣지 않음)
 
 ## 1. 목표 (바꾸지 않는다)
 
@@ -28,6 +28,9 @@
 | [EVIDENCE_PLAN.md](EVIDENCE_PLAN.md) | 실증 방법 (Baseline·KPI·표본) |
 | [AI_ACTION_REGISTRY.md](AI_ACTION_REGISTRY.md) | AI 버튼 등록부 (작동 방식·권한·시험) |
 | [VIEW_MODE_MATRIX.md](VIEW_MODE_MATRIX.md) | 기본 보기 / 간편하게 보기 화면별 차이 |
+| [MOBILE_PARITY_MATRIX.md](MOBILE_PARITY_MATRIX.md) | v5.2 역할별 PC 기능 ↔ 실제 휴대폰 경로 (빠짐 없어야 함) |
+| [DEVICE_VIEW_MATRIX.md](DEVICE_VIEW_MATRIX.md) | v5.2 기기 보기 4종 × 넓은/좁은 화면 · 전환·복귀 경로 |
+| [HEADER_NAV_SETTINGS_CONTRACT.md](HEADER_NAV_SETTINGS_CONTRACT.md) | v5.2 상단 바(시계)·왼쪽 전체 메뉴·화면 설정·보기 색 계약 |
 | [PROJECT_SPEC.md](PROJECT_SPEC.md) · [SETUP.md](SETUP.md) · [GO_LIVE.md](GO_LIVE.md) · [DEMO_SCRIPT.md](DEMO_SCRIPT.md) | 사양 · 설치/배포 · 운영 전환 · 시연 |
 | 자동 생성: PERMISSION_MATRIX · ROUTE_INVENTORY · DATA_DICTIONARY · STATE_MACHINE | `npm run docs:gen` (시험이 코드와 대조) |
 
@@ -42,6 +45,7 @@ npm run test:db                      # 실제 Postgres (TEST_DATABASE_URL)
 npm run e2e && npm run e2e:live      # 데모·운영 E2E (Playwright)
 npm run qa:all -- --db               # 전부 + 실행 기록 (test-results/qa-runs)
 npm run docs:gen && npm run db:sql   # 생성 문서 · Supabase 스키마 SQL
+npm run verify:deploy -- --wait 300  # v5.2 Q24: 배포 커밋 = 로컬 HEAD · 주요 화면 200 (읽기만)
 ```
 
 ## 4. 짧은 요청이 오면 (예: "다음 단계 고도화해줘", "추가 고도화해줘", "완성도를 더 높여줘")
@@ -49,16 +53,17 @@ npm run docs:gen && npm run db:sql   # 생성 문서 · Supabase 스키마 SQL
 아래 8단계를 차례로 실행한다. 단계를 건너뛰었으면 보고에 그렇게 적는다.
 
 1. **현황 조사** — 최신 커밋·CI·PROJECT_STATE·BACKLOG·QA_REPORT·실제 화면(배포 데모 포함) 확인
-2. **차이 분석** — 목표(§1)·v5.1 게이트(Q13~Q17)·사용자 최근 피드백 대비 부족한 점
+2. **차이 분석** — 목표(§1)·v5.1 게이트(Q13~Q17)·**v5.2 게이트(Q18~Q24, §8)**·사용자 최근 피드백 대비 부족한 점 — 모바일 동등성·기기 보기 복귀는 매번 먼저 확인
 3. **범위 결정** — 우선순위: 보안·데이터 손실·허위 결과·핵심 업무 실패 → 제조 계산·데이터 정합성 → 업무 흐름·운영 안정성 → 핵심 제조 기술·경제 가치 → 고객 플랫폼·매출 → 디자인·UX → 성능·유지보수·확장성
 4. **구현** — 기존 기능·데이터 보존, 전면 재개발 금지, 작은 단위로
 5. **독립 레드팀** — 보안·데이터·정직성·UX 관점으로 따로 검토 (자기 검토를 외부 전문가 검증이라고 부르지 않는다)
 6. **수정·재검토** — 발견 결함마다 재발 방지 시험 추가
-7. **전체 회귀** — 타입·lint·빌드·단위/통합·실제 Postgres·권한·E2E·모바일·테마 7종·데이터 정합성·시각·AI 버튼·두 보기
+7. **전체 회귀** — 타입·lint·빌드·단위/통합·실제 Postgres·권한·E2E·**실제 휴대폰 컨텍스트(09-v52)와 PC 안의 모바일 미리보기를 따로**·테마 7종·데이터 정합성·시각·AI 버튼·두 보기 · 푸시 후 `verify:deploy`(Q24)
 8. **문서·인계** — PROJECT_STATE·QA_REPORT·BACKLOG·DECISIONS 갱신 → 커밋·푸시 → 한국어 보고(결론 먼저: 개선 전후·구현·결함·시험·완성도·한계·다음 우선순위·커밋·소요 시간)
 
 ## 5. 금지 (예외 없음)
 
+- **화면 크기를 이유로 기능 삭제·숨김** (표현은 달라도 같은 권한이면 같은 기능 — PC에만 있는 버튼·설정 금지) · 기기 보기 전환 후 **복귀 버튼이 사라지는 구조** · 전체 메뉴를 아래에서 올라오는 시트·오른쪽 서랍으로 · **시계를 메뉴 안에만** 두기 · 휴대폰 기능을 "나중에" 미루는 개발 (v5.2)
 - 동작하는 기능의 불필요한 삭제·전면 재개발 · 데이터·이력 손실 · 회사 유형 변경 · 관련 없는 기능 추가
 - 제조조건·원가·실측값·개선율을 지어내기 · 데모 데이터를 실적처럼 표시 · Baseline 없이 개선율 표시 · 실측/재현시험/시뮬레이션/목표값 혼합
 - 규칙 기반 계산을 학습 AI처럼 표현 · 장식용 AI 버튼 · 근거 없는 안전·기술 우위·인증·자금·투자 보장
@@ -74,5 +79,20 @@ npm run docs:gen && npm run db:sql   # 생성 문서 · Supabase 스키마 SQL
 
 ## 7. 품질 기준
 
-- 목표: Strategy · Product · Production Readiness 각 95 이상, P0 = 0, 핵심 P1 = 0 — **부풀리지 않는다**. 코드 완성도 · 운영 준비도 · 현장 성과는 따로 적는다 (현장 성과는 실측 전까지 "미검증").
+- 목표: Strategy · Product · Production Readiness 각 95 이상, P0 = 0, 핵심 P1 = 0 — **부풀리지 않는다**. Q13~Q24 필수 게이트 중 하나라도 실패하면 점수와 상관없이 완료가 아니다 (모바일 업무 접근 누락·기기 보기 복귀 불가 = 핵심 P1 이상). 코드 완성도 · 운영 준비도 · 현장 성과는 따로 적는다 (현장 성과는 실측 전까지 "미검증").
 - 릴리스 단계: PILOT READY(코드·로컬, 조건부)까지. LIVE VERIFIED · IMPACT VERIFIED는 현장 운영·실측 후에만.
+
+## 8. v5.2 UI 표준 (영구 · 새 화면·기능에도 처음부터 적용)
+
+| 항목 | 기준 | 코드 · 시험 |
+|---|---|---|
+| 기기 보기 | 실제 기기에 맞게(기본) · PC · 모바일 · PC+모바일 — PC와 휴대폰 모두 선택 가능 · 탭별 기억 · 새 링크는 '기기에 맞게' | `src/lib/shared/deviceViews.ts` · `DeviceStage.tsx` · Q19 |
+| 공통 제어 | 데모 바·기기 보기 도구 막대는 화면 내용 바깥(위)에 항상 · 미리보기 iframe 안 설정은 부모에 요청 · `?frame=`을 새 창으로 열어도 갇히지 않음 · 재귀 미리보기 금지 | DEVICE_VIEW_MATRIX · Q19 |
+| 상단 시계 | 내부 AX·거래처 포털 상단에 `2026.11.30 (월) 12:40:08` (KST·초 단위) — PC·휴대폰 모두, 메뉴를 열지 않아도 | `src/lib/shared/clock.ts` · `LiveClock` · Q20 |
+| 왼쪽 전체 메뉴 | 휴대폰 ☰ = 하단 '전체' = 같은 왼쪽 서랍 · PC 사이드바와 같은 그룹·순서·권한 · 현재 위치 표시 · 폭 min(88vw,340px) | AxShell·PortalShell · Q21 |
+| 화면 설정 | PC·휴대폰 같은 항목: 보기 방식 · 기기 보기 · 테마 7 · 글자 크기 · 움직임 · 도움말·시연(투어·설명·시연 코스·고객 화면 미리보기) | `PrefsModal` · Q18·Q22 |
+| 보기 색 | 기본 보기 블루(#EAF1FF/#315B9D) · 간편하게 보기 민트(#E5F5EF/#17654F) · 선택은 색+테두리+굵기+aria | `view.tsx` · Q22 |
+| 휴대폰 화면 | 360·390·430px 가로 넘침 0 · 주요 조작 44px 이상 · 시계·현재 위치 잘림 없음 | Q23 |
+| 배포 대조 | 푸시 후 배포 커밋 = 로컬 HEAD 확인 · 확인 못 하면 NOT RUN으로 보고 (로컬 통과를 배포 검증이라 쓰지 않음) | `scripts/verify-deploy.mjs` · Q24 |
+
+새 기능을 추가할 때는 MOBILE_PARITY_MATRIX에 PC 진입·휴대폰 진입을 함께 적는다.

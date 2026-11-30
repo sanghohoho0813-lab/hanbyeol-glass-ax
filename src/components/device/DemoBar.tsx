@@ -28,7 +28,6 @@ export function DemoBar() {
   const [open, setOpen] = useState(false);
   const [reset, setReset] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const bar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -40,19 +39,7 @@ export function DemoBar() {
       .catch(() => setAccounts([]));
   }, [me?.id]);
 
-  // 상단 바 높이 → 다른 고정 요소(모바일 프레임·사이드바)의 기준
-  useEffect(() => {
-    const el = bar.current;
-    if (!el) return;
-    const set = () => document.documentElement.style.setProperty("--demo-h", `${el.offsetHeight}px`);
-    set();
-    const ro = new ResizeObserver(set);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      document.documentElement.style.removeProperty("--demo-h");
-    };
-  }, []);
+  // 상단 고정·높이(--demo-h)는 DeviceStage의 공통 제어 영역(ControlHost)이 맡는다 (기기 보기 도구 막대와 함께)
 
   useEffect(() => {
     if (!open) return;
@@ -128,8 +115,8 @@ export function DemoBar() {
 
   return (
     <>
-      <div ref={bar} className="no-print sticky top-0 z-[45] border-b border-[#2a2f36] bg-[#14171c] text-white" data-testid="demo-bar">
-        <div className="mx-auto flex h-11 max-w-[1800px] items-center gap-1.5 px-2 text-[0.74rem] sm:gap-2 sm:px-4 sm:text-[0.78rem]">
+      <div className="border-b border-[#2a2f36] bg-[#14171c] text-white" data-testid="demo-bar">
+        <div className="mx-auto flex h-12 max-w-[1800px] items-center gap-1.5 px-2 text-[0.74rem] sm:gap-2 sm:px-4 sm:text-[0.78rem]">
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D47A4A]/20 px-2.5 py-0.5 font-bold text-[#F2B48F]" title="이 화면의 회사·거래처·주문·금액은 모두 가상의 데모 데이터입니다.">
             <span className="h-1.5 w-1.5 rounded-full bg-[#F2B48F]" aria-hidden /> 데모<span className="hidden sm:inline"> · 가상 데이터</span>
           </span>
@@ -138,17 +125,17 @@ export function DemoBar() {
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <div role="group" aria-label="화면 전환 (로그인 없이)" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-white/10 p-0.5" data-testid="demo-switch">
-              <button type="button" onClick={() => void go("internal")} disabled={!!busy} aria-pressed={side === "internal"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "internal" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-ax" title="한별강화 내부 AX 업무 화면 (마지막에 고른 역할, 처음엔 대표)">
+              <button type="button" onClick={() => void go("internal")} disabled={!!busy} aria-pressed={side === "internal"} className={cx("hov press inline-flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60 sm:h-7", side === "internal" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-ax" title="한별강화 내부 AX 업무 화면 (마지막에 고른 역할, 처음엔 대표)">
                 <LayoutDashboard size={14} aria-hidden /> AX<span className="hidden 2xl:inline"> 업무 화면</span>
               </button>
-              <button type="button" onClick={() => void go("customer")} disabled={!!busy} aria-pressed={side === "customer"} className={cx("hov press inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60", side === "customer" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-portal" title="거래처가 쓰는 B2B 포털 (마지막에 고른 거래처, 처음엔 첫 거래처)">
+              <button type="button" onClick={() => void go("customer")} disabled={!!busy} aria-pressed={side === "customer"} className={cx("hov press inline-flex h-10 items-center gap-1 whitespace-nowrap rounded-md px-2 font-bold disabled:opacity-60 sm:h-7", side === "customer" ? "bg-white text-[#14171c]" : "text-[#d5dae1] hover:bg-white/10")} data-testid="switch-portal" title="거래처가 쓰는 B2B 포털 (마지막에 고른 거래처, 처음엔 첫 거래처)">
                 <Building2 size={14} aria-hidden /> 거래처<span className="hidden 2xl:inline"> 포털</span>
               </button>
             </div>
-            {/* PC · Mobile · PC+Mobile — 어느 화면에서든 (모바일 보기에서도 여기서 다시 바꾼다) */}
-            <DeviceSwitch dark className="hidden lg:inline-flex" />
+            {/* 기기 맞춤 · PC · 모바일 · PC+모바일 — 어느 보기에서든 여기서 다시 바꾼다 (좁은 화면은 화면 설정·도구 막대) */}
+            <DeviceSwitch dark tight className="hidden lg:inline-flex" />
             <div className="relative" ref={menu}>
-              <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18" data-testid="persona-switch">
+              <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="menu" className="hov press inline-flex h-10 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 font-semibold hover:bg-white/18 sm:h-8" data-testid="persona-switch">
                 <UserRound size={15} aria-hidden />
                 <span className="hidden max-w-[7.5rem] truncate xl:inline 2xl:max-w-[11rem]">{me ? `${me.name} · ${ROLE_LABEL[me.role]}` : "역할 선택"}</span>
                 <span className="sr-only xl:hidden">{me ? `${me.name} · ${ROLE_LABEL[me.role]} (역할 바꾸기)` : "역할 선택"}</span>
@@ -174,7 +161,7 @@ export function DemoBar() {
             <button type="button" onClick={() => window.dispatchEvent(new Event("hb:course"))} className="hov press hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#F2B48F] px-2.5 font-bold text-[#1b232c] hover:brightness-105 sm:inline-flex" data-testid="course-start" title="거래처 포털 ↔ 내부 AX를 오가며 한 사건을 끝까지 실행 (3~5분)">
               <Play size={14} aria-hidden /> 시연 코스
             </button>
-            <button type="button" onClick={() => setReset(true)} className="hov press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:px-2.5" data-testid="demo-reset" aria-label="데모 초기화">
+            <button type="button" onClick={() => setReset(true)} className="hov press inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 font-semibold text-[#d5dae1] hover:bg-white/10 sm:h-8 sm:min-w-0 sm:px-2.5" data-testid="demo-reset" aria-label="데모 초기화">
               <RotateCcw size={15} aria-hidden /> <span className="hidden 2xl:inline">초기화</span>
             </button>
           </div>

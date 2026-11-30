@@ -27,13 +27,13 @@ interface Step {
 }
 
 const TOUR: Step[] = [
-  { route: "/ax", target: "sidebar", title: "메뉴는 4묶음입니다", body: "운영(오늘·견적·생산·품질) · AX·최적화 · 고객·매출 · 관리. 역할에 따라 보이는 메뉴가 다르고, 서버도 같은 기준으로 막습니다." },
+  { route: "/ax", target: "sidebar|menu-open", title: "메뉴는 4묶음입니다", body: "운영(오늘·견적·생산·품질) · AX·최적화 · 고객·매출 · 관리. 역할에 따라 보이는 메뉴가 다르고, 서버도 같은 기준으로 막습니다." },
   { route: "/ax", target: "today-queue", title: "오늘 처리할 일부터", body: "견적 대기·제조 불가 판정·계획 전 주문·재작업·출하 대기·미청구를 숫자로 보여줍니다. 숫자를 누르면 해당 목록으로 바로 갑니다." },
   { route: "/ax", target: "today-insights", title: "근거가 붙은 제안", body: "모든 제안에는 판단 근거(규칙·통계·최적화 결과)를 함께 적었습니다. 학습된 AI 모델이 아니라 규칙과 계산 결과입니다." },
   { route: "/ax/quotes", target: "quote-list", title: "견적 요청 → 자동 계산", body: "거래처 포털·전화·이메일로 들어온 요청이 같은 목록에 모입니다. 접수 즉시 제조가능성·원가·납기·통합 생산을 계산해 둡니다." },
   { route: "/ax/optimize", target: "lab-compare", title: "같은 조건으로 비교", body: "같은 조각·같은 원판·같은 칼날 두께로 일반 방식(선반형)과 최적화 배치를 나란히 계산합니다. 배치 결과는 겹침·범위·회전 규칙을 자동 검증합니다." },
   { route: "/ax/evidence?tab=summary", target: "evidence-readiness", title: "성과는 실측으로만", body: "Baseline이 없으면 개선율을 표시하지 않습니다. 데모·연습 기록은 실증 표본에서 제외됩니다." },
-  { route: "/ax", target: "device-switch", title: "PC · Mobile · PC+Mobile", body: "같은 로그인·같은 데이터로 실제 390px 모바일 화면을 옆에 띄웁니다. 한쪽에서 저장하면 다른 쪽도 갱신됩니다." },
+  { route: "/ax", target: "device-switch|prefs-open", title: "기기 보기 · 기기 맞춤 · PC · 모바일 · PC+모바일", body: "같은 로그인·같은 데이터로 PC 화면과 실제 390px 모바일 화면을 바꿔 보거나 함께 봅니다. 한쪽에서 저장하면 다른 쪽도 갱신됩니다. 휴대폰에서는 화면 설정에 있습니다." },
 ];
 
 const PRESENT: Step[] = [
@@ -135,8 +135,8 @@ export function Tour() {
       setRect(null);
       const t0 = Date.now();
       while (!cancelled && my === waitRef.current && Date.now() - t0 < 4000) {
-        if (step.target) revealTarget(step.target);
-        const el = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"], [data-testid="${step.target}"]`) : null;
+        if (step.target) step.target.split("|").forEach(revealTarget);
+        const el = step.target ? findTarget(step.target) : null;
         if (el && el.offsetParent !== null) {
           el.scrollIntoView({ block: "center", behavior: "smooth" });
           await new Promise((r) => setTimeout(r, 380));
@@ -156,7 +156,7 @@ export function Tour() {
   useEffect(() => {
     if (!step?.target) return;
     const upd = () => {
-      const el = document.querySelector<HTMLElement>(`[data-tour="${step.target}"], [data-testid="${step.target}"]`);
+      const el = findTarget(step.target!);
       if (el) setRect(el.getBoundingClientRect());
     };
     window.addEventListener("scroll", upd, true);
@@ -245,4 +245,10 @@ export function Tour() {
     </div>,
     document.body,
   );
+}
+
+/** 강조 대상 — "a|b"면 지금 보이는 첫 대상 (PC 사이드바가 없는 휴대폰에서는 ☰ 등 같은 기능의 자리) */
+function findTarget(target: string): HTMLElement | null {
+  const list = target.split("|").flatMap((t) => Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${t}"], [data-testid="${t}"]`)));
+  return list.find((el) => el.offsetParent !== null) ?? null;
 }

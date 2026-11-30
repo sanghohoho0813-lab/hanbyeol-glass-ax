@@ -120,11 +120,40 @@ export function HeaderTitle({ clock }: { clock?: ReactNode }) {
   );
 }
 
+/** 모바일 상단 둘째 줄의 짧은 현재 위치 (PC는 제목 위 경로) — `운영 › 견적·수주 › 견적 HB-…` */
+export function MobileCrumb({ className }: { className?: string }) {
+  const path = usePathname();
+  const { label } = useContext(Ctx);
+  const c = crumbOf(path);
+  const parts = [c.group, c.item?.label, c.detail ? (label ?? c.detail.label) : null].filter(Boolean) as string[];
+  return (
+    <p className={cx("min-w-0 truncate text-[0.72rem] font-semibold text-ink-3", className)} aria-label={`현재 위치: ${parts.join(" › ")}`} data-testid="breadcrumb-mobile">
+      {parts.join(" › ")}
+    </p>
+  );
+}
+
+/** 현재 위치 이름 (전체 메뉴 서랍 맨 위) */
+export function useCurrentPlace(): string {
+  const path = usePathname();
+  const { label } = useContext(Ctx);
+  const c = crumbOf(path);
+  return [c.group, c.item?.label, c.detail ? (label ?? c.detail.label) : null].filter(Boolean).join(" › ");
+}
+
 /** 거래처 포털 상세 화면 위의 경로 · 뒤로가기 (포털은 상단 메뉴가 현재 영역을 이미 보여준다) */
 const PORTAL_DETAIL: { re: RegExp; label: string; back: { href: string; label: string } }[] = [
   { re: /^\/portal\/orders\/[^/]+$/, label: "주문 진행 상세", back: { href: "/portal/history", label: "거래 내역" } },
   { re: /^\/portal\/rfq\/[^/]+$/, label: "견적 요청 상세", back: { href: "/portal/history", label: "거래 내역" } },
 ];
+
+/** 포털 현재 위치 이름 (상단 둘째 줄·전체 메뉴 서랍) */
+export function portalPlace(path: string, nav: { href: string; label: string }[]): string {
+  const d = PORTAL_DETAIL.find((x) => x.re.test(path));
+  if (d) return `${d.back.label} › ${d.label}`;
+  const n = nav.find((x) => (x.href === "/portal" ? path === "/portal" : path.startsWith(x.href)));
+  return n?.label ?? "";
+}
 
 export function PortalCrumb({ href }: { href: (p: string) => string }) {
   const path = usePathname();

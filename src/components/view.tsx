@@ -7,36 +7,50 @@
  * 중요한 경고·필수 고지·권한·실제/데모 구분은 Disclose 안에 넣지 않는다.
  */
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, LayoutList, Sparkle } from "lucide-react";
+import { ChevronDown, LayoutList, Leaf } from "lucide-react";
 import { useView } from "@/lib/client/view";
 import { cx } from "@/components/ui/ui";
+
+/**
+ * 보기 방식 전환 (v5.2 Q22 색상 구분) — 기본 보기: 은은한 블루 · 간편하게 보기: 민트·틸
+ * 선택 상태는 색만으로 알리지 않는다: 바탕색 + 네 면 테두리(ring) + 굵은 글씨 + aria-checked
+ * 간편 아이콘은 AI 버튼(반짝이)과 헷갈리지 않는 잎 모양
+ */
+const VIEW_STYLE = {
+  standard: { on: "bg-[var(--view-std-bg)] text-[var(--view-std-ink)] ring-1 ring-[var(--view-std-ring)] font-bold", icon: "text-[var(--view-std-ink)]" },
+  simple: { on: "bg-[var(--view-simple-bg)] text-[var(--view-simple-ink)] ring-1 ring-[var(--view-simple-ring)] font-bold", icon: "text-[var(--view-simple-ink)]" },
+} as const;
 
 export function ViewToggle({ compact, className }: { compact?: boolean; className?: string }) {
   const { view, setView } = useView();
   const items = [
-    { id: "standard" as const, label: "기본 보기", short: "기본", icon: <LayoutList size={14} aria-hidden /> },
-    { id: "simple" as const, label: "간편하게 보기", short: "간편", icon: <Sparkle size={14} aria-hidden /> },
+    { id: "standard" as const, label: "기본 보기", short: "기본", Icon: LayoutList },
+    { id: "simple" as const, label: "간편하게 보기", short: "간편", Icon: Leaf },
   ];
   // 표시 여부(hidden/sm:…)는 바깥 className으로만 — 안쪽 inline-flex가 hidden을 덮어쓰지 않게 감싼다
   return (
     <div className={cx("shrink-0", className)}>
-    <div role="radiogroup" aria-label="보기 방식" className="inline-flex shrink-0 items-center gap-0.5 rounded-xl bg-[#eceef2] p-0.5" data-testid="view-toggle">
-      {items.map((it) => (
-        <button
-          key={it.id}
-          type="button"
-          role="radio"
-          aria-checked={view === it.id}
-          onClick={() => setView(it.id)}
-          title={it.label}
-          className={cx("hov press inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] font-semibold", view === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
-          data-testid={`view-${it.id}`}
-        >
-          {it.icon}
-          {compact ? it.short : it.label}
-        </button>
-      ))}
-    </div>
+      <div role="radiogroup" aria-label="보기 방식" className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#f0f1f4] p-0.5" data-testid="view-toggle">
+        {items.map(({ id, label, short, Icon }) => {
+          const on = view === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => setView(id)}
+              title={label}
+              className={cx("hov press inline-flex h-11 items-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] lg:h-8", on ? VIEW_STYLE[id].on : "font-semibold text-ink-3 hover:text-ink")}
+              data-testid={`view-${id}`}
+              data-view-color={id}
+            >
+              <Icon size={14} aria-hidden className={VIEW_STYLE[id].icon} />
+              {compact ? short : label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

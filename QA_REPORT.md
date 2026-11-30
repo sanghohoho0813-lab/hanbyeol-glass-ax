@@ -52,6 +52,20 @@
 | Q15 BORDER | 편측 강조 테두리 금지 | lint 규칙 8 + E2E 08-v51 "Q15" (7테마 × 두 보기 × 오늘·견적·생산·실증·AI 패널·포털의 네 면 computed border · 절대 위치 띠) — 예외는 DECISIONS D-33 |
 | Q16 AI ACTION | 실제 작동하는 AI 버튼 6개 · 작동 방식 표시 · 권한 · 누출 · 입력별 결과 · 전송 없음 · 외부 호출 없음 | `tests/integration/ai.test.ts` 19건 · E2E 08-v51 "Q16" · AI_ACTION_REGISTRY.md |
 | Q17 AUTONOMY | 영구 지침·8단계 절차·백로그 | CLAUDE.md · PROJECT_MASTER_PLAN.md · BACKLOG.md (문서 검토 — 자동 시험 아님) |
+
+### v5.2 게이트 (Q18~Q24 · 2026-11-30 추가 · 최상위)
+
+실제 휴대폰 컨텍스트(Playwright 기기 에뮬레이션: iPhone 13 · 390px·터치·모바일 UA · 360/430px 변형)와 PC 안의 390px 미리보기 iframe을 **다른 시험**으로 적는다. 실제 iOS·Android 기기 수동 확인은 별도(지금 NOT RUN).
+
+| Q | 검증 | 근거 |
+|---|---|---|
+| Q18 MOBILE PARITY | 역할별(대표·생산·거래처) PC 메뉴 = 휴대폰 왼쪽 메뉴(그룹·순서) · PC 설정 항목 = 휴대폰 설정 항목 · PC 상단 기능(고객 화면 미리보기·투어·시연 코스)을 휴대폰에서 실제 실행 | `09-v52` Q18 · MOBILE_PARITY_MATRIX |
+| Q19 DEVICE ESCAPE | PC·휴대폰·태블릿(768↔1024 회전)에서 4종 보기 전환·새로고침 유지·미리보기 iframe 안 설정으로 부모 전환·입력 보존·`?frame=` 갇힘 없음 · 운영(데모 바 없음)에서 도구 막대로 복귀 | `09-v52` Q19 · `03-ux` · `e2e-live` · `deviceViews.test.ts` · DEVICE_VIEW_MATRIX |
+| Q20 HEADER CLOCK | AX·포털 × PC·휴대폰 360/390/430 상단 위치(bounding box)·형식·1초 경과·잘림 없음 · 자정 넘김·KST(단위 시험) · 운영 빌드에서도 표시 | `09-v52` Q20 · `clock.test.ts` · `e2e-live` |
+| Q21 LEFT NAV | ☰ 과 하단 전체가 같은 서랍 · 왼쪽 위치·전체 높이·폭 · 왼쪽에서 들어오는 애니메이션 · 현재 위치 · 마지막 항목 스크롤 · Esc·바깥 누르기·이동 시 닫힘 · 포털·공개 화면 | `09-v52` Q21 |
+| Q22 SETTINGS & VIEW STYLE | 설정 항목 PC = 휴대폰 · 기본(블루)/간편(민트) 실제 계산 색 · 테두리 · aria-checked | `09-v52` Q22 · HEADER_NAV_SETTINGS_CONTRACT |
+| Q23 MOBILE VISUAL & TOUCH | 360/390/430 AX 4화면·포털 3화면·공개 화면 가로 넘침 0 · 상단·하단·서랍·보기 전환 44px · 시계 줄 잘림 없음 · 기존 8폭×7테마 시각 QA | `09-v52` Q23 · `07-visual` |
+| Q24 DEPLOY PARITY | `/api/health`의 배포 커밋 = 로컬 HEAD · 주요 화면·사진 200 | `scripts/verify-deploy.mjs` (결과는 §1) |
 | 데모 접근 | 로그인 없이 AX ↔ 포털 전환 · 직접 주소 자동 입장 · 로그아웃 존중 · 운영은 로그인 필수 · 서버가 나뉘어도 같은 데모 id·세션 | E2E 02-security·03-ux · e2e-live(/ax → login) · `deployMode.test.ts` 6건 · `ephemeralDemo.test.ts` 2건 · **배포 사이트 수동 확인**(전환 0.5~1.9초) |
 
 ## 3. 독립 검토 (악마의 변호인 · 실제로 3개 에이전트가 따로 수행)

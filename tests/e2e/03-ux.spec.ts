@@ -246,9 +246,10 @@ test("데모 첫 화면은 AX 업무 화면(PC) · 상단 데모 바에서 PC / 
   const bar = page.getByTestId("demo-bar");
   await expect(bar.getByTestId("device-switch")).toBeVisible();
   await expect(page.getByTestId("device-switch")).toHaveCount(1);
-  // Mobile 보기 → PC 쪽 화면이 사라져도 데모 바의 전환은 남아 있다
+  // Mobile 보기 → PC 쪽 화면이 가려져도(입력 보존을 위해 숨김만) 데모 바의 전환은 남아 있다
   await bar.getByTestId("device-mobile").click();
-  await expect(page.getByTestId("sidebar")).toHaveCount(0);
+  await expect(page.getByTestId("device-frame")).toBeVisible();
+  await expect(page.getByTestId("sidebar")).toBeHidden();
   await expect(bar.getByTestId("device-pc")).toBeVisible();
   await bar.getByTestId("device-dual").click();
   await expect(page.getByTestId("dual-view")).toBeVisible();

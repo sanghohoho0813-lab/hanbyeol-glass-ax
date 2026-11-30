@@ -233,7 +233,7 @@ export function Tabs<T extends string>({ value, onChange, items, className }: { 
           role="tab"
           aria-selected={value === it.id}
           onClick={() => onChange(it.id)}
-          className={cx("hov press inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[0.84rem] font-semibold", value === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+          className={cx("hov press inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[0.84rem] font-semibold lg:h-9", value === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
         >
           {it.label}
           {it.count !== undefined && it.count > 0 && <span className={cx("num rounded-full px-1.5 text-[0.7rem]", value === it.id ? "bg-active-soft text-tink" : "bg-white/70 text-ink-3")}>{it.count}</span>}

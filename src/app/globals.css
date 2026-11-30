@@ -45,6 +45,16 @@
   --ease-out-soft: cubic-bezier(0.22, 0.8, 0.3, 1);
 }
 
+/* 보기 방식 색 (v5.2 Q22) — 테마와 무관하게 고정: 기본 보기 은은한 블루 · 간편하게 보기 민트·틸 (글자 대비 4.5:1 이상) */
+:root {
+  --view-std-bg: #eaf1ff;
+  --view-std-ink: #315b9d;
+  --view-std-ring: #b9cdf0;
+  --view-simple-bg: #e5f5ef;
+  --view-simple-ink: #17654f;
+  --view-simple-ring: #a9dcc8;
+}
+
 /* 글자 크기 설정 (Executive Readability: 기본 19px) */
 html {
   font-size: 19px;
@@ -209,6 +219,20 @@ svg text {
 }
 .drawer-in {
   animation: hb-drawer 220ms var(--ease-out-soft) both;
+}
+/* 왼쪽 전체 메뉴는 왼쪽에서 들어온다 (v5.2 Q21 — 방향이 위치와 같아야 함) */
+.drawer-in[data-side="left"] {
+  animation-name: hb-drawer-left;
+}
+@keyframes hb-drawer-left {
+  from {
+    transform: translateX(-24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 .skeleton {
   background: linear-gradient(90deg, #eef0f3 0%, #f7f8fa 50%, #eef0f3 100%);
