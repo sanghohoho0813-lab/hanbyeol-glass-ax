@@ -26,6 +26,13 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   // 운영 데이터 표시 · 데모 바 없음
   await expect(page.getByText("운영 데이터")).toBeVisible();
   await expect(page.getByTestId("demo-bar")).toHaveCount(0);
+  // 시연 기능 제한 (v5.0): 시연 코스 API 없음 · 설명(프레젠테이션)은 이벤트가 와도 열리지 않음 · 대표는 PC+Mobile 미리보기 가능
+  expect((await page.request.post("/api/demo/course", { data: { step: "request", ctx: {} }, headers: { origin: BASE } })).status()).toBe(404);
+  await page.evaluate(() => window.dispatchEvent(new Event("hb:present")));
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("present-overlay")).toHaveCount(0);
+  await expect(page.getByTestId("course-start")).toHaveCount(0);
+  await expect(page.getByTestId("device-dual")).toBeVisible();
 
   // 두 번째 최초 설정은 거부
   const again = await page.request.post("/api/setup", { data: { companyName: "x", ceoName: "x", email: "x@x.x", password: "Passw0rd1", setupCode: "e2e-setup-code-123" }, headers: { origin: BASE } });

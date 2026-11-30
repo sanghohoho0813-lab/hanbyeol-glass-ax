@@ -10,6 +10,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, u
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Link2, Smartphone } from "lucide-react";
 import { setPrefs, usePrefs, type DeviceView } from "@/lib/client/prefs";
+import { allowedViews, effectiveView, type View } from "@/lib/shared/deviceViews";
 import { useSession } from "@/lib/client/session";
 import { DemoBar } from "./DemoBar";
 import { Tour } from "@/components/tour/Tour";
@@ -25,6 +26,7 @@ interface DeviceCtx {
   compact: boolean;
   mode: DeviceView;
   canSwitch: boolean;
+  views?: View[];
 }
 const Ctx = createContext<DeviceCtx>({ inFrame: false, compact: false, mode: "pc", canSwitch: false });
 export const useDevice = () => useContext(Ctx);
@@ -70,8 +72,10 @@ export function DeviceStage({ children }: { children: ReactNode }) {
     setFrame(isFrame());
     setMounted(true);
   }, []);
-  const canSwitch = mounted && !frame && isDesktop && (appMode === "demo" || (!!me && me.role !== "customer"));
-  const mode: DeviceView = canSwitch ? prefs.deviceView : "pc";
+  // 운영(live)에서는 역할별로 허용된 보기만 (PC+Mobile은 대표·사무실) — src/lib/shared/deviceViews.ts
+  const views = allowedViews(appMode, me?.role);
+  const canSwitch = mounted && !frame && isDesktop && views.length > 1;
+  const mode: DeviceView = canSwitch ? effectiveView(prefs.deviceView, views) : "pc";
 
   if (mounted && frame)
     return (
@@ -84,7 +88,7 @@ export function DeviceStage({ children }: { children: ReactNode }) {
     );
 
   return (
-    <Ctx.Provider value={{ inFrame: false, compact: mode === "dual", mode, canSwitch }}>
+    <Ctx.Provider value={{ inFrame: false, compact: mode === "dual", mode, canSwitch, views }}>
       {appMode === "demo" && mounted && <DemoBar />}
       {mounted && <Tour />}
       {appMode === "demo" && mounted && <DemoCourse />}
@@ -110,13 +114,15 @@ export function DeviceStage({ children }: { children: ReactNode }) {
 
 export function DeviceSwitch({ className }: { className?: string }) {
   const prefs = usePrefs();
-  const { canSwitch } = useDevice();
+  const { canSwitch, views = [], mode } = useDevice();
   if (!canSwitch) return null;
-  const items: { id: DeviceView; label: string; icon: ReactNode }[] = [
-    { id: "pc", label: "PC", icon: <MonitorIcon /> },
-    { id: "mobile", label: "Mobile", icon: <Smartphone size={15} aria-hidden /> },
-    { id: "dual", label: "PC+Mobile", icon: <DualIcon /> },
-  ];
+  const items: { id: DeviceView; label: string; icon: ReactNode }[] = (
+    [
+      { id: "pc", label: "PC", icon: <MonitorIcon /> },
+      { id: "mobile", label: "Mobile", icon: <Smartphone size={15} aria-hidden /> },
+      { id: "dual", label: "PC+Mobile", icon: <DualIcon /> },
+    ] as { id: DeviceView; label: string; icon: ReactNode }[]
+  ).filter((it) => views.includes(it.id));
   return (
     <div role="group" aria-label="화면 보기" className={cx("inline-flex items-center gap-0.5 rounded-xl bg-[#eceef2] p-0.5", className)} data-testid="device-switch">
       {items.map((it) => (
@@ -124,8 +130,8 @@ export function DeviceSwitch({ className }: { className?: string }) {
           key={it.id}
           type="button"
           onClick={() => setPrefs({ deviceView: it.id })}
-          aria-pressed={prefs.deviceView === it.id}
-          className={cx("hov press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] font-bold", prefs.deviceView === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+          aria-pressed={mode === it.id}
+          className={cx("hov press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] font-bold", mode === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
           data-testid={`device-${it.id}`}
         >
           {it.icon}

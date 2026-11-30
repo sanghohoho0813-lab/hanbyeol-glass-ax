@@ -13,6 +13,7 @@ import { call } from "@/lib/client/api";
 import { invalidateAll } from "@/lib/client/data";
 import { setPrefs, usePrefs } from "@/lib/client/prefs";
 import { broadcastSession, useSession } from "@/lib/client/session";
+import { presentationAllowed } from "@/lib/shared/deviceViews";
 import { Button, cx } from "@/components/ui/ui";
 
 interface Step {
@@ -60,6 +61,10 @@ export function Tour() {
   const steps = script === "present" ? PRESENT : TOUR;
   const step = script ? steps[i] : null;
   const waitRef = useRef(0);
+  const modeRef = useRef(mode);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
 
   useEffect(() => {
     const t = () => {
@@ -68,6 +73,8 @@ export function Tour() {
       setOffer(false);
     };
     const p = () => {
+      // 설명(프레젠테이션)은 데모 배포 전용 — 운영에서는 이벤트가 와도 열지 않는다
+      if (!presentationAllowed(modeRef.current)) return;
       setScript("present");
       setI(0);
       setOffer(false);
