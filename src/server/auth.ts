@@ -102,6 +102,15 @@ export async function createSession(tx: Tx, memberId: string, companyId: string,
   return { token, expires };
 }
 
+/** 사용자 id → 현재 권한 (만료 링크 사용 시점에 발급자의 권한·사용 여부를 다시 확인) — 사용 중지·비밀번호 변경 필요 계정은 null */
+export async function actorForMember(memberId: string): Promise<Actor | null> {
+  return asSystem(async (tx) => {
+    const r = (await tx.query<MemberRow>(`${MEMBER_SELECT} where m.id = $1`, [memberId]))[0];
+    if (!r || !r.active || r.must_change_password) return null;
+    return toActor(r);
+  });
+}
+
 /** 쿠키 토큰 → 로그인 사용자 (만료·비활성 확인, 사용 시 기간 연장) */
 export async function actorFromToken(token: string | undefined, onRenew?: (exp: Date) => void): Promise<Actor | null> {
   if (!token || token.length < 20 || token.length > 100) return null;

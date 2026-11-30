@@ -140,3 +140,43 @@ test("첨부: 형식 위장 차단 · 다른 거래처·내부 전용 파일 접
   expect((await pB.request.get(`/api/files/${fileId}`)).status()).toBe(404);
   await ctxB.close();
 });
+
+test("첨부 공개 범위: 생산이 올린 검사 사진은 거래처에 안 보임 → 공유하면 보임 · 공유 링크는 로그인 없이 10분 · 내부 전용은 링크 불가", async ({ page, browser }) => {
+  // 거래처 0의 주문 하나
+  await loginAs(page, "customer:0");
+  const home = await api<{ orders: { id: string }[] }>(page, "portal.home");
+  const orderId = home.body.data.orders[0].id;
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+  // 생산 담당: 주문 화면에서 파일 올리기 (기본 공개 범위 = 내부 전용)
+  const ctxP = await browser.newContext({ baseURL: BASE });
+  const pp = await ctxP.newPage();
+  await loginAs(pp, "production");
+  await pp.goto(`/ax/orders/${orderId}`);
+  await expect(pp.getByTestId("attachments")).toBeVisible();
+  await pp.getByTestId("att-input").setInputFiles({ name: "검사사진.pdf", mimeType: "application/pdf", buffer: pdf });
+  await expect(pp.getByTestId("att-row").filter({ hasText: "검사사진.pdf" })).toBeVisible();
+  await expect(pp.getByTestId("att-row").filter({ hasText: "검사사진.pdf" }).getByText("내부 전용")).toBeVisible();
+  const internalFiles = await api<{ files: { id: string; name: string; visibility: string }[] }>(pp, "file.forOrder", { orderId });
+  const f = internalFiles.body.data.files.find((x) => x.name === "검사사진.pdf")!;
+  expect(f.visibility).toBe("INTERNAL");
+  // 거래처: 목록·내려받기 모두 안 됨 · 내부 전용은 링크 발급 불가
+  expect((await api<{ files: { id: string }[] }>(page, "portal.orderFiles", { orderId })).body.data.files.some((x) => x.id === f.id)).toBe(false);
+  expect((await page.request.get(`/api/files/${f.id}`)).status()).toBe(404);
+  expect((await api(pp, "file.link", { fileId: f.id })).status).toBe(403);
+  // 공유로 바꾸면 거래처 화면에 나타남
+  await pp.getByTestId("att-row").filter({ hasText: "검사사진.pdf" }).getByTestId("att-toggle").click();
+  await expect(pp.getByTestId("att-row").filter({ hasText: "검사사진.pdf" }).getByText("거래처 공유")).toBeVisible();
+  await page.goto(`/portal/orders/${orderId}`);
+  await expect(page.getByTestId("att-row").filter({ hasText: "검사사진.pdf" })).toBeVisible();
+  // 공유 링크: 로그인 없는 브라우저에서도 열림 · 서명을 바꾸면 안 열림
+  const link = await api<{ url: string; expiresAt: string }>(page, "file.link", { fileId: f.id });
+  expect(link.status).toBe(200);
+  const anon = await browser.newContext({ baseURL: BASE });
+  const r = await anon.request.get(link.body.data.url);
+  expect(r.status()).toBe(200);
+  expect((await r.body()).subarray(0, 4).toString()).toBe("%PDF");
+  expect((await anon.request.get(link.body.data.url.replace(/s=([^&]{4})/, "s=AAAA"))).status()).toBe(404);
+  expect((await anon.request.get(`/api/files/${f.id}`)).status()).toBe(401);
+  await anon.close();
+  await ctxP.close();
+});

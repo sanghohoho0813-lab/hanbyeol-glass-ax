@@ -45,6 +45,7 @@ export const INTERNAL_ONLY = [
   "coach_missions",
   "kpi_baselines",
   "import_batches",
+  "file_access_log",
   "audit_log",
   "domain_events",
 ];
@@ -865,6 +866,26 @@ update production_results set sheets_used = (select coalesce(jsonb_agg(case when
 update quote_costings set override = override - 'marginRate' where override is not null and jsonb_typeof(override) = 'object' and override ? 'marginRate'
 `,
   },
+  {
+    // 첨부 공개 범위(거래처 공유 · 내부 · 대표 전용) + 내려받기 기록(누가·언제·어떤 경로로)
+    name: "006_file_access",
+    sql: `
+alter table files add column if not exists visibility text not null default 'CUSTOMER';
+alter table files drop constraint if exists files_visibility_check;
+alter table files add constraint files_visibility_check check (visibility in ('CUSTOMER','INTERNAL','CEO'));
+update files set visibility = 'INTERNAL' where internal_only and visibility = 'CUSTOMER';
+create table if not exists file_access_log (
+  seq bigint generated always as identity primary key,
+  company_id text not null references companies(id) on delete cascade,
+  file_id text not null,
+  member_id text,
+  actor_role text not null,
+  via text not null check (via in ('SESSION','LINK','LINK_ISSUED')),
+  at timestamptz not null default now()
+);
+create index if not exists file_access_file on file_access_log(company_id, file_id, at)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -933,7 +954,7 @@ function securitySql(tables: string[]): string[] {
  * - 열: 원판·LOT 매입 단가, 견적 원가 상세(입력·계산 결과·예상 원가·마진율), 원재료 입력가, 재작업 비용, 생산계획 원가 지표, 업무 이벤트 상세(payload)
  * 원가 열을 새로 만들면 여기에 추가해야 한다 (테스트: tests/integration/staffCost.test.ts).
  */
-export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines"];
+export const STAFF_DENY_TABLES = ["cost_params", "order_closeouts", "calibration_proposals", "proof_events", "kpi_baselines", "file_access_log"];
 export const STAFF_HIDDEN_COLUMNS: Record<string, string[]> = {
   sheet_skus: ["unit_cost"],
   sheet_lots: ["unit_cost"],
@@ -1082,13 +1103,14 @@ export const APP_TABLES = [
   "coach_missions",
   "kpi_baselines",
   "import_batches",
+  "file_access_log",
   "audit_log",
   "command_log",
   "error_log",
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v6";
+export const SECURITY_VERSION = "security_v7";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");
@@ -1115,9 +1137,9 @@ function extraPolicySql(): string[] {
     // 명령 기록(중복 방지): 거래처는 자기 명령만
     `drop policy if exists hb_cmd_scope on command_log`,
     `create policy hb_cmd_scope on command_log as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true)) with check (current_setting('app.role', true) <> 'customer' or member_id = current_setting('app.member_id', true))`,
-    // 파일: 내부 전용 파일은 거래처가 볼 수 없음
+    // 파일 공개 범위: 거래처 = 거래처 공유(CUSTOMER)만 · 영업·생산 = 대표 전용(CEO) 제외 · 대표 = 전부 (읽기·수정·삭제 모두)
     `drop policy if exists hb_file_internal on files`,
-    `create policy hb_file_internal on files as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or internal_only = false)`,
+    `create policy hb_file_internal on files as restrictive for all to hb_app, hb_staff, hb_customer using (case current_setting('app.role', true) when 'ceo' then true when 'customer' then visibility = 'CUSTOMER' and internal_only = false else visibility <> 'CEO' end) with check (case current_setting('app.role', true) when 'ceo' then true when 'customer' then visibility = 'CUSTOMER' and internal_only = false else visibility <> 'CEO' end)`,
     // 견적: 거래처는 발송된 견적만 (작성 중·승인 대기 견적과 그 줄은 0행)
     `drop policy if exists hb_quote_sent on quotes`,
     `create policy hb_quote_sent on quotes as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or status in ${SENT})`,

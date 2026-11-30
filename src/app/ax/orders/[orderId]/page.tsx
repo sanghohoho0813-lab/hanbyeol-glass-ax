@@ -5,6 +5,7 @@ import { use } from "react";
 import { Ban, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import { Attachments } from "@/components/files/Attachments";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, PLAN_STATUS, REWORK_DECISION, REWORK_STATUS, SHIP_STATUS, STAGE_LABEL, DEFECT_TYPE, DEFECT_CAUSE } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
 import { CaseNo, CaseTimeline, type EventRow, GradeBadge, Q, SB, Section } from "@/components/common";
@@ -263,6 +264,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     />
                   </Section>
                 )}
+                <Attachments orderId={o.id} role={me?.role ?? ""} />
                 <Section title="생산계획">
                   {d.plans.length === 0 ? (
                     <p className="text-[0.84rem] text-ink-3">아직 계획 전입니다.</p>

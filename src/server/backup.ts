@@ -56,11 +56,12 @@ export const BACKUP_TABLES = [
   "coach_missions",
   "kpi_baselines",
   "import_batches",
+  "file_access_log",
   "audit_log",
 ] as const;
 
 const GENERATED: Record<string, string[]> = { companies: ["company_id"], customers: ["customer_id"] };
-const IDENTITY = new Set(["domain_events", "audit_log"]);
+const IDENTITY = new Set(["domain_events", "audit_log", "file_access_log"]);
 const ORDER_BY: Record<string, string> = { production_results: "recorded_at", inspections: "inspected_at", domain_events: "seq", audit_log: "seq", inventory_moves: "created_at" };
 
 function encode(v: unknown): unknown {

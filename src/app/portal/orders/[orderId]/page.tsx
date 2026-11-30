@@ -8,6 +8,7 @@ import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, SHIP_STATUS } from "@/lib/client/
 import { day, dt, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q, SB, Section } from "@/components/common";
+import { Attachments } from "@/components/files/Attachments";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { Steps } from "@/components/portal/Steps";
 import { ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
@@ -25,7 +26,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
   const { orderId } = use(params);
   const q = useQuery<OD>("portal.order", { orderId });
   const router = useRouter();
-  const { href } = usePortal();
+  const { href, readOnly } = usePortal();
   return (
     <Q q={q} rows={8}>
       {(d) => {
@@ -142,6 +143,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                 </ul>
               </Section>
             )}
+            <Attachments orderId={d.order.id} role={readOnly ? "preview" : "customer"} portal />
             <Section title="진행 기록">
               <ol className="space-y-1 text-[0.84rem]">
                 {d.history.map((h, i) => (
