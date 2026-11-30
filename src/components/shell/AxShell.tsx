@@ -132,7 +132,7 @@ export function AxShell({ children }: { children: ReactNode }) {
             {/* 상단 바는 짧은 이름(기본·간편) — 전체 이름은 메뉴 서랍·화면 설정에 */}
             <ViewToggle compact className="hidden sm:block" />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}
-            <DeviceSwitch className="hidden lg:inline-flex" />
+            {mode !== "demo" && <DeviceSwitch className="hidden lg:inline-flex" />}
             <PrefsButton />
           </div>
           {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT") && (

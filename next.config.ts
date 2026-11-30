@@ -35,6 +35,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["@electric-sql/pglite", "postgres"],
   env: { NEXT_PUBLIC_APP_MODE: process.env.APP_MODE ?? "demo" },
+  // 데모 배포: 첫 화면은 AX 업무 화면 (공개 홈은 /?public=1) — 운영(APP_MODE=live) 빌드에는 없음
+  async redirects() {
+    if ((process.env.APP_MODE?.trim().toLowerCase() ?? "demo") === "live") return [];
+    return [{ source: "/", destination: "/ax", permanent: false, missing: [{ type: "query", key: "public" }] }];
+  },
   async rewrites() {
     return { beforeFiles: SINGLE_API ? [{ source: "/api/:path((?!gw/).*)", destination: "/api/gw/:path" }] : [], afterFiles: [], fallback: [] };
   },

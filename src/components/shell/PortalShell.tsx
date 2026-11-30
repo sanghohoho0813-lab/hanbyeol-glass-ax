@@ -119,7 +119,7 @@ function Inner({ children }: { children: ReactNode }) {
             </nav>
             <div className="ml-auto flex shrink-0 items-center gap-1 md:ml-1">
               <ViewToggle compact className="hidden xl:block" />
-              <DeviceSwitch className="hidden xl:inline-flex" />
+              {appMode !== "demo" && <DeviceSwitch className="hidden xl:inline-flex" />}
               <PrefsButton />
               {!preview && (
                 <button type="button" onClick={() => void logout().then(() => router.replace("/login"))} className="hov press rounded-lg p-2 text-ink-3 hover:bg-[#f1f2f4]" aria-label="로그아웃" data-testid="portal-logout">

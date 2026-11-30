@@ -88,7 +88,7 @@ test("공개·로그인 화면: 가로 넘침 없음 (390px)", async ({ browser 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await prefs(ctx);
   const page = await ctx.newPage();
-  for (const p of ["/", "/login", "/products/tempered", "/products/laminated", "/quote"]) {
+  for (const p of ["/?public=1", "/login", "/products/tempered", "/products/laminated", "/quote"]) {
     await page.goto(p);
     await page.waitForLoadState("networkidle");
     await noHorizontalOverflow(page);
@@ -100,7 +100,7 @@ test("접근성: 심각(serious)·치명(critical) 위반 0 (색 대비 포함)"
   await prefs(context);
   for (const [who, p] of [
     [null, "/login"],
-    [null, "/"],
+    [null, "/?public=1"],
     ["ceo", "/ax"],
     ["ceo", "/ax/quotes"],
     ["ceo", "/ax/production"],
@@ -227,4 +227,26 @@ test("거래처 포털 홈: 판매 품목 3종이 먼저 · 품목을 고르면 
   await page.getByTestId("portal-request-laminated").click();
   await page.waitForURL(/\/portal\/request\?kind=LAMINATED/);
   await expect(page.locator("select").filter({ hasText: "접합유리" }).first()).toHaveValue("LAMINATED");
+});
+
+test("데모 첫 화면은 AX 업무 화면 · 상단 데모 바에서 PC / Mobile / PC+Mobile 전환 (모바일 보기에서도 다시 PC로)", async ({ page, context }) => {
+  await prefs(context);
+  await page.goto("/");
+  await page.waitForURL(/\/ax$/);
+  await expect(page.getByTestId("sidebar")).toBeVisible({ timeout: 30_000 });
+  const bar = page.getByTestId("demo-bar");
+  await expect(bar.getByTestId("device-switch")).toBeVisible();
+  await expect(page.getByTestId("device-switch")).toHaveCount(1);
+  // Mobile 보기 → PC 쪽 화면이 사라져도 데모 바의 전환은 남아 있다
+  await bar.getByTestId("device-mobile").click();
+  await expect(page.getByTestId("sidebar")).toHaveCount(0);
+  await expect(bar.getByTestId("device-pc")).toBeVisible();
+  await bar.getByTestId("device-dual").click();
+  await expect(page.getByTestId("dual-view")).toBeVisible();
+  await bar.getByTestId("device-pc").click();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  // 공개 홈은 ?public=1 로 그대로 볼 수 있다
+  await page.goto("/?public=1");
+  await expect(page).toHaveURL(/public=1/);
+  await expect(page.getByRole("link", { name: /거래처 로그인/ }).first()).toBeVisible();
 });

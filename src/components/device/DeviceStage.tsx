@@ -112,7 +112,7 @@ export function DeviceStage({ children }: { children: ReactNode }) {
   );
 }
 
-export function DeviceSwitch({ className }: { className?: string }) {
+export function DeviceSwitch({ className, dark }: { className?: string; dark?: boolean }) {
   const prefs = usePrefs();
   const { canSwitch, views = [], mode } = useDevice();
   if (!canSwitch) return null;
@@ -124,14 +124,18 @@ export function DeviceSwitch({ className }: { className?: string }) {
     ] as { id: DeviceView; label: string; icon: ReactNode }[]
   ).filter((it) => views.includes(it.id));
   return (
-    <div role="group" aria-label="화면 보기" className={cx("inline-flex items-center gap-0.5 rounded-xl bg-[#eceef2] p-0.5", className)} data-testid="device-switch">
+    <div role="group" aria-label="화면 보기" className={cx("inline-flex items-center gap-0.5 p-0.5", dark ? "rounded-lg bg-white/10" : "rounded-xl bg-[#eceef2]", className)} data-testid="device-switch">
       {items.map((it) => (
         <button
           key={it.id}
           type="button"
           onClick={() => setPrefs({ deviceView: it.id })}
           aria-pressed={mode === it.id}
-          className={cx("hov press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[0.76rem] font-bold", mode === it.id ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+          className={cx(
+            "hov press inline-flex items-center gap-1.5 whitespace-nowrap font-bold",
+            dark ? "h-7 rounded-md px-2 text-[0.74rem]" : "h-8 rounded-[10px] px-2.5 text-[0.76rem]",
+            mode === it.id ? (dark ? "bg-white text-[#14171c]" : "bg-surface text-ink shadow-sm") : dark ? "text-[#d5dae1] hover:bg-white/10" : "text-ink-3 hover:text-ink",
+          )}
           data-testid={`device-${it.id}`}
         >
           {it.icon}
