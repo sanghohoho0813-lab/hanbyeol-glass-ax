@@ -217,7 +217,16 @@ test("거래처 포털 홈: 판매 품목 3종이 먼저 · 품목을 고르면 
   await page.goto("/portal");
   const products = page.getByTestId("portal-products");
   await expect(products).toBeVisible();
-  for (const slug of ["tempered", "heat-strengthened", "laminated"]) await expect(page.getByTestId(`portal-product-${slug}`)).toBeVisible();
+  for (const slug of ["tempered", "heat-strengthened", "laminated"]) {
+    await expect(page.getByTestId(`portal-product-${slug}`)).toBeVisible();
+    // 품목 사진: 실제로 불러와지고, 참고 이미지임을 함께 표시 (실제 생산품 사진으로 오인 금지)
+    const photo = page.getByTestId(`portal-product-photo-${slug}`);
+    await expect(photo).toContainText("참고 이미지");
+    const img = photo.locator("img");
+    await expect(img).toHaveAttribute("alt", /참고 이미지.*실제 생산품 촬영 아님/);
+    await img.scrollIntoViewIfNeeded();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  }
   // 품목이 거래 현황보다 위에
   const pY = (await products.boundingBox())!.y;
   const oY = (await page.getByRole("heading", { name: "내 거래 현황" }).boundingBox())!.y;

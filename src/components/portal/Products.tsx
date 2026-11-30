@@ -3,7 +3,7 @@
  * 거래처 포털 · 가공 품목 (판매 품목을 먼저 보여준다)
  * - 품목 설명은 일반적인 판유리 가공 지식 · 가공 가능 범위(두께·크기)는 현재 제조조건에서 읽는다 (공개 범위만 · 원가·단가 없음)
  * - 제조조건이 공장 확인 전이면 "데모 설정값(가설)"로 표시한다
- * - 그림은 설명용 SVG이며 한별강화의 실제 제품·시설 사진이 아니다
+ * - 사진은 참고 이미지(이미지 생성 시안)이며 한별강화의 실제 제품·시설 사진이 아니다 — 화면에 "참고 이미지" 표시
  */
 import { useEffect, useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
@@ -29,26 +29,26 @@ interface Cap {
   laminating: { maxLayers: number };
 }
 
-/** 품목 그림 (설명용 SVG — 실제 사진 아님) */
-function ProductArt({ kind }: { kind: ProductKind }) {
+/**
+ * 품목 사진 — 대표가 제공한 참고 이미지 (이미지 생성 시안 · 한별강화 실제 생산품·시설 촬영 아님)
+ * 화면에 "참고 이미지"를 항상 함께 표시한다 (CLAUDE.md §5 · 참고 이미지를 실제 시설·실적처럼 표시 금지)
+ */
+function ProductPhoto({ slug, name, small }: { slug: string; name: string; small?: boolean }) {
   return (
-    <svg viewBox="0 0 240 120" className="h-24 w-full" role="img" aria-label={`${PORTAL_PRODUCTS.find((p) => p.kind === kind)?.name} 설명용 그림 (실제 사진 아님)`}>
-      <rect x="0" y="0" width="240" height="120" rx="14" fill="#f3f6f8" />
-      {kind === "LAMINATED" ? (
-        <g transform="translate(70 18) skewY(-6)">
-          <rect width="96" height="80" rx="4" fill="#e6eff5" stroke="#9fb6c5" strokeWidth="1.4" />
-          <rect x="8" y="6" width="96" height="80" rx="4" fill="#D47A4A" fillOpacity=".18" stroke="#D47A4A" strokeOpacity=".5" strokeWidth="1" />
-          <rect x="16" y="12" width="96" height="80" rx="4" fill="#eef4f8" fillOpacity=".92" stroke="#93abbb" strokeWidth="1.4" />
-        </g>
-      ) : (
-        <g transform="translate(78 16) skewY(-6)">
-          <rect width="96" height="88" rx="4" fill={kind === "TEMPERED" ? "#e2edf4" : "#eaf1f5"} stroke="#9fb6c5" strokeWidth="1.4" />
-          <rect x="12" y="-2" width="12" height="92" fill="#fff" opacity=".55" />
-          {kind === "TEMPERED" && <circle cx="78" cy="16" r="5" fill="none" stroke="#9fb6c5" strokeWidth="1.3" />}
-        </g>
-      )}
-      <rect x="20" y="104" width="54" height="4" rx="2" fill="#D47A4A" opacity=".8" />
-    </svg>
+    <figure className={cx("relative shrink-0 overflow-hidden bg-[#e9ebee]", small ? "aspect-[4/3] w-24 rounded-xl" : "aspect-[16/9] w-full rounded-[14px]")} data-testid={`portal-product-photo-${slug}`}>
+      <img
+        src={`/products/${slug}-480.webp`}
+        srcSet={`/products/${slug}-480.webp 480w, /products/${slug}-960.webp 960w`}
+        sizes={small ? "96px" : "(min-width: 1024px) 360px, 100vw"}
+        alt={`${name} 참고 이미지 (실제 생산품 촬영 아님)`}
+        width={small ? 96 : 480}
+        height={small ? 72 : 270}
+        loading="lazy"
+        decoding="async"
+        className="h-full w-full object-cover"
+      />
+      {!small && <figcaption className="absolute bottom-2 left-2 rounded-full bg-black/55 px-2 py-0.5 text-[0.68rem] font-semibold text-white">참고 이미지</figcaption>}
+    </figure>
   );
 }
 
@@ -66,7 +66,7 @@ export function ProductCatalog({ compact }: { compact?: boolean }) {
       <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="text-[1.15rem] font-extrabold tracking-tight">가공 품목</h2>
-          <p className="text-[0.8rem] text-ink-3">품목을 고르면 그 품목으로 견적 요청서가 열립니다. 그림은 설명용이며 실제 제품 사진이 아닙니다.</p>
+          <p className="text-[0.8rem] text-ink-3">품목을 고르면 그 품목으로 견적 요청서가 열립니다. 사진은 참고 이미지이며 실제 생산품 촬영이 아닙니다.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {hypothesis && (
@@ -83,13 +83,23 @@ export function ProductCatalog({ compact }: { compact?: boolean }) {
           const th = cap?.thickness[p.thickKey];
           return (
             <li key={p.kind} className="flex flex-col rounded-[var(--radius-card)] border border-line bg-surface p-4" data-testid={`portal-product-${p.slug}`}>
-              {!compact && <ProductArt kind={p.kind} />}
-              <p className={cx("text-[1.05rem] font-extrabold", !compact && "mt-3")}>{p.name}</p>
-              <p className="mt-1 text-[0.82rem] text-ink-2">{p.short}</p>
-              {compact && (
-                <p className="num mt-1.5 text-[0.76rem] font-semibold text-ink-3">
-                  두께 {th?.length ? `${th.join("·")}mm` : "—"} · 최대 {lim ? `${lim.maxShortMm.toLocaleString()}×${lim.maxLongMm.toLocaleString()}mm` : "—"}
-                </p>
+              {!compact && <ProductPhoto slug={p.slug} name={p.name} />}
+              {compact ? (
+                <div className="flex items-start gap-3">
+                  <ProductPhoto slug={p.slug} name={p.name} small />
+                  <div className="min-w-0">
+                    <p className="text-[1.05rem] font-extrabold">{p.name}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[0.8rem] text-ink-2">{p.short}</p>
+                    <p className="num mt-1 text-[0.76rem] font-semibold text-ink-3">
+                      두께 {th?.length ? `${th.join("·")}mm` : "—"} · 최대 {lim ? `${lim.maxShortMm.toLocaleString()}×${lim.maxLongMm.toLocaleString()}mm` : "—"}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p className="mt-3 text-[1.05rem] font-extrabold">{p.name}</p>
+                  <p className="mt-1 text-[0.82rem] text-ink-2">{p.short}</p>
+                </>
               )}
               {!compact && (
                 <>

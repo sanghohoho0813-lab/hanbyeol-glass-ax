@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { call } from "@/lib/client/api";
-import { PublicShell, GlassIllustration } from "@/components/public/PublicShell";
+import { PublicShell } from "@/components/public/PublicShell";
 import { LinkButton, Notice, Skeleton, cx } from "@/components/ui/ui";
 
 const P = {
@@ -103,8 +103,19 @@ export default function ProductPage({ params }: { params: Promise<{ slug: string
           </div>
         </div>
         <div className="mt-10 rounded-[24px] border border-line bg-white p-4">
-          <GlassIllustration className="mx-auto h-auto w-full max-w-md" />
-          <p className="text-center text-[0.7rem] text-ink-3">설명용 그림 · 실제 제품 사진이 아닙니다</p>
+          {/* 대표 제공 참고 이미지 (이미지 생성 시안) — 한별강화 실제 생산품·시설 촬영 아님 */}
+          <img
+            src={`/products/${slug}-960.webp`}
+            srcSet={`/products/${slug}-480.webp 480w, /products/${slug}-960.webp 960w`}
+            sizes="(min-width: 768px) 640px, 100vw"
+            alt={`${p.name} 참고 이미지 (실제 생산품 촬영 아님)`}
+            width={960}
+            height={540}
+            loading="lazy"
+            className="mx-auto aspect-[16/9] h-auto w-full max-w-2xl rounded-[18px] object-cover"
+            data-testid="product-photo"
+          />
+          <p className="mt-2 text-center text-[0.7rem] text-ink-3">참고 이미지 · 실제 생산품 촬영이 아닙니다</p>
         </div>
       </section>
     </PublicShell>

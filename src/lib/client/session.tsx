@@ -78,10 +78,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch {
       ch = null;
     }
-    window.addEventListener("hb:session", () => ch?.postMessage(1));
+    // 이 effect가 다시 실행되면(재마운트) 예전 리스너가 닫힌 채널로 보내지 않게 함께 해제한다
+    const announce = () => {
+      try {
+        ch?.postMessage(1);
+      } catch {
+        // 채널이 닫힘 — 무시
+      }
+    };
+    window.addEventListener("hb:session", announce);
     return () => {
       window.removeEventListener("hb:unauth", on);
+      window.removeEventListener("hb:session", announce);
       ch?.close();
+      ch = null;
     };
   }, [reload]);
   return <SessionCtx.Provider value={{ ...s, reload, logout }}>{children}</SessionCtx.Provider>;
