@@ -86,8 +86,27 @@ export const portalOrder = query({ name: "portal.order", roles: ["customer"], ar
 });
 
 export const portalHistory = query({ name: "portal.history", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
-  const orders = await qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.site_name, o.supply_amount, o.confirmed_at, (select json_agg(json_build_object('lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'unitPrice', ol.unit_price) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 100`);
-  return { orders };
+  const orders = await qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.site_name, o.supply_amount, o.confirmed_at, o.promised_date, (select json_agg(json_build_object('lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'unitPrice', ol.unit_price) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 100`);
+  // 견적 요청 (발주로 이어진 요청은 주문으로 보이므로 제외) — 거래처 DB 역할·행 보안으로 자기 요청만
+  const rfqs = await qx.tx.query<{ id: string; case_no: string; status: string; site_name: string; created_at: Date | string; lines: number; pieces: number; q_status: string | null; q_total: number | null; q_ship: string | null; q_valid: string | null }>(
+    `select r.id, r.case_no, r.status, r.site_name, r.created_at,
+       (select count(*)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as lines,
+       (select coalesce(sum(l.qty),0)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as pieces,
+       q.status as q_status, q.total as q_total, q.ship_date as q_ship, q.valid_until as q_valid
+     from rfqs r
+     left join lateral (select status, total, ship_date, valid_until from quotes where rfq_id = r.id and status in ('SENT','ACCEPTED','CHANGE_REQUESTED','EXPIRED','REJECTED') order by revision desc limit 1) q on true
+     where r.status <> 'CONVERTED' order by r.created_at desc limit 100`,
+  );
+  return {
+    orders,
+    rfqs: rfqs.map((r) => ({
+      ...r,
+      label: RFQ_STAGE[r.status] ?? r.status,
+      open: ["SUBMITTED", "IN_REVIEW", "QUOTED", "CHANGE_REQUESTED"].includes(r.status),
+      toDecide: r.status === "QUOTED" && r.q_status === "SENT" && !!r.q_valid && r.q_valid >= qx.today,
+      shipPassed: r.q_status === "SENT" && shipDatePassed(r.q_ship, qx.today),
+    })),
+  };
 });
 
 export const portalInquiries = query({ name: "portal.inquiries", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {

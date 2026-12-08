@@ -26,7 +26,7 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
   const v = r.decision.verdict;
   const sales = isSales(r);
   return (
-    <Card className={cx("overflow-hidden", v === "BLOCKED" ? "border-bad/40" : v === "RECOMMEND" ? "border-ok/30" : "border-warn/30")} data-tour="quote-decision" data-testid="quote-decision">
+    <Card className={cx("overflow-hidden", v === "BLOCKED" ? "border-bad/40" : v === "RECOMMEND" ? "border-ok/30" : "border-warn/30")} data-tour="quote-decision" data-testid="quote-decision" data-nav-label="수주 판단">
       <div className={cx("flex flex-wrap items-center justify-between gap-3 px-5 py-4", v === "BLOCKED" ? "bg-bad-soft" : v === "RECOMMEND" ? "bg-ok-soft" : "bg-warn-soft")}>
         <div>
           <p className="text-[0.74rem] font-bold text-ink-3">수주 판단 (규칙 + 최적화 계산 · AI 모델 아님)</p>
@@ -214,7 +214,7 @@ export function CostMergeCard({ r }: { r: QuoteResult }) {
           <p className="num mt-3 border-t border-line pt-2 text-right text-[0.86rem] font-bold">합계 {won(c.total)}</p>
         </Section>
       )}
-      <Section title="단독 생산 vs 통합 생산" sub="같은 재질의 계획 전 주문과 한 번에 재단·강화할 때 (같은 엔진·같은 조건)" testid="merge-compare">
+      <Section navLabel="통합 생산" title="단독 생산 vs 통합 생산" sub="같은 재질의 계획 전 주문과 한 번에 재단·강화할 때 (같은 엔진·같은 조건)" testid="merge-compare">
         {m.candidates.length === 0 ? (
           <p className="text-[0.84rem] text-ink-3">함께 생산할 수 있는 계획 전 주문이 없습니다.</p>
         ) : (
@@ -370,7 +370,7 @@ export function FurnaceScheduleCard({ r, bed }: { r: QuoteResult; bed?: { w: num
           </div>
         )}
       </Section>
-      <Section title="출하 가능일 계산" sub={`유한용량 일정 · 기존 주문 순서 유지 · 착수 ${day(r.schedule.releaseDate)}`} testid="schedule-card">
+      <Section navLabel="출하일 계산" title="출하 가능일 계산" sub={`유한용량 일정 · 기존 주문 순서 유지 · 착수 ${day(r.schedule.releaseDate)}`} testid="schedule-card">
         <ul className="space-y-1.5 text-[0.84rem]">
           {s.slots.map((x) => (
             <li key={x.stage} className="flex items-center justify-between gap-2">
@@ -418,7 +418,7 @@ export function CalcSteps({ r }: { r: QuoteResult }) {
   const [open, setOpen] = useState(false);
   const groups = [...new Set(r.calcSteps.map((s) => s.group))];
   return (
-    <Card>
+    <Card data-nav-label="계산 근거">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="hov flex w-full items-center justify-between gap-2 px-5 py-4 text-left">
         <span>
           <span className="block text-[1.02rem] font-bold">계산 근거 ({r.calcSteps.length}단계)</span>

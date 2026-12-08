@@ -58,3 +58,118 @@ test.describe("출하 가능일이 지난 견적", () => {
     expect(d.quotes[0].ship_date >= today).toBe(true);
   });
 });
+
+test.describe("휴대폰 상단 고정 영역 · 화면 이동 후 제목 위치", () => {
+  test("휴대폰: 가설 안내는 한 줄(자세히로 전체 문장) · 고정 상단이 화면의 30%를 넘지 않음 · PC는 전체 문장", async ({ page, context, browser }) => {
+    const m = await phone(browser);
+    await loginAs(m.page, "ceo");
+    await m.page.goto("/ax");
+    const banner = m.page.getByTestId("hypothesis-banner");
+    await expect(banner).toContainText("가설 설정값");
+    const vh = m.page.viewportSize()!.height;
+    const headBottom = await m.page.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
+    expect(headBottom, "고정 상단 높이(px)").toBeLessThanOrEqual(vh * 0.3);
+    await m.page.getByTestId("hypothesis-toggle").click();
+    await expect(m.page.getByTestId("hypothesis-full")).toContainText("가설(수정 가능한 데모 설정값)");
+    await m.ctx.close();
+    await prefs(context);
+    await loginAs(page, "ceo");
+    await page.goto("/ax");
+    await expect(page.getByTestId("hypothesis-banner")).toContainText("공장 확인 전에는 계산 결과를 참고용으로만");
+  });
+
+  test("휴대폰: 내린 목록에서 견적을 열면 제목·처리 버튼이 고정 상단 밑에 가려지지 않는다", async ({ browser }) => {
+    const m = await phone(browser);
+    await loginAs(m.page, "ceo");
+    await m.page.goto("/ax/quotes");
+    const cards = m.page.getByTestId("quote-card");
+    await expect(cards.nth(2)).toBeVisible();
+    await cards.nth(2).scrollIntoViewIfNeeded();
+    await m.page.mouse.wheel(0, 300);
+    await cards.nth(2).click();
+    await m.page.waitForURL(/\/ax\/quotes\/rfq_/);
+    const title = m.page.locator("main h1").first();
+    await expect(title).toBeVisible();
+    const headBottom = await m.page.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
+    await expect.poll(async () => (await title.boundingBox())!.y).toBeGreaterThanOrEqual(headBottom - 1);
+    await m.ctx.close();
+  });
+});
+
+test.describe("긴 상세 화면 목차", () => {
+  test("휴대폰 견적 상세: 목차가 상단에 붙어 있고, 누르면 그 섹션이 목차 바로 아래로 · 지금 섹션 표시", async ({ browser }) => {
+    const m = await phone(browser);
+    const p = m.page;
+    await loginAs(p, "ceo");
+    const r = (await api<{ id: string; verdict: string | null }[]>(p, "rfq.list")).body.data.find((x) => x.verdict && x.verdict !== "BLOCKED")!;
+    await p.goto(`/ax/quotes/${r.id}`);
+    const nav = p.getByTestId("section-nav");
+    await expect(nav).toBeVisible();
+    const items = await p.getByTestId("section-nav-item").allInnerTexts();
+    for (const want of ["수주 판단", "가격 · 원가", "출하일 계산", "요청 내용", "품목"]) expect(items).toContain(want);
+    for (const h of await p.getByTestId("section-nav-item").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+    await p.mouse.wheel(0, 2500);
+    await expect.poll(async () => (await nav.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+    const headBottom = await p.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
+    expect(Math.abs((await nav.boundingBox())!.y - headBottom)).toBeLessThanOrEqual(2);
+    await expect(p.locator('[data-testid="section-nav-item"][aria-current="true"]')).toHaveCount(1);
+    await p.getByTestId("section-nav-item").filter({ hasText: "출하일 계산" }).click();
+    const target = p.getByTestId("schedule-card");
+    await expect.poll(async () => {
+      const nb = await nav.evaluate((e) => e.getBoundingClientRect().bottom);
+      const tt = await target.evaluate((e) => e.getBoundingClientRect().top);
+      return tt >= nb - 2 && tt <= nb + 40;
+    }).toBe(true);
+    await expect(p.locator('[data-testid="section-nav-item"][aria-current="true"]')).toHaveText("출하일 계산");
+    await m.ctx.close();
+  });
+
+  test("PC 간편 보기: 접혀 있는 '상세 계산'을 목차에서 누르면 펼친 뒤 이동 · 주문 상세에도 목차", async ({ page, context }) => {
+    await prefs(context, { view: "simple" });
+    await loginAs(page, "ceo");
+    const r = (await api<{ id: string; verdict: string | null }[]>(page, "rfq.list")).body.data.find((x) => x.verdict && x.verdict !== "BLOCKED")!;
+    await page.goto(`/ax/quotes/${r.id}`);
+    await expect(page.getByTestId("quote-more-toggle")).toHaveAttribute("aria-expanded", "false");
+    await page.getByTestId("section-nav-item").filter({ hasText: "상세 계산" }).click();
+    await expect(page.getByTestId("quote-more-toggle")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("nesting-card")).toBeVisible();
+    // 펼친 뒤에는 안쪽 섹션 이름이 목차에 나온다
+    await expect(page.getByTestId("section-nav-item").filter({ hasText: "원판·잔재 배치" })).toHaveCount(1);
+    const order = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data.orders[0];
+    await page.goto(`/ax/orders/${order.id}`);
+    await expect(page.getByTestId("section-nav")).toBeVisible();
+    expect(await page.getByTestId("section-nav-item").count()).toBeGreaterThanOrEqual(3);
+  });
+});
+
+test.describe("거래처 거래 내역", () => {
+  test("견적 요청·주문을 한곳에 · 진행 중/완료/전체 탭 건수 = 목록 · 완료 주문 '같은 품목 다시 요청'(확인 후) · 상세는 돌아가기 링크만", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "customer:0");
+    const h = (await api<{ orders: { id: string; status: string }[]; rfqs: { id: string; open: boolean }[] }>(page, "portal.history")).body.data;
+    // 거래처 응답에 원가·마진 같은 내부 값이 없다
+    expect(JSON.stringify(h)).not.toMatch(/cost|margin|원가|마진/i);
+    await page.goto("/portal/history");
+    const tab = (name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`) });
+    const openN = h.rfqs.filter((r) => r.open).length + h.orders.filter((o) => !["CLOSED", "SHIPPED"].includes(o.status)).length;
+    const doneN = h.rfqs.length + h.orders.length - openN;
+    await expect(tab("진행 중")).toContainText(String(openN));
+    await expect(page.getByTestId("history-list").locator(":scope > li")).toHaveCount(openN);
+    await tab("완료").click();
+    await expect(page.getByTestId("history-list").locator(":scope > li")).toHaveCount(doneN);
+    await tab("전체").click();
+    await expect(page.getByTestId("history-list").locator(":scope > li")).toHaveCount(openN + doneN);
+    expect(await page.getByTestId("history-rfq").count()).toBeGreaterThanOrEqual(1);
+    // 완료 주문 → 같은 품목 다시 요청 (확인 창 → 새 견적 요청 화면)
+    await tab("완료").click();
+    await page.getByTestId("history-reorder").first().click();
+    await expect(page.getByRole("dialog", { name: "같은 품목 다시 요청" })).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "견적 요청 보내기" }).click();
+    await page.waitForURL(/\/portal\/rfq\/rfq_/);
+    // 상세 화면: 현재 위치는 상단 둘째 줄 · 본문에는 돌아가기 링크만 (같은 경로 두 번 표시 안 함)
+    await expect(page.getByTestId("portal-place")).toContainText("견적 요청 상세");
+    await expect(page.getByTestId("portal-breadcrumb")).toHaveText(/^\s*거래 내역\s*$/);
+    await page.getByTestId("portal-back").click();
+    await page.waitForURL(/\/portal\/history$/);
+  });
+});

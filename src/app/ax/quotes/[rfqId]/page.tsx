@@ -15,6 +15,7 @@ import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
 import { Disclose, StepBar } from "@/components/view";
+import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
 import { usePageCrumb } from "@/components/shell/crumb";
 
@@ -60,7 +61,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
         const latest = d.quotes[0];
         const r = d.costing?.result;
         return (
-          <div>
+          <div data-nav-scope>
             <PageHead
               kicker={
                 <span className="inline-flex flex-wrap items-center gap-2">
@@ -103,7 +104,9 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                 <StepBar steps={QUOTE_STEPS} current={quoteStep(d)} label="견적 진행 단계" testid="quote-steps" />
               </div>
             )}
-            <div className="mt-4 grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_320px]">
+            {/* 목차는 긴 화면 전체(data-nav-scope)의 직계 자식이어야 상단에 붙어 있다 (sticky) */}
+            <SectionNav className="mt-3" />
+            <div className="mt-3 grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_320px]">
               <div className="@container min-w-0 space-y-5">
                 {!d.canPrice && <Notice tone="info" title="생산 담당 화면">판매가·원가·마진은 대표·사무실만 볼 수 있습니다 (서버에서 제외됨).</Notice>}
                 {r && (
@@ -127,7 +130,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
               </div>
               <div className="min-w-0 space-y-5">
                 <RoutingCard d={d} canEdit={biz} />
-                <Section title="요청 내용" sub={`희망 출하 ${day(d.rfq.requested_date)} · ${d.rfq.include_delivery ? "배송 포함" : "거래처 직접 수령"}${d.files.length ? ` · 첨부 ${d.files.length}개` : ""}`}>
+                <Section navLabel="요청 내용" title="요청 내용" sub={`희망 출하 ${day(d.rfq.requested_date)} · ${d.rfq.include_delivery ? "배송 포함" : "거래처 직접 수령"}${d.files.length ? ` · 첨부 ${d.files.length}개` : ""}`}>
                   <KV
                     cols={1}
                     items={[
@@ -150,7 +153,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                     </ul>
                   )}
                 </Section>
-                <Section primary title={`품목 ${d.lines.length}종`}>
+                <Section primary navLabel="품목" title={`품목 ${d.lines.length}종`}>
                   <ul className="divide-y divide-line">
                     {d.lines.map((l) => (
                       <li key={l.line_no} className="py-2.5 text-[0.84rem]">
@@ -519,7 +522,7 @@ function RoutingCard({ d, canEdit }: { d: Detail; canEdit: boolean }) {
     if (r) toast("ok", "담당자를 바꿨습니다.");
   }
   return (
-    <Section primary title="접수 담당 · 다음 행동">
+    <Section primary navLabel="담당" title="접수 담당 · 다음 행동">
       <div className="space-y-2 text-[0.86rem]" data-testid="routing-card">
         <p>
           다음 행동: <b data-testid="routing-next">{d.routing.next.label}</b>

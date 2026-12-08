@@ -14,6 +14,7 @@ import { CmdButton, ReasonButton } from "@/components/actions";
 import { CorrectButton, InspectionButton, ResultButton, type FormLine } from "@/components/forms/ProdForms";
 import { Badge, Field, KV, LinkButton, Meter, Notice, PageHead, Select, cx } from "@/components/ui/ui";
 import { Disclose } from "@/components/view";
+import { SectionNav } from "@/components/SectionNav";
 import { usePageCrumb } from "@/components/shell/crumb";
 
 interface Line {
@@ -80,7 +81,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
         const active = !["CANCELLED", "CLOSED", "SHIPPED"].includes(o.status);
         const late = o.promised_date && o.planned_ship_date && o.planned_ship_date > o.promised_date;
         return (
-          <div>
+          <div data-nav-scope>
             <PageHead
               kicker={
                 <span className="inline-flex flex-wrap items-center gap-2">
@@ -131,7 +132,9 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
             {o.cancel_requested && <Notice tone="warn" title="거래처가 취소를 요청했습니다">{String(o.cancel_reason ?? "")} — 확인 후 &lsquo;취소&rsquo; 또는 거래처와 협의하세요.</Notice>}
             {late && <Notice tone="warn" title="납기 지연 위험">계획 출하일({day(o.planned_ship_date)})이 약속일({day(o.promised_date)})보다 늦습니다. 우선순위를 올렸을 때 다른 주문 영향을 먼저 확인하세요.</Notice>}
 
-            <div className="mt-4 grid gap-5 @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
+            {/* 목차는 긴 화면 전체(data-nav-scope)의 직계 자식이어야 상단에 붙어 있다 (sticky) */}
+            <SectionNav className="mt-3" />
+            <div className="mt-3 grid gap-5 @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
               <div className="@container min-w-0 space-y-5">
                 <Section
                   primary

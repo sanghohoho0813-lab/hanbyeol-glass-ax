@@ -102,7 +102,7 @@ export function revealTarget(target: string) {
  * forceOpen: 이 화면에서 반드시 보여야 하는 내용이면 간편 보기에서도 펼친다
  * reveals: 이 영역 안의 투어·시연 대상 이름 (revealTarget으로 펼침)
  */
-export function Disclose({ label, hint, count, children, testid, forceOpen, reveals }: { label: string; hint?: string; count?: number; children: ReactNode; testid?: string; forceOpen?: boolean; reveals?: string[] }) {
+export function Disclose({ label, hint, count, children, testid, forceOpen, reveals, navLabel }: { label: string; hint?: string; count?: number; children: ReactNode; testid?: string; forceOpen?: boolean; reveals?: string[]; /** 접혀 있을 때 화면 목차에 쓸 이름 (펼치면 안쪽 Section 이름이 목차에 나온다) */ navLabel?: string }) {
   const { simple } = useView();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -118,7 +118,7 @@ export function Disclose({ label, hint, count, children, testid, forceOpen, reve
   }, [key]);
   if (!simple || forceOpen) return <>{children}</>;
   return (
-    <div data-testid={testid}>
+    <div data-testid={testid} data-nav-label={open ? undefined : (navLabel ?? label.replace(/ 보기$/, ""))}>
       <button
         type="button"
         aria-expanded={open}

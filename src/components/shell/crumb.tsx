@@ -159,19 +159,12 @@ export function PortalCrumb({ href }: { href: (p: string) => string }) {
   const path = usePathname();
   const d = PORTAL_DETAIL.find((x) => x.re.test(path));
   if (!d) return null;
+  // 현재 위치 전체(`거래 내역 › 주문 진행 상세`)는 상단 둘째 줄에 있다 — 여기서는 돌아가기만 (같은 경로를 두 번 쓰지 않음)
   return (
-    <nav aria-label="현재 위치" className="mb-2" data-testid="portal-breadcrumb">
-      <ol className="flex min-w-0 flex-wrap items-center gap-1 text-[0.78rem] font-semibold text-ink-3">
-        <li>
-          <Link href={href(d.back.href)} className="hov press -ml-1.5 inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-1.5 hover:text-ink" data-testid="portal-back">
-            <ChevronLeft size={17} aria-hidden /> {d.back.label}
-          </Link>
-        </li>
-        <li aria-hidden>›</li>
-        <li aria-current="page" className="text-ink-2">
-          {d.label}
-        </li>
-      </ol>
+    <nav aria-label="상위 화면" className="mb-2" data-testid="portal-breadcrumb">
+      <Link href={href(d.back.href)} className="hov press -ml-1.5 inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-1.5 text-[0.84rem] font-semibold text-ink-3 hover:text-ink" data-testid="portal-back" aria-label={`${d.back.label} 목록으로 돌아가기 (지금: ${d.label})`}>
+        <ChevronLeft size={17} aria-hidden /> {d.back.label}
+      </Link>
     </nav>
   );
 }

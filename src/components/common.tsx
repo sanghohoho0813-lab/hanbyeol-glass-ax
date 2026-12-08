@@ -174,7 +174,7 @@ export interface EventRow {
 /** 같은 사건번호의 업무 이벤트 타임라인 (내부 전용) */
 export function CaseTimeline({ events, title = "사건 이력" }: { events: EventRow[]; title?: string }) {
   return (
-    <Card>
+    <Card data-nav-label={title}>
       <CardHead title={title} sub="같은 사건번호로 연결된 모든 업무 기록 (추가만 가능 · 수정·삭제 불가)" />
       {events.length === 0 ? (
         <Empty title="기록이 없습니다." />
@@ -214,12 +214,13 @@ function describePayload(e: EventRow): string {
  * 간편하게 보기: 핵심(primary)이 아니면 제목 + 한 줄 요약(sub) + '펼쳐보기'로 접힌다 — 같은 내용·같은 기능, 누르면 그대로 펼침
  * 중요한 경고·필수 정보가 들어 있으면 primary로 두거나, sub에 핵심 숫자를 적어 접혀도 보이게 한다
  */
-export function Section({ title, sub, right, children, className, tour, testid, primary }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; tour?: string; testid?: string; primary?: boolean }) {
+export function Section({ title, sub, right, children, className, tour, testid, primary, navLabel }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; tour?: string; testid?: string; primary?: boolean; /** 화면 목차(SectionNav)에 쓸 짧은 이름 — 없으면 제목 글자 */ navLabel?: string }) {
   const f = useFold(primary, [tour, testid]);
   const id = useId();
+  const nav = navLabel ?? (typeof title === "string" ? title : undefined);
   if (f.folded)
     return (
-      <Card className={className} data-tour={tour} data-testid={testid} data-folded="true">
+      <Card className={className} data-tour={tour} data-testid={testid} data-folded="true" data-nav-label={nav}>
         <button type="button" onClick={f.open} aria-expanded={false} aria-controls={id} className="hov press flex min-h-[56px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left" data-testid={testid ? `${testid}-expand` : undefined}>
           <span className="min-w-0">
             <span className="block text-[1rem] font-bold leading-snug text-ink">{title}</span>
@@ -232,7 +233,7 @@ export function Section({ title, sub, right, children, className, tour, testid, 
       </Card>
     );
   return (
-    <Card className={className} data-tour={tour} data-testid={testid}>
+    <Card className={className} data-tour={tour} data-testid={testid} data-nav-label={nav}>
       <CardHead
         title={title}
         sub={sub}

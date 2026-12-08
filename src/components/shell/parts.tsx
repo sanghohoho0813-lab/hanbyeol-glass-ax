@@ -45,6 +45,22 @@ export function Brand({ compact, sub = true, light, shell }: { compact?: boolean
 
 export { LiveClock } from "./LiveClock";
 
+/** 고정 상단 바 높이를 CSS 변수로 알린다 (그 아래에 붙는 화면 목차·고정 막대의 기준) */
+export function useHeadHeightVar(ref: React.RefObject<HTMLElement | null>, name = "--app-head-h") {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty(name, `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.removeProperty(name);
+    };
+  });
+}
+
 export function PrefsButton({ className, label }: { className?: string; label?: boolean }) {
   const [open, setOpen] = useState(false);
   return (

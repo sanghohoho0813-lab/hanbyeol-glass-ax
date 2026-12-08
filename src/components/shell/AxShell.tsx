@@ -9,7 +9,7 @@
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye, LayoutGrid, LogOut, Menu, Palette } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
@@ -20,7 +20,7 @@ import { Drawer, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
 import { CrumbProvider, HeaderTitle, MobileCrumb, useCurrentPlace } from "./crumb";
-import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, Watermark } from "./parts";
+import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, useHeadHeightVar, Watermark } from "./parts";
 import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, type NavItem } from "./nav";
 
 interface ShellData {
@@ -39,6 +39,8 @@ export function AxShell({ children }: { children: ReactNode }) {
   const { compact, render } = useDevice();
   const [drawer, setDrawer] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const head = useRef<HTMLElement>(null);
+  useHeadHeightVar(head);
   const shell = useQuery<ShellData>(me && me.role !== "customer" ? "ax.shell" : null, {}, { poll: 45_000 });
   // 데모: 로그인 화면 없이 바로 내부 데모 계정(마지막에 고른 역할, 없으면 대표)으로 들어간다 · 운영은 로그인 화면
   const auto = useDemoAutoEnter("internal");
@@ -123,8 +125,8 @@ export function AxShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 상단 바 */}
-        <header className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
-          <div className="flex min-h-14 items-center gap-2 px-3 py-1 sm:px-5 lg:min-h-16">
+        <header ref={head} className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
+          <div className="flex min-h-12 items-center gap-2 px-3 py-0.5 sm:px-5 lg:min-h-16 lg:py-1">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
               <Menu size={22} aria-hidden />
             </button>
@@ -139,16 +141,11 @@ export function AxShell({ children }: { children: ReactNode }) {
             <PrefsButton />
           </div>
           {/* 모바일 둘째 줄: 현재 위치 + 날짜·요일·시계 (메뉴를 열지 않아도 항상 보임) */}
-          <div className="flex h-8 items-center justify-between gap-3 border-t border-line/70 px-3 sm:px-5 lg:hidden" data-testid="header-sub">
+          <div className="flex h-7 items-center justify-between gap-3 border-t border-line/70 px-3 sm:px-5 lg:hidden" data-testid="header-sub">
             <MobileCrumb />
             <LiveClock className="shrink-0 text-[0.74rem] text-ink-3" />
           </div>
-          {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT") && (
-            <div className="border-t border-line bg-warn-soft/60 px-3 py-1 text-[0.72rem] text-warn sm:px-5">
-              제조조건 v{shell.data.config.version}{shell.data.config.status === "CONFIRMED" ? " 공장 확인됨 · 원가 설정은 아직 " : "은 "}<b>가설(수정 가능한 데모 설정값)</b>입니다
-              {shell.data.cost && ` · 원가 설정 v${shell.data.cost.version} (${shell.data.cost.source === "DEMO_DEFAULT" ? "데모 기본값" : shell.data.cost.source === "COST_TABLE" ? "원가표 확인" : shell.data.cost.source === "CALIBRATION" ? "정산 보정" : "수기 수정"})`} — 공장 확인 전에는 계산 결과를 참고용으로만 쓰세요.
-            </div>
-          )}
+          {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT") && <HypothesisBanner config={shell.data.config} cost={shell.data.cost} />}
         </header>
         <OfflineBanner />
         <main id="main" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
@@ -255,6 +252,37 @@ export function AxShell({ children }: { children: ReactNode }) {
       <ForcePasswordChange />
     </div>
     </CrumbProvider>
+  );
+}
+
+/**
+ * 가설 설정값 안내 (정직성 — 숨기지 않음)
+ * PC: 한 줄 전체 문장 · 휴대폰: 고정 상단이 화면의 1/3을 차지하지 않도록 한 줄 요약 + '자세히'로 전체 문장
+ */
+function HypothesisBanner({ config, cost }: { config: ShellData["config"]; cost: ShellData["cost"] }) {
+  const [open, setOpen] = useState(false);
+  const full = (
+    <>
+      제조조건 v{config.version}
+      {config.status === "CONFIRMED" ? " 공장 확인됨 · 원가 설정은 아직 " : "은 "}
+      <b>가설(수정 가능한 데모 설정값)</b>입니다
+      {cost && ` · 원가 설정 v${cost.version} (${cost.source === "DEMO_DEFAULT" ? "데모 기본값" : cost.source === "COST_TABLE" ? "원가표 확인" : cost.source === "CALIBRATION" ? "정산 보정" : "수기 수정"})`} — 공장 확인 전에는 계산 결과를 참고용으로만 쓰세요.
+    </>
+  );
+  return (
+    <div className="border-t border-line bg-warn-soft/60 px-3 text-[0.72rem] text-warn sm:px-5" data-testid="hypothesis-banner">
+      <p className="hidden py-1 lg:block">{full}</p>
+      <div className="lg:hidden">
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-7 w-full items-center gap-2 py-0.5 text-left" data-testid="hypothesis-toggle">
+          <span className="min-w-0 flex-1 truncate">
+            <b>가설 설정값</b> · 제조조건 v{config.version}
+            {cost ? ` · 원가 v${cost.version}` : ""} — 계산은 참고용
+          </span>
+          <span className="shrink-0 font-semibold underline underline-offset-2">{open ? "접기" : "자세히"}</span>
+        </button>
+        {open && <p className="pb-1.5" data-testid="hypothesis-full">{full}</p>}
+      </div>
+    </div>
   );
 }
 
