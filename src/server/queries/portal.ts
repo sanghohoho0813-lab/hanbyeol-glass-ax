@@ -106,6 +106,7 @@ export const portalHistory = query({ name: "portal.history", roles: ["customer"]
       toDecide: r.status === "QUOTED" && r.q_status === "SENT" && !!r.q_valid && r.q_valid >= qx.today,
       shipPassed: r.q_status === "SENT" && shipDatePassed(r.q_ship, qx.today),
     })),
+    today: qx.today,
   };
 });
 

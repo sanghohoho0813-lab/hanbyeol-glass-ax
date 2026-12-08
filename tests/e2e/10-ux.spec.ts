@@ -196,3 +196,26 @@ test.describe("휴대폰 대시보드 목차 · 카드", () => {
     await m.ctx.close();
   });
 });
+
+test.describe("견적 유효기간 남은 날", () => {
+  test("AX 목록 '유효 D-n' · 거래처 홈 카드·상세에 같은 남은 날 (서버 한국 날짜 기준)", async ({ page, context, browser }) => {
+    await prefs(context);
+    await loginAs(page, "office");
+    const list = (await api<{ id: string; case_no: string; customer_name: string; valid_left: number | null; ship_passed: boolean }[]>(page, "rfq.list")).body.data;
+    const sent = list.find((r) => r.valid_left != null && r.valid_left >= 0 && !r.ship_passed);
+    expect(sent, "발송했고 유효기간이 남은 견적").toBeTruthy();
+    const label = sent!.valid_left === 0 ? "오늘까지" : `D-${sent!.valid_left}`;
+    await page.goto("/ax/quotes");
+    await page.getByRole("tab", { name: /회신 대기/ }).click();
+    await expect(page.getByRole("row", { name: new RegExp(sent!.case_no) }).getByTestId("quote-valid-left")).toHaveText(`유효 ${label}`);
+    const m = await phone(browser);
+    const acc = (await (await m.page.request.get("/api/demo/accounts")).json()).accounts as { id: string; role: string; customerName: string | null }[];
+    await m.page.request.post("/api/demo/login", { data: { memberId: acc.find((a) => a.role === "customer" && a.customerName === sent!.customer_name)!.id }, headers: { origin: BASE } });
+    await m.page.goto("/portal");
+    const card = m.page.getByTestId("portal-quote-card").filter({ hasText: sent!.case_no });
+    await expect(card.getByTestId("valid-left")).toHaveText(`유효기간 ${label}`);
+    await card.click();
+    await expect(m.page.getByTestId("valid-left")).toContainText(label);
+    await m.ctx.close();
+  });
+});

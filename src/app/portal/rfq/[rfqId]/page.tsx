@@ -6,6 +6,7 @@ import { CalendarClock, CheckCircle2, FileDown } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, PRODUCT_LABEL } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
+import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
@@ -71,7 +72,14 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                       출하 가능일 <b className={shipPassed ? "line-through decoration-1" : undefined}>{day(qt.ship_date)}</b>
                       {shipPassed && " (지남)"}
                     </p>
-                    <p className={qt.expired ? "font-bold text-bad" : "text-ink-3"}>유효기간 {day(qt.valid_until)}{qt.expired && " (만료)"}</p>
+                    <p className={qt.expired ? "font-bold text-bad" : "text-ink-3"}>
+                      유효기간 {day(qt.valid_until)}
+                      {qt.expired && " (만료)"}
+                      {!qt.expired && qt.status === "SENT" && (() => {
+                        const v = validLeftLabel(qt.valid_until, d.today);
+                        return v ? <span className={v.urgent ? "ml-1 font-bold text-warn" : "ml-1"} data-testid="valid-left">({v.label})</span> : null;
+                      })()}
+                    </p>
                   </div>
                 </div>
                 <div className="overflow-x-auto">

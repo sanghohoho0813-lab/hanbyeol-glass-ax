@@ -13,6 +13,7 @@ import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
 import { day, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
+import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
@@ -49,6 +50,7 @@ interface Rfq {
 interface H {
   orders: Order[];
   rfqs: Rfq[];
+  today: string;
 }
 
 type Row = { kind: "rfq"; at: string; done: boolean; rank: number; r: Rfq } | { kind: "order"; at: string; done: boolean; rank: number; o: Order };
@@ -100,14 +102,15 @@ function HistoryBody({ d, tab, setTab }: { d: H; tab: Tab; setTab: (t: Tab) => v
         </Card>
       ) : (
         <ul className="space-y-3" data-testid="history-list">
-          {list.map((row) => (row.kind === "rfq" ? <RfqRow key={`r-${row.r.id}`} r={row.r} /> : <OrderRow key={`o-${row.o.id}`} o={row.o} />))}
+          {list.map((row) => (row.kind === "rfq" ? <RfqRow key={`r-${row.r.id}`} r={row.r} today={d.today} /> : <OrderRow key={`o-${row.o.id}`} o={row.o} />))}
         </ul>
       )}
     </>
   );
 }
 
-function RfqRow({ r }: { r: Rfq }) {
+function RfqRow({ r, today }: { r: Rfq; today: string }) {
+  const left = r.toDecide && !r.shipPassed ? validLeftLabel(r.q_valid, today) : null;
   const tone = r.toDecide ? (r.shipPassed ? "warn" : "theme") : r.status === "DECLINED" ? "bad" : r.open ? "info" : "neutral";
   return (
     <li>
@@ -128,8 +131,13 @@ function RfqRow({ r }: { r: Rfq }) {
             </>
           )}
         </p>
+        {left && (
+          <span className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[0.72rem] font-bold ${left.urgent ? "bg-warn-soft text-warn" : "bg-surface-2 text-ink-3"}`} data-testid="valid-left">
+            유효기간 {left.label}
+          </span>
+        )}
         {r.toDecide && (
-          <span className="mt-2 inline-flex items-center gap-1 text-[0.84rem] font-semibold text-tink">
+          <span className="mt-2 flex items-center gap-1 text-[0.84rem] font-semibold text-tink">
             {r.shipPassed ? "새 출하일 요청하기" : "확인하고 발주하기"} <ArrowRight size={15} aria-hidden />
           </span>
         )}

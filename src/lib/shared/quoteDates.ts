@@ -9,3 +9,18 @@ export function shipDatePassed(shipDate: string | null | undefined, today: strin
 }
 
 export const SHIP_PASSED_MESSAGE = "견적의 출하 가능일이 이미 지났습니다. 지금 생산 일정으로 새 출하일을 받아야 발주할 수 있습니다. '새 출하일 요청'(변경 요청)을 눌러주세요.";
+
+/** 한국 날짜 문자열 사이 일수 (to − from) — 유효기간 남은 날 표시용 (서버의 오늘 날짜를 넘겨 받는다 · 기기 시계 사용 안 함) */
+export function daysBetween(from: string, to: string): number {
+  const a = Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 1, +from.slice(8, 10));
+  const b = Date.UTC(+to.slice(0, 4), +to.slice(5, 7) - 1, +to.slice(8, 10));
+  return Math.round((b - a) / 86_400_000);
+}
+
+/** 유효기간 남은 날 표시 — 0일이면 '오늘까지', 지났으면 null (만료는 따로 표시) */
+export function validLeftLabel(validUntil: string | null | undefined, today: string): { days: number; label: string; urgent: boolean } | null {
+  if (!validUntil) return null;
+  const d = daysBetween(today, validUntil);
+  if (d < 0) return null;
+  return { days: d, label: d === 0 ? "오늘까지" : `D-${d}`, urgent: d <= 3 };
+}

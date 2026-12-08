@@ -4,6 +4,7 @@ import { ArrowRight, Plus, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
 import { ago, day, dt, won } from "@/lib/client/format";
+import { validLeftLabel } from "@/lib/shared/quoteDates";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
 import { Steps } from "@/components/portal/Steps";
@@ -80,6 +81,7 @@ export default function PortalHome() {
                       <p className="text-[0.78rem] text-ink-3">
                         부가세 포함 · <span className={x.shipPassed ? "font-semibold text-bad" : undefined}>출하 가능 {day(x.ship_date)}{x.shipPassed && " (지남)"}</span> · 유효 {day(x.valid_until)}까지
                       </p>
+                      <ValidLeft validUntil={x.valid_until} today={d.today} />
                       <span className="mt-2 inline-flex items-center gap-1 text-[0.84rem] font-semibold text-tink">
                         {x.shipPassed ? "새 출하일 요청하기" : "확인하고 발주하기"} <ArrowRight size={15} aria-hidden />
                       </span>
@@ -186,5 +188,16 @@ function OrderCard({ o }: { o: Home["orders"][number] }) {
       </div>
       <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />
     </PortalLink>
+  );
+}
+
+/** 견적 유효기간 남은 날 (서버의 오늘 날짜 기준 · 3일 이하는 강조) */
+function ValidLeft({ validUntil, today }: { validUntil: string; today: string }) {
+  const v = validLeftLabel(validUntil, today);
+  if (!v) return null;
+  return (
+    <span className={`mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[0.72rem] font-bold ${v.urgent ? "bg-warn-soft text-warn" : "bg-surface-2 text-ink-3"}`} data-testid="valid-left">
+      유효기간 {v.label}
+    </span>
   );
 }

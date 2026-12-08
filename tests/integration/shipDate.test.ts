@@ -112,3 +112,16 @@ describe("출하 가능일이 지난 견적", () => {
     expect(ord.promised_date >= today).toBe(true);
   });
 });
+
+describe("유효기간 남은 날", () => {
+  it("한국 날짜 기준 일수 · 오늘까지 · 지나면 표시 안 함 · 3일 이하는 급함", async () => {
+    const { daysBetween, validLeftLabel } = await import("@/lib/shared/quoteDates");
+    expect(daysBetween("2026-12-08", "2026-12-17")).toBe(9);
+    expect(daysBetween("2026-12-31", "2027-01-02")).toBe(2);
+    expect(validLeftLabel("2026-12-08", "2026-12-08")).toEqual({ days: 0, label: "오늘까지", urgent: true });
+    expect(validLeftLabel("2026-12-11", "2026-12-08")).toEqual({ days: 3, label: "D-3", urgent: true });
+    expect(validLeftLabel("2026-12-17", "2026-12-08")?.urgent).toBe(false);
+    expect(validLeftLabel("2026-12-07", "2026-12-08")).toBeNull();
+    expect(validLeftLabel(null, "2026-12-08")).toBeNull();
+  });
+});

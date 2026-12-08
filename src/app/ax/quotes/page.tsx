@@ -29,6 +29,8 @@ interface Row {
   supply_amount: number | null;
   ship_date: string | null;
   ship_passed?: boolean;
+  /** 발송한 견적의 유효기간 남은 날 (서버 한국 날짜 기준) */
+  valid_left?: number | null;
   valid_until: string | null;
   verdict: string | null;
   est_margin_rate?: number | null;
@@ -138,6 +140,7 @@ function Quotes() {
                           </td>
                           <td>
                             <SB map={RFQ_STATUS} v={r.status} />
+                            {r.valid_left != null && r.valid_left >= 0 && !r.ship_passed && <span className={cx("mt-0.5 block text-[0.7rem] font-semibold", r.valid_left <= 3 ? "text-warn" : "text-ink-3")} data-testid="quote-valid-left">유효 {r.valid_left === 0 ? "오늘까지" : `D-${r.valid_left}`}</span>}
                           </td>
                           <td>{r.verdict ? <SB map={VERDICT} v={r.verdict} /> : <span className="text-ink-3">계산 전</span>}</td>
                           {canPrice && <td className="num text-right">{r.verdict === "BLOCKED" ? "—" : won(r.supply_amount)}</td>}
@@ -171,6 +174,7 @@ function Quotes() {
                           {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className={cx("num", r.est_margin_rate != null && r.est_margin_rate < 0.08 ? "font-semibold text-bad" : "text-ink-3")}>마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
                           {r.ship_date && <span className={r.ship_passed ? "font-semibold text-bad" : "text-ink-3"}>출하 {day(r.ship_date)}</span>}
                           {r.ship_passed && <Badge tone="bad">출하일 지남 · 재견적 필요</Badge>}
+                          {r.valid_left != null && r.valid_left >= 0 && !r.ship_passed && <Badge tone={r.valid_left <= 3 ? "warn" : "neutral"}>유효 {r.valid_left === 0 ? "오늘까지" : `D-${r.valid_left}`}</Badge>}
                           {r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="text-[0.74rem] font-semibold text-warn">희망 {day(r.requested_date)} 초과</span>}
                         </div>
                       </Link>
