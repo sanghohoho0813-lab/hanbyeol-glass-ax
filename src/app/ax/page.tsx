@@ -12,6 +12,7 @@ import { CaseNo, DueBadge, GradeBadge, HBars, KpiCard, Q, SB, Section, TableWrap
 import type { MarginGrade } from "@/lib/engine/salesView";
 import { Badge, Card, Empty, PageHead, Stat, cx } from "@/components/ui/ui";
 import { Disclose, SimpleOnly, revealTarget } from "@/components/view";
+import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
 import { useView } from "@/lib/client/view";
 
@@ -56,17 +57,19 @@ export default function TodayPage() {
   const priceOk = me?.role !== "production";
   const { simple } = useView();
   return (
-    <div>
+    <div data-nav-scope>
       <PageHead kicker={day(q.data?.today ?? null)} right={<AiButton actionId="AX_TODAY_BRIEFING" />} title={`${me?.name ?? ""}님, 오늘 처리할 일입니다`} sub={simple ? "지금 할 일과 핵심 숫자만 먼저 보여줍니다. 나머지는 ‘전체 현황 보기’에 있습니다." : "숫자를 누르면 해당 목록으로 이동합니다. 모든 수치는 이 시스템에 기록된 데이터로 계산합니다."} />
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">
+            {/* 긴 대시보드 목차 (휴대폰 기본 보기에서 특히 김) — 이 묶음의 직계 자식이어야 상단에 붙는다 */}
+            <SectionNav topLabel="맨 위" />
             <TopActions rows={d.topActions} />
             <SimpleOnly>
               <SimpleToday d={d} priceOk={priceOk} />
             </SimpleOnly>
             <Disclose label="전체 현황 보기" hint="처리할 일 6종 · 거래처 요청 접수함 · 확인 신호 · 견적 판단 대기 · 납기 · 공정 부하 · 매출 · Money KPI" reveals={["today-queue", "today-insights", "inbox"]} testid="today-more">
-            <section data-tour="today-queue" aria-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
+            <section data-tour="today-queue" aria-label="처리할 일" data-nav-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
               {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
               {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub="발송 후 거래처 결정 대기" href="/ax/quotes?status=QUOTED" />}
               <Stat label="계획 전 주문" value={d.queue.toPlan} sub="발주 확정 · 생산계획 필요" tone={d.queue.toPlan ? "warn" : undefined} href="/ax/production" testid="q-toplan" />
@@ -102,7 +105,28 @@ export default function TodayPage() {
                   {d.pendingQuotes.length === 0 ? (
                     <Empty title="판단할 견적이 없습니다." />
                   ) : (
-                    <TableWrap>
+                    <>
+                    {/* 좁은 화면: 같은 내용을 카드로 (표의 사건번호가 두 줄로 깨지지 않게) */}
+                    <ul className="-mx-5 divide-y divide-line border-t border-line @2xl/main:hidden" data-testid="pending-cards">
+                      {d.pendingQuotes.map((p) => (
+                        <li key={p.rfq_id}>
+                          <Link href={`/ax/quotes/${p.rfq_id}`} className="hov hov-row press block px-5 py-3">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="num whitespace-nowrap rounded-md bg-surface-2 px-1.5 py-0.5 text-[0.74rem] font-bold text-ink-2">{p.case_no}</span>
+                              <b className="min-w-0 truncate">{p.customer_name}</b>
+                              <SB map={VERDICT} v={p.verdict} />
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8rem] text-ink-3">
+                              {p.verdict !== "BLOCKED" && <span className="num font-bold text-ink">{won(p.supply_amount)}</span>}
+                              {p.verdict !== "BLOCKED" && <GradeBadge g={p.margin_grade} />}
+                              <span className="num">출하 {day(p.ship_date)}</span>
+                              {p.requested_date && p.ship_date > p.requested_date && <Badge tone="warn">희망일 초과</Badge>}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                    <TableWrap className="hidden @2xl/main:block">
                       <table className="tbl min-w-[640px]">
                         <thead>
                           <tr>
@@ -139,6 +163,7 @@ export default function TodayPage() {
                         </tbody>
                       </table>
                     </TableWrap>
+                    </>
                   )}
                 </Section>
               ) : (
@@ -352,7 +377,7 @@ function DueSoonCard({ rows }: { rows: Dash["dueSoon"] }) {
 function TopActions({ rows }: { rows: Dash["topActions"] }) {
   if (!rows.length) return null;
   return (
-    <section aria-label="지금 먼저 할 일" className="rise rounded-[var(--radius-card)] border border-active/25 bg-active-soft/40 p-3.5" data-testid="top-actions">
+    <section aria-label="지금 먼저 할 일" data-nav-label="지금 할 일" className="rise rounded-[var(--radius-card)] border border-active/25 bg-active-soft/40 p-3.5" data-testid="top-actions">
       <div className="mb-2 flex items-center gap-2 text-[0.82rem] font-bold text-tink">
         <Target size={16} aria-hidden /> 지금 먼저 할 일
         <Link href="/ax/coach" className="hov ml-auto text-[0.76rem] font-semibold text-tink hover:underline">

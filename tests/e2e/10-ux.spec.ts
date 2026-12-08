@@ -173,3 +173,26 @@ test.describe("거래처 거래 내역", () => {
     await page.waitForURL(/\/portal\/history$/);
   });
 });
+
+test.describe("휴대폰 대시보드 목차 · 카드", () => {
+  test("오늘의 업무·생산계획에도 목차 · 견적 판단 대기는 휴대폰에서 카드(사건번호 한 줄)", async ({ browser }) => {
+    const m = await phone(browser);
+    const p = m.page;
+    await loginAs(p, "ceo");
+    await p.goto("/ax");
+    await expect(p.getByTestId("section-nav")).toBeVisible();
+    const items = await p.getByTestId("section-nav-item").allInnerTexts();
+    for (const want of ["지금 할 일", "처리할 일", "견적 판단 대기"]) expect(items).toContain(want);
+    const cards = p.getByTestId("pending-cards");
+    await expect(cards).toBeVisible();
+    const badge = cards.locator("li").first().locator(".num").first();
+    const lineH = await badge.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) || e.getBoundingClientRect().height);
+    expect((await badge.boundingBox())!.height).toBeLessThanOrEqual(lineH * 1.6);
+    await p.getByTestId("section-nav-item").filter({ hasText: "견적 판단 대기" }).click();
+    await expect(p.locator('[data-testid="section-nav-item"][aria-current="true"]')).toHaveText("견적 판단 대기");
+    await p.goto("/ax/production");
+    await expect(p.getByTestId("section-nav")).toBeVisible();
+    expect(await p.getByTestId("section-nav-item").allInnerTexts()).toContain("계획 전 주문");
+    await m.ctx.close();
+  });
+});

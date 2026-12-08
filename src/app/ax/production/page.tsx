@@ -13,6 +13,7 @@ import { CmdButton, ReasonButton } from "@/components/actions";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
 import { Disclose, revealTarget } from "@/components/view";
+import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
 import { useView } from "@/lib/client/view";
 
@@ -45,7 +46,7 @@ function Production() {
   const rush = sp.get("rush");
   const { simple } = useView();
   return (
-    <div>
+    <div data-nav-scope>
       <PageHead
         title="생산계획"
         sub={simple ? "계획할 주문 → 재단 → 강화로 순서로 처리하세요. 전체 일정·공정 부하는 아래에서 펼쳐 봅니다." : "발주 확정 주문을 재질별로 묶어 원판·잔재 배치와 강화로 적재를 계산하고, 유한용량 일정으로 출하일을 다시 계산합니다."}
@@ -61,6 +62,7 @@ function Production() {
       <Q q={q} rows={8}>
         {(d) => (
           <div className="space-y-5">
+            <SectionNav topLabel="맨 위" />
             {simple && d.orders.some((o) => o.late) && (
               // 간편 보기에서도 납기 위험은 접지 않는다
               <Notice tone="bad" title={`납기 지연 위험 ${d.orders.filter((o) => o.late).length}건`}>
