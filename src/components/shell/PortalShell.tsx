@@ -54,7 +54,9 @@ function Inner({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const head = useRef<HTMLElement>(null);
+  const banner = useRef<HTMLDivElement>(null);
   useHeadHeightVar(head);
+  useHeadHeightVar(banner, "--preview-h");
   const { render } = useDevice();
 
   useEffect(() => {
@@ -102,7 +104,7 @@ function Inner({ children }: { children: ReactNode }) {
       <div className="min-h-[calc(100dvh-var(--demo-h,0px))] bg-[#f6f6f4]">
         <OfflineBanner />
         {preview && (
-          <div className="no-print sticky top-[var(--demo-h,0px)] z-40 flex flex-wrap items-center justify-between gap-2 bg-[#1d2733] px-4 py-2 text-[0.8rem] text-white" data-testid="preview-banner">
+          <div ref={banner} className="no-print sticky top-[var(--demo-h,0px)] z-40 flex flex-wrap items-center justify-between gap-2 bg-[#1d2733] px-4 py-2 text-[0.8rem] text-white" data-testid="preview-banner">
             <span className="inline-flex items-center gap-1.5">
               <Eye size={15} aria-hidden /> 고객 화면 미리보기 · <b>{name || "거래처"}</b> 계정과 같은 서버 권한 · 읽기 전용
             </span>
@@ -111,7 +113,7 @@ function Inner({ children }: { children: ReactNode }) {
             </Link>
           </div>
         )}
-        <header ref={head} className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+2.25rem)]" : "top-[var(--demo-h,0px)]")}>
+        <header ref={head} className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+var(--preview-h,2.25rem))]" : "top-[var(--demo-h,0px)]")}>
           <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 lg:h-16">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#f1f2f4] md:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
               <Menu size={22} aria-hidden />

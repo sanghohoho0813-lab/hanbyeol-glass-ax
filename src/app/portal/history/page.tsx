@@ -6,8 +6,8 @@
  * - 완료 주문은 '같은 품목 다시 요청'(확인 후 새 견적 요청 · 서버 재주문 명령)
  * 원가·마진·다른 거래처 정보는 서버 응답에 없다 (거래처 DB 역할·행 보안).
  */
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
@@ -46,6 +46,7 @@ interface Rfq {
   open: boolean;
   toDecide: boolean;
   shipPassed: boolean;
+  expired: boolean;
 }
 interface H {
   orders: Order[];
@@ -60,7 +61,19 @@ const orderDone = (o: Order) => o.status === "CLOSED" || o.status === "SHIPPED";
 
 export default function PortalHistoryPage() {
   const q = useQuery<H>("portal.history", {});
-  const [tab, setTab] = useState<Tab>("open");
+  // 탭은 주소에 (?tab=done) — 상세에서 '돌아가기'로 와도 보던 탭 그대로
+  const sp = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  const t = sp.get("tab");
+  const tab: Tab = t === "done" || t === "all" ? t : "open";
+  const setTab = (v: Tab) => {
+    const n = new URLSearchParams(sp.toString());
+    if (v === "open") n.delete("tab");
+    else n.set("tab", v);
+    const qs = n.toString();
+    router.replace(qs ? `${path}?${qs}` : path, { scroll: false });
+  };
   return (
     <div>
       <h1 className="mb-1 text-[1.5rem] font-extrabold tracking-tight">거래 내역</h1>
@@ -120,7 +133,7 @@ function RfqRow({ r, today }: { r: Rfq; today: string }) {
             <span className="num mr-1.5 rounded-md bg-surface-2 px-1.5 py-0.5 text-[0.7rem] font-bold text-ink-3">견적 요청</span>
             <span className="num text-[0.78rem] font-bold text-ink-3">{r.case_no}</span> <b>{r.site_name || "현장 미기재"}</b>
           </span>
-          <Badge tone={tone}>{r.toDecide ? (r.shipPassed ? "출하일 지남 · 새 출하일 필요" : "견적 도착 · 결정 필요") : r.label}</Badge>
+          <Badge tone={tone}>{r.toDecide ? (r.shipPassed ? "출하일 지남 · 새 출하일 필요" : "견적 도착 · 결정 필요") : r.expired && r.open ? "견적 만료 · 변경 요청 필요" : r.label}</Badge>
         </div>
         <p className="num mt-1 text-[0.8rem] text-ink-3">
           요청 {day(r.created_at)} · {r.lines}종 {r.pieces}장

@@ -28,6 +28,13 @@ function targets(scope: HTMLElement | null): HTMLElement[] {
   return Array.from(scope.querySelectorAll<HTMLElement>("[data-nav-label]")).filter((el) => visible(el) && !el.closest("[data-nav-skip]"));
 }
 
+/** 막대가 상단에 붙었을 때의 아래쪽 위치 (아직 안 붙은 처음 화면에서도 같은 기준으로 이동·표시) */
+function stuckBottom(bar: HTMLElement | null): number {
+  if (!bar) return 0;
+  const top = parseFloat(getComputedStyle(bar).top) || 0;
+  return top + bar.offsetHeight;
+}
+
 export function SectionNav({ min = 3, testid = "section-nav", topLabel = "맨 위 · 처리", className }: { min?: number; testid?: string; topLabel?: string; className?: string }) {
   const bar = useRef<HTMLElement>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -76,21 +83,45 @@ export function SectionNav({ min = 3, testid = "section-nav", topLabel = "맨 �
       if (lock.current && lock.current.until > Date.now()) return setActive(lock.current.key);
       const scope = scopeOf(bar.current);
       // 막대 아래 화면 윗부분(최대 160px)에 걸친 섹션을 '지금 보는 섹션'으로
-      const line = (bar.current?.getBoundingClientRect().bottom ?? 0) + Math.min(160, window.innerHeight * 0.25);
+      const line = stuckBottom(bar.current) + Math.min(160, window.innerHeight * 0.25);
       const els = targets(scope).map((el) => ({ key: el.dataset.navKey ?? null, top: el.getBoundingClientRect().top }));
       const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
       const pool = atBottom ? els.filter((e) => e.top < window.innerHeight) : els.filter((e) => e.top <= line);
       const best = pool.reduce<{ key: string | null; top: number } | null>((a, e) => (!a || e.top > a.top ? e : a), null);
       setActive(best?.key ?? null);
     };
+    // 스크롤마다가 아니라 화면을 그릴 때 한 번만 계산
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        on();
+      });
+    };
     on();
-    window.addEventListener("scroll", on, { passive: true });
-    window.addEventListener("resize", on);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
     return () => {
-      window.removeEventListener("scroll", on);
-      window.removeEventListener("resize", on);
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
     };
   }, [items]);
+
+  // 목차 높이를 스크롤 여백(scroll-padding)에 더한다 — 앵커·포커스 이동이 목차 밑에 숨지 않게
+  useEffect(() => {
+    const el = bar.current;
+    if (!el || !items.length) return;
+    const set = () => document.documentElement.style.setProperty("--toc-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.removeProperty("--toc-h");
+    };
+  }, [items.length]);
 
   // 지금 칩이 막대 밖에 있으면 막대만 가로로 맞춘다 (화면 전체는 움직이지 않음)
   useEffect(() => {
@@ -112,9 +143,12 @@ export function SectionNav({ min = 3, testid = "section-nav", topLabel = "맨 �
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const t = find() ?? el;
-        const offset = (bar.current?.getBoundingClientRect().bottom ?? 0) + 8;
+        const offset = stuckBottom(bar.current) + 8;
         window.scrollTo({ top: window.scrollY + t.getBoundingClientRect().top - offset, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-        (t.querySelector<HTMLElement>("h2, h3, button") ?? t).focus?.({ preventScroll: true });
+        // 키보드·화면 읽기: 이동한 섹션 제목으로 포커스 (제목은 원래 포커스를 받지 않으므로 -1)
+        const head = t.querySelector<HTMLElement>("h2, h3") ?? t;
+        if (!head.hasAttribute("tabindex")) head.setAttribute("tabindex", "-1");
+        head.focus({ preventScroll: true });
         lock.current = { key, until: Date.now() + 900 };
         setActive(key);
       }),
@@ -126,13 +160,13 @@ export function SectionNav({ min = 3, testid = "section-nav", topLabel = "맨 �
     <nav
       ref={bar}
       aria-label="이 화면의 목차"
-      className={cx("no-print sticky z-20 -mx-3 bg-canvas/95 px-3 py-1.5 backdrop-blur-md sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7", hidden && "hidden", className)}
+      className={cx("no-print sticky z-20 -mx-3 bg-canvas/95 px-3 py-1 backdrop-blur-md sm:-mx-5 sm:px-5 lg:-mx-7 lg:px-7", hidden && "hidden", className)}
       style={{ top: "calc(var(--demo-h, 0px) + var(--app-head-h, 0px))" }}
       data-nav-skip
       data-testid={testid}
     >
       <div ref={strip} className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="hov press inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface px-3 text-[0.78rem] font-semibold text-ink-2 lg:h-9" data-testid={`${testid}-top`}>
+        <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="hov press inline-flex h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface px-3 text-[0.78rem] font-semibold text-ink-2 lg:h-9" data-testid={`${testid}-top`}>
           <ArrowUp size={14} aria-hidden /> {topLabel}
         </button>
         {items.map((it) => {
@@ -143,7 +177,7 @@ export function SectionNav({ min = 3, testid = "section-nav", topLabel = "맨 �
               type="button"
               onClick={() => go(it.key)}
               aria-current={on ? "true" : undefined}
-              className={cx("hov press inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[0.78rem] lg:h-9", on ? "bg-ink font-bold text-white" : "border border-line bg-surface font-semibold text-ink-2 hover:bg-surface-2")}
+              className={cx("hov press inline-flex h-[44px] shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[0.78rem] lg:h-9", on ? "bg-ink font-bold text-white" : "border border-line bg-surface font-semibold text-ink-2 hover:bg-surface-2")}
               data-testid={`${testid}-item`}
             >
               {it.label}

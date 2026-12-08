@@ -31,7 +31,8 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
   );
   // 발송했지만 출하 가능일이 이미 지난 견적 — 그대로는 발주할 수 없음 (새 출하일로 다시 보내야 함)
   for (const r of rows) {
-    r.ship_passed = !r.order_id && (r.quote_status === "SENT" || r.quote_status === "ACCEPTED") && shipDatePassed(r.ship_date as string | null, qx.today);
+    // 작성 중·승인된 견적도 포함 — 계산 후 오래 두어 출하일이 지난 초안은 승인·발송이 막힌다 (다시 계산 필요)
+    r.ship_passed = !r.order_id && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(r.quote_status as string) && shipDatePassed(r.ship_date as string | null, qx.today);
     // 발송한 견적의 유효기간 남은 날 (회신 확인 연락 우선순위) — 서버의 한국 날짜 기준
     r.valid_left = r.quote_status === "SENT" && r.valid_until ? daysBetween(qx.today, r.valid_until as string) : null;
   }
@@ -79,7 +80,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
     next: rfqNextAction(status, (latest?.status as QuoteStatus | undefined) ?? null, (costing as { verdict?: string } | null)?.verdict ?? null),
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
-  const shipPassed = !!latest && !order && (latest.status === "SENT" || latest.status === "ACCEPTED") && shipDatePassed(latest.ship_date as string | null, qx.today);
+  const shipPassed = !!latest && !order && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(latest.status as string) && shipDatePassed(latest.ship_date as string | null, qx.today);
   return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
 });
 

@@ -57,7 +57,7 @@ export default function PortalHome() {
             {toDecide.length > 0 && (
               <PortalLink href={`/portal/rfq/${toDecide[0].rfq_id}`} className="hov press flex min-h-[52px] items-center gap-3 rounded-[var(--radius-card)] border border-[var(--t-active)]/40 bg-active-soft px-4 py-3" testid="portal-quote-alert">
                 <span className="min-w-0 flex-1 text-[0.92rem] font-bold text-ink">
-                  견적이 도착했습니다 · {toDecide.length}건 <span className="font-normal text-ink-2">— 금액·출하 가능일을 확인하고 발주하세요</span>
+                  견적이 도착했습니다 · {toDecide.length}건 <span className="font-normal text-ink-2">— {toDecide.every((x) => x.shipPassed) ? "출하 가능일이 지나 새 출하일 요청이 필요합니다" : "금액·출하 가능일을 확인하고 결정하세요"}</span>
                 </span>
                 <ArrowRight size={17} className="shrink-0 text-tink" aria-hidden />
               </PortalLink>

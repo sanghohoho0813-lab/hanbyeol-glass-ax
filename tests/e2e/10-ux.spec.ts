@@ -18,8 +18,8 @@ test.describe("출하 가능일이 지난 견적", () => {
   test("AX 목록·상세 표시 → 거래처(휴대폰) 발주 대신 새 출하일 요청 → AX 다시 계산하면 새 차수 출하일은 오늘 이후", async ({ page, context, browser }) => {
     await prefs(context);
     await loginAs(page, "office");
-    const list = (await api<{ id: string; case_no: string; site_name: string; ship_passed: boolean; customer_name: string }[]>(page, "rfq.list")).body.data;
-    const stale = list.find((r) => r.ship_passed);
+    const list = (await api<{ id: string; case_no: string; site_name: string; ship_passed: boolean; quote_status: string; customer_name: string }[]>(page, "rfq.list")).body.data;
+    const stale = list.find((r) => r.ship_passed && r.quote_status === "SENT" && r.site_name.includes("청주"));
     expect(stale, "시드에 출하 가능일이 지난 발송 견적이 있어야 함").toBeTruthy();
     // AX 목록: 출하일 지남 표시
     await page.goto("/ax/quotes");
@@ -56,6 +56,33 @@ test.describe("출하 가능일이 지난 견적", () => {
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(new Date());
     expect(d.quotes[0].status).toBe("DRAFT");
     expect(d.quotes[0].ship_date >= today).toBe(true);
+  });
+});
+
+test.describe("출하 가능일이 지난 견적 — 내부에서 바로 다시 견적", () => {
+  test("AX 상세 '새 출하일로 다시 견적'(확인 창) → 같은 품목 새 차수 초안 · 출하일 오늘 이후 · 경고 사라지고 승인 가능", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "office");
+    const list = (await api<{ id: string; site_name: string; ship_passed: boolean; quote_status: string }[]>(page, "rfq.list")).body.data;
+    const stale = list.find((r) => r.ship_passed && r.quote_status === "SENT" && r.site_name.includes("진천"));
+    expect(stale, "시드에 내부 재견적용 두 번째 사례(진천)가 있어야 함").toBeTruthy();
+    const before = (await api<{ lines: { width_mm: number; height_mm: number; qty: number }[] }>(page, "rfq.detail", { rfqId: stale!.id })).body.data;
+    const pick = (ls: { width_mm: number; height_mm: number; qty: number }[]) => ls.map((l) => [l.width_mm, l.height_mm, l.qty]);
+    await page.goto(`/ax/quotes/${stale!.id}`);
+    await expect(page.getByTestId("quote-ship-passed-notice")).toContainText("발주할 수 없습니다");
+    await page.getByTestId("quote-requote").click();
+    await expect(page.getByRole("dialog")).toContainText("다시");
+    await page.getByTestId("quote-requote-ok").click();
+    await expect.poll(async () => (await api<{ quotes: { revision: number }[] }>(page, "rfq.detail", { rfqId: stale!.id })).body.data.quotes[0].revision).toBe(2);
+    const d = (await api<{ quotes: { status: string; ship_date: string }[]; shipPassed: boolean; lines: { width_mm: number; height_mm: number; qty: number }[] }>(page, "rfq.detail", { rfqId: stale!.id })).body.data;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(new Date());
+    expect(d.quotes[0].status).toBe("DRAFT");
+    expect(d.quotes[0].ship_date >= today).toBe(true);
+    expect(d.shipPassed).toBe(false);
+    expect(pick(d.lines)).toEqual(pick(before.lines));
+    await expect(page.getByTestId("quote-ship-passed-notice")).toHaveCount(0);
+    await expect(page.getByTestId("quote-approve-stale")).toHaveCount(0);
+    await expect(page.getByTestId("quote-approve")).toBeVisible();
   });
 });
 
@@ -112,6 +139,10 @@ test.describe("긴 상세 화면 목차", () => {
     await expect.poll(async () => (await nav.boundingBox())!.y).toBeGreaterThanOrEqual(0);
     const headBottom = await p.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
     expect(Math.abs((await nav.boundingBox())!.y - headBottom)).toBeLessThanOrEqual(2);
+    // 고정 영역 예산 (HEADER_NAV_SETTINGS_CONTRACT §1): 상단 + 목차 ≤ 37% (데모 바 포함) · 데모 바(데모 전용)를 뺀 운영 기준 ≤ 30%
+    const fixed = await nav.evaluate((e) => ({ bottom: e.getBoundingClientRect().bottom, demo: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--demo-h")) || 0, vh: innerHeight }));
+    expect(fixed.bottom / fixed.vh, "데모: 상단+목차 비율").toBeLessThanOrEqual(0.37);
+    expect((fixed.bottom - fixed.demo) / fixed.vh, "운영 기준: 상단+목차 비율").toBeLessThanOrEqual(0.3);
     await expect(p.locator('[data-testid="section-nav-item"][aria-current="true"]')).toHaveCount(1);
     await p.getByTestId("section-nav-item").filter({ hasText: "출하일 계산" }).click();
     const target = p.getByTestId("schedule-card");
@@ -160,8 +191,21 @@ test.describe("거래처 거래 내역", () => {
     await tab("전체").click();
     await expect(page.getByTestId("history-list").locator(":scope > li")).toHaveCount(openN + doneN);
     expect(await page.getByTestId("history-rfq").count()).toBeGreaterThanOrEqual(1);
-    // 완료 주문 → 같은 품목 다시 요청 (확인 창 → 새 견적 요청 화면)
+    // 특정 건: 완료 주문은 '완료'에만, 진행 중 주문은 '진행 중'에만
+    const closed = h.orders.find((o) => o.status === "CLOSED");
+    const running = h.orders.find((o) => !["CLOSED", "SHIPPED"].includes(o.status));
+    const rowOf = (id: string) => page.locator(`[data-testid="history-row"][href*="${id}"]`);
+    await tab("진행 중").click();
+    if (closed) await expect(rowOf(closed.id)).toHaveCount(0);
+    if (running) await expect(rowOf(running.id)).toHaveCount(1);
+    // 탭은 주소에 남는다 (새로 고침·돌아가기 후에도 같은 탭)
     await tab("완료").click();
+    await expect(page).toHaveURL(/\?tab=done/);
+    await page.reload();
+    await expect(tab("완료")).toHaveAttribute("aria-selected", "true");
+    if (closed) await expect(rowOf(closed.id)).toHaveCount(1);
+    if (running) await expect(rowOf(running.id)).toHaveCount(0);
+    // 완료 주문 → 같은 품목 다시 요청 (확인 창 → 새 견적 요청 화면)
     await page.getByTestId("history-reorder").first().click();
     await expect(page.getByRole("dialog", { name: "같은 품목 다시 요청" })).toBeVisible();
     await page.getByRole("dialog").getByRole("button", { name: "견적 요청 보내기" }).click();

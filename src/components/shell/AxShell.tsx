@@ -275,8 +275,8 @@ function HypothesisBanner({ config, cost }: { config: ShellData["config"]; cost:
       <div className="lg:hidden">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-7 w-full items-center gap-2 py-0.5 text-left" data-testid="hypothesis-toggle">
           <span className="min-w-0 flex-1 truncate">
-            <b>가설 설정값</b> · 제조조건 v{config.version}
-            {cost ? ` · 원가 v${cost.version}` : ""} — 계산은 참고용
+            <b>가설 설정값</b> ·{" "}
+            {[config.status !== "CONFIRMED" && `제조조건 v${config.version}`, cost?.source === "DEMO_DEFAULT" && `원가 v${cost.version}`].filter(Boolean).join(" · ")} — 계산은 참고용
           </span>
           <span className="shrink-0 font-semibold underline underline-offset-2">{open ? "접기" : "자세히"}</span>
         </button>

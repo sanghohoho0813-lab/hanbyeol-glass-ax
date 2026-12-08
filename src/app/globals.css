@@ -61,7 +61,7 @@ html {
   -webkit-text-size-adjust: 100%;
   text-rendering: optimizeLegibility;
   /* 고정 상단(데모 바·상단 바) 아래로 맞춰 스크롤 — 화면 이동·목차 이동·앵커가 제목을 상단 바 밑에 숨기지 않게 (2026-12) */
-  scroll-padding-top: calc(var(--demo-h, 0px) + var(--app-head-h, 0px) + 8px);
+  scroll-padding-top: calc(var(--demo-h, 0px) + var(--preview-h, 0px) + var(--app-head-h, 0px) + var(--toc-h, 0px) + 8px);
 }
 html[data-font="s"] {
   font-size: 17px;

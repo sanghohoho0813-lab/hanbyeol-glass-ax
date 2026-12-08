@@ -8,6 +8,8 @@ export function shipDatePassed(shipDate: string | null | undefined, today: strin
   return !!shipDate && shipDate < today;
 }
 
+export const STALE_DRAFT_MESSAGE = "계산된 출하 가능일이 이미 지났습니다. '다시 계산'으로 지금 일정의 출하일을 계산한 뒤 승인·발송하세요.";
+
 export const SHIP_PASSED_MESSAGE = "견적의 출하 가능일이 이미 지났습니다. 지금 생산 일정으로 새 출하일을 받아야 발주할 수 있습니다. '새 출하일 요청'(변경 요청)을 눌러주세요.";
 
 /** 한국 날짜 문자열 사이 일수 (to − from) — 유효기간 남은 날 표시용 (서버의 오늘 날짜를 넘겨 받는다 · 기기 시계 사용 안 함) */

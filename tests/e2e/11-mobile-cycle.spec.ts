@@ -1,8 +1,8 @@
 /**
  * 휴대폰 컨텍스트 업무 사이클 (BACKLOG B-12 일부 · v5.2 Q18 "주요 업무 E2E는 모바일과 PC 모두")
  * 모든 단계를 휴대폰 화면(Chromium + iPhone 13 에뮬레이션: 390px·터치·모바일 UA)에서 실제로 누른다 — 실기기 아님
- * 거래처 요청 → 사무실 승인·발송 → 거래처 수락·발주 → 생산 계획·작업 지시·재단·강화 → 검사 → 출하 가능
- * (출하·청구·정산 이후 단계는 PC 폐쇄 루프 01에서 · 휴대폰 확장은 B-12 남은 범위)
+ * 거래처 요청 → 사무실 승인·발송 → 거래처 수락·발주 → 생산 계획·작업 지시·재단·강화 → 검사 → 출하 → 인수 확인 → 청구 → 입금 → 원가 정산
+ * (2026-12-08: 출하 이후 단계까지 확장 — PC 폐쇄 루프 01과 같은 순서 · 휴대폰 클릭 전수는 B-12 남은 범위)
  */
 import { devices, expect, test, type Page } from "@playwright/test";
 import { api, loginAs, okModal, prefs } from "./helpers";
@@ -98,3 +98,57 @@ test("휴대폰 5. 생산: 검사 합격 → 출하 가능 · 사무실 휴대�
   const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(o).toBeLessThanOrEqual(1);
 });
+
+test("휴대폰 6. 사무실: 출하 등록(실제 운송비) → 거래처 휴대폰에서 인수 확인", async ({ page }) => {
+  await asWho(page, "office");
+  await page.goto(`/ax/finance?order=${orderId}`);
+  await okModal(page, "shipment-create-ok");
+  await page.getByRole("tab", { name: /^출하$/ }).click();
+  const li = page.locator("li").filter({ hasText: caseNo }).filter({ has: page.getByTestId("shipment-dispatch") });
+  await li.getByTestId("shipment-dispatch").click();
+  await page.getByTestId("shipment-dispatch-deliveryCost").fill("55000");
+  await okModal(page, "shipment-dispatch-ok");
+  await noOverflow(page);
+
+  await asWho(page, "customer:1");
+  await page.goto(`/portal/orders/${orderId}`);
+  await page.getByTestId("portal-deliver").click();
+  await okModal(page, "portal-deliver-ok");
+  await expect(page.locator("main")).toContainText("인수 완료");
+  await noOverflow(page);
+});
+
+test("휴대폰 7. 대표: 청구 → 입금 기록 → 주문 종료(예상 vs 실제 원가) · 거래처 거래 내역 '완료'", async ({ page }) => {
+  await asWho(page, "ceo");
+  await page.goto("/ax/finance?tab=bill");
+  const issue = page.locator("li").filter({ hasText: caseNo }).filter({ has: page.getByTestId("invoice-issue") });
+  await issue.getByTestId("invoice-issue").click();
+  await okModal(page, "invoice-issue-ok");
+  // 입금 기록: 휴대폰에서도 같은 버튼 (표는 가로로 밀어 보기 · 버튼이 화면 안으로 들어오는지 확인)
+  const pay = page.locator("tr, li").filter({ hasText: caseNo }).getByTestId("payment-record").first();
+  await pay.scrollIntoViewIfNeeded();
+  await expect(pay).toBeVisible();
+  await pay.click();
+  await okModal(page, "payment-record-ok");
+  await expect(page.locator("tr, li").filter({ hasText: caseNo }).filter({ hasText: "입금 완료" }).first()).toBeVisible();
+  await noOverflow(page);
+
+  await page.goto(`/ax/orders/${orderId}`);
+  await expect(page.locator("main")).toContainText("예상 원가 vs 실제 원가");
+  await expect(page.locator("main")).toContainText("종료(원가 정산)");
+  // 목차 '사건 이력'으로 이동 → 같은 사건번호의 기록
+  await page.getByTestId("section-nav-item").filter({ hasText: "사건 이력" }).click();
+  await expect(page.getByTestId("case-timeline")).toBeInViewport();
+  await expect(page.getByTestId("case-timeline")).toContainText("인수 완료");
+
+  await asWho(page, "customer:1");
+  await page.goto("/portal/history?tab=done");
+  await expect(page.locator(`[data-testid="history-row"][href*="${orderId}"]`)).toHaveCount(1);
+  const text = await page.locator("main").innerText();
+  expect(text).not.toMatch(/원가|마진/);
+});
+
+async function noOverflow(page: Page) {
+  const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(o, "가로 넘침(px)").toBeLessThanOrEqual(1);
+}

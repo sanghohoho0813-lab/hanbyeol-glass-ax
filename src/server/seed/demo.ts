@@ -278,6 +278,9 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   {
     const r = await request("B", [HS("CL8", 1800, 1500, 30, { label: "외장 배강도" })], at(9, 10), { siteName: "청주 ○○지식산업센터 (가상)" });
     await quoteSent(r.rfqId, at(9, 15));
+    // 내부에서 '새 출하일로 다시 견적'을 보여주는 두 번째 사례 (다른 거래처 · 10일 전 발송)
+    const r3 = await request("D", [T("CL8", 900, 1800, 12, { label: "현관 강화" })], at(10, 10), { siteName: "진천 ○○상가 (가상)" });
+    await quoteSent(r3.rfqId, at(10, 15));
     const r2 = await request("C", [T("LE6", 1200, 1800, 10, { label: "로이 강화" })], at(1, 10), { siteName: "성동 ○○스튜디오 (가상)" });
     await quoteSent(r2.rfqId, at(1, 15));
   }

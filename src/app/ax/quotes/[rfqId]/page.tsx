@@ -94,9 +94,15 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
             {d.rfq.status === "DECLINED" && <Notice tone="bad" title="제작 불가로 회신함">{d.rfq.decline_reason}</Notice>}
             {d.shipPassed && latest && (
               <div className="mt-3" data-testid="quote-ship-passed-notice">
-                <Notice tone="warn" title={`출하 가능일(${day(latest.ship_date)})이 지났습니다 — 이 견적으로는 발주할 수 없습니다`}>
-                  지난 날짜를 약속 출하일로 만들지 않도록 거래처 포털에서도 발주가 막혀 있습니다. {biz ? "'새 출하일로 다시 견적'을 누르면 지금 재고·일정으로 다시 계산한 새 차수가 만들어집니다. 확인한 뒤 승인·발송하세요." : "대표·사무실이 새 출하일로 다시 견적해야 합니다."}
-                </Notice>
+                {latest.status === "DRAFT" || latest.status === "APPROVED" ? (
+                  <Notice tone="warn" title={`계산된 출하 가능일(${day(latest.ship_date)})이 지났습니다 — 이대로는 승인·발송할 수 없습니다`}>
+                    {biz ? "'다시 계산'으로 지금 재고·일정의 출하일을 계산한 뒤 승인·발송하세요. 받자마자 발주할 수 없는 견적을 보내지 않도록 막아 두었습니다." : "대표·사무실이 다시 계산해야 합니다."}
+                  </Notice>
+                ) : (
+                  <Notice tone="warn" title={`출하 가능일(${day(latest.ship_date)})이 지났습니다 — 이 견적으로는 발주할 수 없습니다`}>
+                    지난 날짜를 약속 출하일로 만들지 않도록 거래처 포털에서도 발주가 막혀 있습니다. {biz ? "'새 출하일로 다시 견적'을 누르면 지금 재고·일정으로 다시 계산한 새 차수가 만들어집니다 (이전 금액 조정은 이어지지 않으니 확인하세요). 확인한 뒤 승인·발송하세요." : "대표·사무실이 새 출하일로 다시 견적해야 합니다."}
+                  </Notice>
+                )}
               </div>
             )}
             {!["DECLINED", "WITHDRAWN", "EXPIRED"].includes(d.rfq.status) && (
@@ -215,7 +221,7 @@ function Actions({ d }: { d: Detail }) {
   const hypNotice = hyp && <Notice tone="warn">제조조건·원가 설정이 아직 가설(데모 설정값)입니다. {me?.role === "ceo" ? "이 가격을 거래처에 보내도 되는지 확인한 뒤 발송하세요 (확인 기록이 남습니다)." : "대표가 확인해야 발송할 수 있습니다."}</Notice>;
   const blocked = d.costing?.verdict === "BLOCKED";
   const rfqOpen = ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED", "QUOTED", "EXPIRED"].includes(d.rfq.status);
-  const recompute = rfqOpen && (!latest || ["DRAFT", "CHANGE_REQUESTED", "EXPIRED", "REJECTED"].includes(latest.status)) && (
+  const recompute = rfqOpen && (!latest || ["DRAFT", "CHANGE_REQUESTED", "EXPIRED", "REJECTED"].includes(latest.status) || (latest.status === "APPROVED" && d.shipPassed)) && (
     <CmdButton name="quote.compute" args={{ rfqId: d.rfq.id }} icon={<Calculator size={16} />} done="최신 재고·일정·원가로 다시 계산했습니다." testid="quote-recompute">
       다시 계산
     </CmdButton>
@@ -235,6 +241,10 @@ function Actions({ d }: { d: Detail }) {
         {blocked ? (
           <Button variant="secondary" disabled title="안전·필수 제조조건 위반 — 승인할 수 없습니다" icon={<ShieldX size={16} />} data-testid="quote-approve-blocked">
             승인 불가 (제조 불가)
+          </Button>
+        ) : d.shipPassed ? (
+          <Button variant="secondary" disabled title="계산된 출하 가능일이 지났습니다 — 다시 계산한 뒤 승인하세요" icon={<Send size={16} />} data-testid="quote-approve-stale">
+            승인 불가 (출하일 지남)
           </Button>
         ) : (
           <CmdButton
@@ -264,6 +274,7 @@ function Actions({ d }: { d: Detail }) {
         )}
       </>
     );
+  if (latest.status === "APPROVED" && d.shipPassed) return <>{recompute}</>;
   if (latest.status === "APPROVED")
     return (
       <CmdButton name="quote.send" args={{ quoteId: latest.id, expectedVersion: latest.version, hypothesisAck: ack }} variant="primary" icon={<Send size={16} />} done="발송했습니다." testid="quote-send" confirm={hyp ? { title: "거래처에 발송", ok: "확인하고 발송", body: hypNotice } : undefined}>
@@ -302,7 +313,6 @@ function Actions({ d }: { d: Detail }) {
   return <>{recompute}</>;
 }
 
-/** 전화·메일로 받은 발주를 거래처 대신 기록: 수락 → 발주 확정 (두 명령 · 각각 기록) */
 /** 출하 가능일이 지난 견적 → 변경 요청으로 기록하고 지금 재고·일정으로 다시 계산 (새 차수 초안 · 승인·발송은 사람이) */
 function ReQuoteButton({ d }: { d: Detail }) {
   const latest = d.quotes[0];
@@ -311,11 +321,12 @@ function ReQuoteButton({ d }: { d: Detail }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   async function go() {
+    // 실패하면 창을 닫지 않고 아래 오류 상자에 이유를 보여준다
     const r = await change.run("quote.requestChange", { quoteId: latest.id, expectedVersion: latest.version, message: `출하 가능일(${latest.ship_date})이 지나 새 출하일로 다시 견적` });
     if (!r) return;
-    setOpen(false);
     const c = await compute.run("quote.compute", { rfqId: d.rfq.id });
-    if (!c) return toast("warn", `변경 요청으로 기록했습니다. 다시 계산은 실패했습니다 — '다시 계산'을 눌러주세요. ${compute.error?.message ?? ""}`);
+    if (!c) return toast("warn", "변경 요청으로 기록했습니다. 다시 계산은 실패했습니다 — 아래 이유를 확인하고 '다시 계산'을 눌러주세요.");
+    setOpen(false);
     toast("ok", "지금 재고·일정으로 다시 계산했습니다. 새 출하일을 확인하고 승인·발송하세요.");
   }
   return (
@@ -341,12 +352,14 @@ function ReQuoteButton({ d }: { d: Detail }) {
         <p className="text-[0.86rem] text-ink-2">
           {latest.revision}차 견적(출하 {day(latest.ship_date)})을 &lsquo;변경 요청&rsquo;으로 기록하고, 지금 재고·일정·원가로 {latest.revision + 1}차 초안을 계산합니다. 거래처에는 아직 아무것도 보내지 않습니다 — 새 출하일을 확인한 뒤 승인·발송하세요.
         </p>
-        <ErrorBox error={change.error} />
+        <p className="mt-2 text-[0.8rem] text-ink-3">이전 차수에서 조정한 금액·날짜는 이어지지 않습니다 — 새 계산 결과를 보고 필요하면 다시 조정하세요.</p>
+        <ErrorBox error={change.error ?? compute.error} />
       </Modal>
     </>
   );
 }
 
+/** 전화·메일로 받은 발주를 거래처 대신 기록: 수락 → 발주 확정 (두 명령 · 각각 기록) */
 function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?: boolean }) {
   const latest = d.quotes[0];
   const accept = useCommand();

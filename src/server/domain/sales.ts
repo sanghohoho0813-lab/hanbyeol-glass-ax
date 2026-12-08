@@ -3,7 +3,7 @@
  * 모든 단계가 같은 사건번호(case_no)를 쓴다. 견적은 개정(revision)으로 쌓이고, 승인된 견적의 계산 조건은 스냅샷으로 고정된다.
  */
 import { runQuoteEngine, type QuoteEngineInput, type QuoteResult } from "@/lib/engine/quoteEngine";
-import { shipDatePassed, SHIP_PASSED_MESSAGE } from "@/lib/shared/quoteDates";
+import { shipDatePassed, SHIP_PASSED_MESSAGE, STALE_DRAFT_MESSAGE } from "@/lib/shared/quoteDates";
 import { addDays } from "@/lib/engine/calendar";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
@@ -343,6 +343,7 @@ export const adjustQuote = command({
     const margin = supply > 0 ? (supply - estCost) / supply : -1;
     const grade = marginGradeOf(supply, cost.recommended_price, cost.floor_price);
     const override = { by: cx.actor.memberId, byName: cx.actor.name, at: cx.now.toISOString(), reason: a.reason, recommended: cost.recommended_price, adjusted: supply, grade, belowFloor: supply < cost.floor_price };
+    if (a.shipDate && a.shipDate < cx.today) throw new AppError("VALIDATION", "출하 예정일은 오늘 이후로 정해주세요.", { fieldErrors: { shipDate: "오늘 이후 날짜" } });
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { supply_amount: supply, vat, total: supply + vat, ship_date: a.shipDate ?? q.ship_date, valid_until: a.validUntil ?? q.valid_until, customer_note: a.customerNote });
     await cx.tx.query(`update quote_costings set override = $2 where quote_id = $1`, [a.quoteId, JSON.stringify(override)]);
     await cx.audit("quote", a.quoteId, { supply: q.supply_amount, shipDate: q.ship_date }, { supply, shipDate: a.shipDate ?? q.ship_date, reason: a.reason }, q.case_no);
@@ -386,6 +387,8 @@ export const approveQuote = command({
     if (q.supply_amount < c.floor_price && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "하한 마진보다 낮은 가격입니다. 대표자 승인이 필요합니다.", { needsCeo: true });
     if (!q.ship_date || !q.valid_until) throw stateError("출하 예정일과 유효기간을 정해주세요.");
     if (q.valid_until < cx.today) throw stateError("유효기간이 이미 지났습니다. 유효기간을 수정하세요.");
+    // 계산 후 승인이 늦어 출하 가능일이 이미 지난 견적을 보내지 않는다 (받자마자 발주할 수 없는 견적이 됨 · D-37)
+    if (shipDatePassed(q.ship_date, cx.today)) throw stateError(STALE_DRAFT_MESSAGE, { shipPassed: true, shipDate: q.ship_date });
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { status: "APPROVED", approved_by: cx.actor.memberId, approved_at: cx.now });
     await cx.audit("quote", a.quoteId, { status: "DRAFT" }, { status: "APPROVED", supply: q.supply_amount, belowFloor: q.supply_amount < c.floor_price }, q.case_no);
     await cx.emit({ type: "QUOTE_APPROVED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { supply: q.supply_amount, estCost: c.est_cost, verdict: c.verdict, belowFloor: q.supply_amount < c.floor_price, rfqId: q.rfq_id } });
@@ -401,6 +404,7 @@ export const sendApprovedQuote = command({
     const q = await quoteRow(cx.tx, a.quoteId);
     if (q.version !== a.expectedVersion) throw new AppError("VERSION_CONFLICT", "다른 사용자가 먼저 수정했습니다. 새로고침 후 다시 시도해주세요.");
     if (q.status !== "APPROVED") throw stateError("승인된 견적만 발송할 수 있습니다.");
+    if (shipDatePassed(q.ship_date, cx.today)) throw stateError(STALE_DRAFT_MESSAGE, { shipPassed: true, shipDate: q.ship_date });
     await assertSendable(cx, a.quoteId, a.hypothesisAck);
     await sendQuote(cx, q);
     return { status: "SENT" };
@@ -468,7 +472,9 @@ export const requestQuoteChange = command({
     await updateVersioned(cx.tx, "quotes", a.quoteId, a.expectedVersion, { status: "CHANGE_REQUESTED", decided_at: cx.now, decided_by: cx.actor.memberId, decision_note: a.message });
     await cx.tx.query(`update rfqs set status = 'CHANGE_REQUESTED', version = version + 1, updated_at = now() where id = $1`, [q.rfq_id]);
     await cx.audit("quote", a.quoteId, { status: q.status }, { status: "CHANGE_REQUESTED", message: a.message }, q.case_no);
-    if (cx.actor.role === "customer") await routeRequest(cx, "RFQ", q.rfq_id, { reason: "CUSTOMER_FOLLOWUP" });
+    // 거래처가 포털에서 누르든, 직원이 전화 내용을 대신 기록하든 같은 요청 — 담당자·새 회신 기한을 다시 정한다
+    // (이전 기한이 그대로 남아 '기한 지남'으로 잡히거나 거래처 화면에 지난 회신 예정이 보이지 않게)
+    await routeRequest(cx, "RFQ", q.rfq_id, { reason: "CUSTOMER_FOLLOWUP" });
     await cx.emit({ type: "QUOTE_CHANGE_REQUESTED", entityType: "quote", entityId: a.quoteId, caseNo: q.case_no, customerId: q.customer_id, payload: { message: a.message.slice(0, 200) } });
     return { status: "CHANGE_REQUESTED" };
 });

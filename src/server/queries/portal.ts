@@ -103,8 +103,10 @@ export const portalHistory = query({ name: "portal.history", roles: ["customer"]
       ...r,
       label: RFQ_STAGE[r.status] ?? r.status,
       open: ["SUBMITTED", "IN_REVIEW", "QUOTED", "CHANGE_REQUESTED"].includes(r.status),
-      toDecide: r.status === "QUOTED" && r.q_status === "SENT" && !!r.q_valid && r.q_valid >= qx.today,
-      shipPassed: r.q_status === "SENT" && shipDatePassed(r.q_ship, qx.today),
+      toDecide: r.status === "QUOTED" && (r.q_status === "SENT" || r.q_status === "ACCEPTED") && !!r.q_valid && r.q_valid >= qx.today,
+      shipPassed: (r.q_status === "SENT" || r.q_status === "ACCEPTED") && shipDatePassed(r.q_ship, qx.today),
+      // 유효기간이 지났지만 아직 만료 처리 전인 견적도 '만료'로 (홈·상세와 같은 판단)
+      expired: r.q_status === "EXPIRED" || (r.q_status === "SENT" && !!r.q_valid && r.q_valid < qx.today),
     })),
     today: qx.today,
   };

@@ -32,7 +32,8 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
         const qt = d.quotes.find((x) => ["SENT", "ACCEPTED", "CHANGE_REQUESTED", "EXPIRED", "ORDERED", "REJECTED"].includes(x.status));
         // 출하 가능일이 지난 견적은 발주할 수 없다 (서버도 같은 규칙으로 거부) — 새 출하일 요청으로 안내
         const shipPassed = !!qt && !!qt.shipPassed && !qt.expired && !d.order;
-        const canDecide = qt && qt.status === "SENT" && !qt.expired && !shipPassed && !d.order;
+        // 수락만 되고 발주 확정 전에 멈춘 견적(ACCEPTED)도 이어서 발주할 수 있다
+        const canDecide = qt && (qt.status === "SENT" || qt.status === "ACCEPTED") && !qt.expired && !shipPassed && !d.order;
         return (
           <div className="space-y-5">
             <div>
@@ -121,12 +122,19 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                 {shipPassed && (
                   <div className="border-t border-line bg-warn-soft/50 px-5 py-3 text-[0.86rem]" data-testid="portal-ship-passed">
                     <p className="font-bold text-warn">출하 가능일이 지나 이 견적으로는 발주할 수 없습니다</p>
-                    <p className="mt-0.5 text-ink-2">지난 날짜로 납기를 약속하지 않도록 막아 두었습니다. &lsquo;새 출하일 요청&rsquo;을 누르면 담당자가 지금 생산 일정으로 다시 계산해 새 견적을 보내드립니다. 금액·품목은 그대로 요청됩니다.</p>
+                    <p className="mt-0.5 text-ink-2">지난 날짜로 납기를 약속하지 않도록 막아 두었습니다. &lsquo;새 출하일 요청&rsquo;을 누르면 같은 품목·수량으로 요청되고, 담당자가 지금 생산 일정으로 금액·출하일을 다시 계산해 새 견적을 보내드립니다.</p>
                   </div>
                 )}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
                   <ReadOnlyGuard>
-                    {shipPassed && qt.status === "SENT" && <NewShipDateButton quoteId={qt.id} version={qt.version} shipDate={qt.ship_date} />}
+                    {shipPassed && (qt.status === "SENT" || qt.status === "ACCEPTED") && (
+                      <>
+                        <ReasonButton name="quote.reject" args={{ quoteId: qt.id, expectedVersion: qt.version }} title="견적 거절" label="거절 사유 (선택해서 알려주시면 다음 견적에 반영합니다)" min={1} variant="ghost" done="거절했습니다.">
+                          거절
+                        </ReasonButton>
+                        <NewShipDateButton quoteId={qt.id} version={qt.version} shipDate={qt.ship_date} />
+                      </>
+                    )}
                     {(qt.status === "SENT" || qt.status === "EXPIRED") && !d.order && (
                       <ReasonButton name="quote.requestChange" args={{ quoteId: qt.id, expectedVersion: qt.version }} field="message" title="견적 변경 요청" label="원하시는 변경 (수량·납기·가공·단가 등)" variant="secondary" done="변경 요청을 보냈습니다." testid="portal-change">
                         변경 요청
@@ -221,7 +229,7 @@ function NewShipDateButton({ quoteId, version, shipDate }: { quoteId: string; ve
           </>
         }
       >
-        <p className="text-[0.9rem] text-ink-2">같은 품목·수량으로 새 출하일을 요청합니다. 담당자가 지금 생산 일정으로 다시 계산해 새 견적을 보내드리며, 회신 예정 시각은 이 화면에 표시됩니다.</p>
+        <p className="text-[0.9rem] text-ink-2">같은 품목·수량으로 새 출하일을 요청합니다. 담당자가 지금 생산 일정으로 금액·출하일을 다시 계산해 새 견적을 보내드리며, 회신 예정 시각은 이 화면에 표시됩니다.</p>
         <ErrorBox error={cmd.error} />
       </Modal>
     </>
@@ -229,7 +237,7 @@ function NewShipDateButton({ quoteId, version, shipDate }: { quoteId: string; ve
 }
 
 function AcceptButton({ d }: { d: RD }) {
-  const qt = d.quotes.find((x) => x.status === "SENT")!;
+  const qt = d.quotes.find((x) => x.status === "SENT" || x.status === "ACCEPTED")!;
   const accept = useCommand();
   const confirm = useCommand();
   const toast = useToast();
@@ -240,7 +248,8 @@ function AcceptButton({ d }: { d: RD }) {
   const [site, setSite] = useState(d.rfq.site_name);
   const [shipTo, setShipTo] = useState(d.rfq.ship_to);
   async function go() {
-    const a = await accept.run<{ status: string; expired: boolean }>("quote.accept", { quoteId: qt.id, expectedVersion: qt.version });
+    // 이미 수락만 된 견적은 수락을 건너뛰고 발주 확정만
+    const a = qt.status === "ACCEPTED" ? { status: "ACCEPTED", expired: false } : await accept.run<{ status: string; expired: boolean }>("quote.accept", { quoteId: qt.id, expectedVersion: qt.version });
     if (!a) return;
     if (a.expired) {
       setOpen(false);

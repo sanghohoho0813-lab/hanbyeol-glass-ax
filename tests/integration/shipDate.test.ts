@@ -125,3 +125,55 @@ describe("유효기간 남은 날", () => {
     expect(validLeftLabel(null, "2026-12-08")).toBeNull();
   });
 });
+
+describe("3차 독립 검토 반영 (2026-12-08)", () => {
+  it("수락만 되고 발주 전에 출하일이 지나면: 발주 거부(이유 포함) · 거래처가 수락 상태에서도 새 출하일 요청 가능 · 포털 표시", async () => {
+    const { rfqId, quote } = await sentQuote("수락 후 경과 현장");
+    await c("custA", "quote.accept", { quoteId: quote.id, expectedVersion: quote.version });
+    const later = dayAfter(quote.ship_date);
+    await expect(c("custA", "order.confirm", { quoteId: quote.id }, later)).rejects.toMatchObject({ code: "STATE", details: { shipPassed: true } });
+    const portal = await q<{ quotes: { status: string; shipPassed: boolean }[] }>("custA", "portal.rfq", { rfqId }, later);
+    expect(portal.quotes[0]).toMatchObject({ status: "ACCEPTED", shipPassed: true });
+    const hist = await q<{ rfqs: { id: string; shipPassed: boolean; toDecide: boolean }[] }>("custA", "portal.history", {}, later);
+    expect(hist.rfqs.find((r) => r.id === rfqId)).toMatchObject({ shipPassed: true, toDecide: true });
+    const v = (await sys<{ version: number }>(`select version from quotes where id = $1`, [quote.id]))[0].version;
+    await c("custA", "quote.requestChange", { quoteId: quote.id, expectedVersion: v, message: "새 출하일 요청" }, later);
+    expect((await sys<{ status: string }>(`select status from rfqs where id = $1`, [rfqId]))[0].status).toBe("CHANGE_REQUESTED");
+  });
+
+  it("계산 후 승인이 늦어 출하일이 지난 초안: 승인 거부 · 상세에 표시 · 출하일을 과거로 조정 불가 · 다시 계산하면 승인 가능", async () => {
+    const r = await c<{ rfqId: string }>("custA", "rfq.submit", { clientKey: key(), siteName: "늦은 승인 현장", lines: [LINE] });
+    await c("office", "quote.compute", { rfqId: r.rfqId });
+    const d0 = await q<{ quotes: { id: string; version: number; ship_date: string }[] }>("ceo", "rfq.detail", { rfqId: r.rfqId });
+    const draft = d0.quotes[0];
+    const later = dayAfter(draft.ship_date);
+    expect((await q<{ shipPassed: boolean }>("ceo", "rfq.detail", { rfqId: r.rfqId }, later)).shipPassed).toBe(true);
+    await expect(c("ceo", "quote.approve", { quoteId: draft.id, expectedVersion: draft.version, send: true }, later)).rejects.toMatchObject({ code: "STATE", details: { shipPassed: true } });
+    await expect(c("ceo", "quote.adjust", { quoteId: draft.id, expectedVersion: draft.version, reason: "날짜 조정", shipDate: "2020-01-01" }, later)).rejects.toMatchObject({ code: "VALIDATION" });
+    await c("office", "quote.compute", { rfqId: r.rfqId }, later);
+    const d1 = await q<{ quotes: { id: string; version: number }[]; shipPassed: boolean }>("ceo", "rfq.detail", { rfqId: r.rfqId }, later);
+    expect(d1.shipPassed).toBe(false);
+    await c("ceo", "quote.approve", { quoteId: d1.quotes[0].id, expectedVersion: d1.quotes[0].version, send: true }, later);
+  });
+
+  it("직원이 기록한 변경 요청도 담당자·새 회신 기한을 다시 정한다 (지난 기한이 남지 않음)", async () => {
+    const { rfqId, quote } = await sentQuote("직원 재견적 현장");
+    const later = dayAfter(quote.ship_date);
+    const before = (await sys<{ reply_due_at: Date }>(`select reply_due_at from rfqs where id = $1`, [rfqId]))[0].reply_due_at;
+    await c("office", "quote.requestChange", { quoteId: quote.id, expectedVersion: quote.version, message: "출하 가능일이 지나 새 출하일로 다시 견적" }, later);
+    const after = (await sys<{ reply_due_at: Date }>(`select reply_due_at from rfqs where id = $1`, [rfqId]))[0].reply_due_at;
+    expect(new Date(after).getTime()).toBeGreaterThan(later.getTime());
+    expect(new Date(after).getTime()).toBeGreaterThan(new Date(before).getTime());
+  });
+
+  it("거래 내역은 자기 거래처 것만 · 내부 값 없음", async () => {
+    const a = await q<{ rfqs: { id: string }[]; orders: { id: string }[] }>("custA", "portal.history", {});
+    const mine = await sys<{ id: string }>(`select id from rfqs where customer_id = $1 and status <> 'CONVERTED'`, [ids.members.custA.customerId]);
+    const others = await sys<{ id: string }>(`select id from rfqs where customer_id <> $1`, [ids.members.custA.customerId]);
+    expect(a.rfqs.map((r) => r.id).sort()).toEqual(mine.map((r) => r.id).sort());
+    for (const o of others) expect(a.rfqs.some((r) => r.id === o.id)).toBe(false);
+    const ordOthers = await sys<{ id: string }>(`select id from orders where customer_id <> $1`, [ids.members.custA.customerId]);
+    for (const o of ordOthers) expect(a.orders.some((x) => x.id === o.id)).toBe(false);
+    expect(JSON.stringify(a)).not.toMatch(/est_cost|margin|floor_price|recommended_price|raw_price|assignee/);
+  });
+});
