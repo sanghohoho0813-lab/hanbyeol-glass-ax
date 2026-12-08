@@ -138,10 +138,16 @@ test.describe("긴 상세 화면 목차", () => {
     const items = await p.getByTestId("section-nav-item").allInnerTexts();
     for (const want of ["수주 판단", "가격 · 원가", "출하일 계산", "요청 내용", "품목"]) expect(items).toContain(want);
     for (const h of await p.getByTestId("section-nav-item").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
-    await p.mouse.wheel(0, 2500);
-    await expect.poll(async () => (await nav.boundingBox())!.y).toBeGreaterThanOrEqual(0);
-    const headBottom = await p.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
-    expect(Math.abs((await nav.boundingBox())!.y - headBottom)).toBeLessThanOrEqual(2);
+    // 내려서 확인 (시험 대상은 고정 위치 — 휠 이벤트 처리 속도와 무관하게 같은 위치로)
+    await p.evaluate(() => window.scrollTo({ top: 2500, behavior: "instant" as ScrollBehavior }));
+    // 스크롤이 끝나 목차가 상단 바 바로 밑에 붙을 때까지 기다린다 (CI처럼 느린 환경에서 스크롤 전에 위치를 읽지 않게 · 기준은 같음 ±2px)
+    const gap = () => p.evaluate(() => {
+      const nav = document.querySelector('[data-testid="section-nav"]')!.getBoundingClientRect().top;
+      const head = document.querySelector("header")!.getBoundingClientRect().bottom;
+      return Math.abs(nav - head);
+    });
+    await expect.poll(gap, { timeout: 10_000 }).toBeLessThanOrEqual(2);
+    expect(await p.evaluate(() => window.scrollY), "실제로 내려간 상태에서 확인").toBeGreaterThan(300);
     // 고정 영역 예산 (HEADER_NAV_SETTINGS_CONTRACT §1): 상단 + 목차 ≤ 37% (데모 바 포함) · 데모 바(데모 전용)를 뺀 운영 기준 ≤ 30%
     const fixed = await nav.evaluate((e) => ({ bottom: e.getBoundingClientRect().bottom, demo: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--demo-h")) || 0, vh: innerHeight }));
     expect(fixed.bottom / fixed.vh, "데모: 상단+목차 비율").toBeLessThanOrEqual(0.37);
