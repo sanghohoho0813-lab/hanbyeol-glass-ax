@@ -71,7 +71,7 @@ export default function TodayPage() {
             <Disclose label="전체 현황 보기" hint="처리할 일 6종 · 거래처 요청 접수함 · 확인 신호 · 견적 판단 대기 · 납기 · 공정 부하 · 매출 · Money KPI" reveals={["today-queue", "today-insights", "inbox"]} testid="today-more">
             <section data-tour="today-queue" aria-label="처리할 일" data-nav-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
               {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
-              {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub="발송 후 거래처 결정 대기" href="/ax/quotes?status=QUOTED" />}
+              {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub={d.queue.shipPassed ? `출하일 지남 ${d.queue.shipPassed}건 — 새 출하일로 다시 견적` : "발송 후 거래처 결정 대기"} tone={d.queue.shipPassed ? "warn" : undefined} href="/ax/quotes?status=QUOTED" testid="q-quotes-open" />}
               <Stat label="계획 전 주문" value={d.queue.toPlan} sub="발주 확정 · 생산계획 필요" tone={d.queue.toPlan ? "warn" : undefined} href="/ax/production" testid="q-toplan" />
               <Stat label="작업 지시 · 강화로 대기" value={`${d.queue.plansReleased} · ${d.queue.loadsPlanned}`} sub="재단 대기 계획 · 적재 대기 로드" href="/ax/production" />
               <Stat label="재작업" value={d.queue.reworkOpen} sub="검사 불합격 처리 대기" tone={d.queue.reworkOpen ? "bad" : undefined} href="/ax/quality" />

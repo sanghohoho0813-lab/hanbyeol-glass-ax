@@ -219,6 +219,7 @@ export const RESULT_RULES: Record<string, ResultRule> = {
   QUOTE_PENDING: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   APPROVE_BELOW_FLOOR: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   QUOTE_FOLLOWUP: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
+  QUOTE_SHIP_PASSED: { match: "case", success: ["ORDER_CONFIRMED"], failure: ["QUOTE_REJECTED", "QUOTE_EXPIRED"], label: "수주 여부" },
   REORDER_DUE: { match: "target", success: ["RFQ_SUBMITTED"], failure: [], label: "재요청 접수" },
   // 미수 확인: 그 청구가 속한 사건의 입금만 (같은 거래처의 다른 사건 입금으로 성공 처리하지 않는다)
   OVERDUE: { match: "case", success: ["PAYMENT_RECORDED"], failure: [], label: "입금", windowDays: 30 },

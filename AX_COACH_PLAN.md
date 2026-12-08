@@ -19,7 +19,8 @@
 | QUOTE_BLOCKED_REPLY | 사무실 | 제조 불가 판정 견적 → 대안 사양과 함께 회신 | RFQ_DECLINED | 판정 없음 |
 | INQUIRY_REPLY | 사무실 | 거래처 문의 답변 대기 (내 담당 또는 담당 없음) | INQUIRY_ANSWERED | 판정 없음 |
 | APPROVE_BELOW_FLOOR | 대표 | 최저가 미만으로 조정된 견적 | QUOTE_APPROVED · QUOTE_SENT | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
-| QUOTE_FOLLOWUP | 사무실 | 발송 후 기준일(기본 3일) 지나도 미회신 | CRM_ACTIVITY_LOGGED · QUOTE_ACCEPTED · ORDER_CONFIRMED · QUOTE_REJECTED | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
+| QUOTE_FOLLOWUP | 사무실 | 발송 후 기준일(기본 3일) 지나도 미회신 (출하 가능일이 지난 견적은 제외 → 아래) | CRM_ACTIVITY_LOGGED · QUOTE_ACCEPTED · ORDER_CONFIRMED · QUOTE_REJECTED | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
+| QUOTE_SHIP_PASSED | 사무실 (내 담당 또는 담당 없음) | 발송·수락됐지만 발주 전에 출하 가능일이 지남 (D-37 · 거래처가 발주할 수 없음) | QUOTE_SENT (새 차수 발송) | 같은 사건 수주 = 성공 · 거절·만료 = 실패 |
 | INVOICE_MISSING | 사무실 | 출하했는데 청구 미발행 | INVOICE_ISSUED | 같은 사건 입금 = 성공 · 청구 취소 = 실패 (60일) |
 | OVERDUE | 사무실·대표 | 결제 기한 지난 미수 | PAYMENT_RECORDED · CRM_ACTIVITY_LOGGED (같은 사건) | 같은 사건 청구의 입금 = 성공 (30일) |
 | REORDER_DUE | 사무실 | 평균 재주문 주기 도래 (통계 추정) | CRM_ACTIVITY_LOGGED · RFQ_SUBMITTED | 그 거래처 견적 요청 접수 = 성공 |

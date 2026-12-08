@@ -44,6 +44,8 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
     blocked: await n(tx, `select count(*)::int as n from quotes q join quote_costings qc on qc.quote_id = q.id where q.status = 'DRAFT' and qc.verdict = 'BLOCKED'`),
     belowFloor: await n(tx, `select count(*)::int as n from quotes q join quote_costings qc on qc.quote_id = q.id where q.status = 'DRAFT' and (q.supply_amount < qc.floor_price)`),
     quotesOpen: await n(tx, `select count(*)::int as n from quotes where status = 'SENT'`),
+    // 발송·수락됐지만 발주 전에 출하 가능일이 지난 견적 (D-37 · 거래처가 발주할 수 없음 → 새 출하일로 다시 견적)
+    shipPassed: await n(tx, `select count(*)::int as n from quotes q where q.status in ('SENT','ACCEPTED') and q.ship_date < $1 and not exists (select 1 from orders o where o.quote_id = q.id)`, [today]),
     toPlan: await n(tx, `select count(*)::int as n from orders where status = 'CONFIRMED'`),
     plansReleased: await n(tx, `select count(*)::int as n from cut_plans where status = 'RELEASED'`),
     plansPlanned: await n(tx, `select count(*)::int as n from cut_plans where status = 'PLANNED'`),

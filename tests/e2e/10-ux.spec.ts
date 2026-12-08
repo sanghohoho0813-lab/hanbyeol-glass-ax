@@ -66,6 +66,9 @@ test.describe("출하 가능일이 지난 견적 — 내부에서 바로 다시 
     const list = (await api<{ id: string; site_name: string; ship_passed: boolean; quote_status: string }[]>(page, "rfq.list")).body.data;
     const stale = list.find((r) => r.ship_passed && r.quote_status === "SENT" && r.site_name.includes("진천"));
     expect(stale, "시드에 내부 재견적용 두 번째 사례(진천)가 있어야 함").toBeTruthy();
+    // 오늘의 업무: '회신 기다리는 견적' 칸에 출하일 지남 건수
+    await page.goto("/ax");
+    await expect(page.getByTestId("q-quotes-open")).toContainText("출하일 지남");
     const before = (await api<{ lines: { width_mm: number; height_mm: number; qty: number }[] }>(page, "rfq.detail", { rfqId: stale!.id })).body.data;
     const pick = (ls: { width_mm: number; height_mm: number; qty: number }[]) => ls.map((l) => [l.width_mm, l.height_mm, l.qty]);
     await page.goto(`/ax/quotes/${stale!.id}`);

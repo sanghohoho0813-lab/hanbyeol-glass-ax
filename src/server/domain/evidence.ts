@@ -15,6 +15,7 @@ import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar"
 import { PILOT_DEFAULTS, RESULT_RULES, pilotOf, resultWindowOf } from "@/lib/engine/pilot";
 import { CALIBRATION_FACTOR_LABEL } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
+import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
@@ -419,10 +420,19 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         const overdue = !!i.reply_due_at && new Date(i.reply_due_at).getTime() < now.getTime();
         out.push({ kind: "INQUIRY_REPLY", targetType: "inquiry", targetId: i.id, caseNo: i.case_no, title: `${i.customer} 문의 답변 — ${i.subject.slice(0, 30)}`, reason: i.reply_due_at ? (overdue ? "회신 기한 지남 · 거래처가 답변을 기다리는 중" : `회신 기한 ${kstHm(i.reply_due_at)}`) : "답변 대기", expectedEffect: "거래처 응답 속도 → 재주문·신뢰", route: `/ax/customers?tab=inquiries&i=${i.id}`, verifyEvent: "INQUIRY_ANSWERED", score: 1200 + (overdue ? 5000 : 0) });
       }
-      const sent = await tx.query<{ quote_id: string; customer_id: string; case_no: string; customer: string; sent_at: Date | string; supply: number; valid_until: string }>(
-        `select q.id as quote_id, q.customer_id, q.case_no, c.name as customer, q.sent_at, q.supply_amount as supply, q.valid_until from quotes q join customers c on c.id = q.customer_id where q.status = 'SENT' order by q.sent_at limit 20`,
+      const sent = await tx.query<{ quote_id: string; rfq_id: string; customer_id: string; case_no: string; customer: string; sent_at: Date | string; supply: number; valid_until: string; ship_date: string | null; status: string; assignee_member_id: string | null }>(
+        `select q.id as quote_id, q.rfq_id, q.customer_id, q.case_no, c.name as customer, q.sent_at, q.supply_amount as supply, q.valid_until, q.ship_date, q.status, r.assignee_member_id
+           from quotes q join customers c on c.id = q.customer_id join rfqs r on r.id = q.rfq_id
+          where q.status in ('SENT','ACCEPTED') and not exists (select 1 from orders o where o.quote_id = q.id) order by q.sent_at limit 20`,
       );
       for (const q of sent) {
+        // 출하 가능일이 지난 견적은 거래처가 발주할 수 없다 (D-37) — '회신 확인' 연락이 아니라 새 출하일로 다시 견적이 할 일
+        if (shipDatePassed(q.ship_date, today)) {
+          if (memberId && q.assignee_member_id && q.assignee_member_id !== memberId) continue;
+          out.push({ kind: "QUOTE_SHIP_PASSED", targetType: "rfq", targetId: q.rfq_id, caseNo: q.case_no, title: `${q.case_no} ${q.customer} 새 출하일로 다시 견적`, reason: `출하 가능일 ${q.ship_date} 지남 · 거래처가 이 견적으로 발주할 수 없음${q.status === "ACCEPTED" ? " (수락만 되고 발주 전)" : ""}`, expectedEffect: "지킬 수 없는 날짜 약속 없이 수주 기회 유지", route: `/ax/quotes/${q.rfq_id}`, verifyEvent: "QUOTE_SENT", score: 4000 + q.supply / 1500 });
+          continue;
+        }
+        if (q.status !== "SENT") continue;
         const days = calendarDaysBetween(todaySeoul(new Date(q.sent_at)), today);
         if (days < follow) continue;
         out.push({ kind: "QUOTE_FOLLOWUP", targetType: "customer", targetId: q.customer_id, caseNo: q.case_no, title: `${q.customer} 견적 회신 확인 (${q.case_no})`, reason: `발송 ${days}일째 미회신 · ${q.supply.toLocaleString()}원 · 유효 ${q.valid_until}`, expectedEffect: "미회신 견적 회수 → 수주 전환율(KPI-2) 개선", route: `/ax/customers/${q.customer_id}`, verifyEvent: "CRM_ACTIVITY_LOGGED|QUOTE_ACCEPTED|ORDER_CONFIRMED|QUOTE_REJECTED", score: q.supply / 1500 + days * 30 });

@@ -177,3 +177,25 @@ describe("3차 독립 검토 반영 (2026-12-08)", () => {
     expect(JSON.stringify(a)).not.toMatch(/est_cost|margin|floor_price|recommended_price|raw_price|assignee/);
   });
 });
+
+describe("AX 코치 추천: 출하일이 지난 견적은 '회신 확인 연락'이 아니라 '새 출하일로 다시 견적'", () => {
+  it("발송 후 날짜가 지나면 QUOTE_SHIP_PASSED(견적 상세로) · 같은 건의 QUOTE_FOLLOWUP 없음 · 새 차수 발송으로 실행 처리", async () => {
+    const { rfqId, quote } = await sentQuote("코치 추천 현장");
+    const caseNo = (await sys<{ case_no: string }>(`select case_no from quotes where id = $1`, [quote.id]))[0].case_no;
+    const later = new Date(dayAfter(quote.ship_date).getTime() + 5 * 86_400_000); // 회신 확인 기준일(3일)도 지난 시점
+    const { missionCandidates } = await import("@/server/domain/evidence");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(later);
+    const cands = await C.asSystem((tx) => missionCandidates(tx, "office", today, ids.members.office.id, later));
+    const mine = cands.filter((m) => m.caseNo === caseNo);
+    expect(mine.map((m) => m.kind)).toEqual(["QUOTE_SHIP_PASSED"]);
+    expect(mine[0]).toMatchObject({ targetId: rfqId, route: `/ax/quotes/${rfqId}`, verifyEvent: "QUOTE_SENT" });
+    // 오늘의 업무 '회신 기다리는 견적' 칸에도 건수
+    const dash = await q<{ queue: { shipPassed: number } }>("office", "ax.dashboard", {}, later);
+    expect(dash.queue.shipPassed).toBeGreaterThanOrEqual(1);
+    // 출하일 전(같은 견적 · 기준일 지남)에는 예전처럼 회신 확인 연락
+    const before = new Date(new Date(`${quote.ship_date}T09:00:00+09:00`).getTime());
+    const t0 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(before);
+    const c0 = (await C.asSystem((tx) => missionCandidates(tx, "office", t0, ids.members.office.id, before))).filter((m) => m.caseNo === caseNo);
+    expect(c0.every((m) => m.kind !== "QUOTE_SHIP_PASSED")).toBe(true);
+  });
+});
