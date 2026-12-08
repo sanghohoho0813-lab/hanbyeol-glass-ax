@@ -28,6 +28,7 @@ interface Row {
   revision: number | null;
   supply_amount: number | null;
   ship_date: string | null;
+  ship_passed?: boolean;
   valid_until: string | null;
   verdict: string | null;
   est_margin_rate?: number | null;
@@ -142,8 +143,9 @@ function Quotes() {
                           {canPrice && <td className="num text-right">{r.verdict === "BLOCKED" ? "—" : won(r.supply_amount)}</td>}
                           {canPrice && (isCeo ? <td className={cx("num text-right font-semibold", r.est_margin_rate != null && r.est_margin_rate < 0.08 && "text-bad")}>{r.verdict === "BLOCKED" ? "—" : pct(r.est_margin_rate ?? null)}</td> : <td className="text-right">{r.verdict === "BLOCKED" ? "—" : <GradeBadge g={r.margin_grade} />}</td>)}
                           <td className="num whitespace-nowrap text-[0.84rem]">
-                            {day(r.ship_date)}
-                            {r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="block text-[0.7rem] font-semibold text-warn">희망 {day(r.requested_date)}</span>}
+                            <span className={cx(r.ship_passed && "text-bad line-through decoration-1")}>{day(r.ship_date)}</span>
+                            {r.ship_passed && <span className="block text-[0.7rem] font-bold text-bad" data-testid="quote-ship-passed">출하일 지남 · 재견적</span>}
+                            {!r.ship_passed && r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="block text-[0.7rem] font-semibold text-warn">희망 {day(r.requested_date)}</span>}
                           </td>
                           <td>{r.order_status ? <Badge tone={ORDER_TONE[r.order_status]}>{ORDER_STATUS_LABEL[r.order_status as keyof typeof ORDER_STATUS_LABEL]}</Badge> : <span className="text-ink-3">—</span>}</td>
                         </tr>
@@ -167,7 +169,8 @@ function Quotes() {
                           {r.verdict && <SB map={VERDICT} v={r.verdict} />}
                           {canPrice && r.verdict !== "BLOCKED" && r.supply_amount !== null && <span className="num font-bold">{won(r.supply_amount)}</span>}
                           {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className={cx("num", r.est_margin_rate != null && r.est_margin_rate < 0.08 ? "font-semibold text-bad" : "text-ink-3")}>마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
-                          {r.ship_date && <span className="text-ink-3">출하 {day(r.ship_date)}</span>}
+                          {r.ship_date && <span className={r.ship_passed ? "font-semibold text-bad" : "text-ink-3"}>출하 {day(r.ship_date)}</span>}
+                          {r.ship_passed && <Badge tone="bad">출하일 지남 · 재견적 필요</Badge>}
                           {r.requested_date && r.ship_date && r.ship_date > r.requested_date && <span className="text-[0.74rem] font-semibold text-warn">희망 {day(r.requested_date)} 초과</span>}
                         </div>
                       </Link>

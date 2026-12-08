@@ -273,10 +273,11 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
     await quoteSent(r2.rfqId, at(2, 16));
     await confirm("E", r2.rfqId, at(1, 9), "PO-E-207");
   }
-  // 발송 후 회신 대기 (AX Coach: 회신 확인)
+  // 발송 후 회신 대기 (AX Coach: 회신 확인) — 9일 전 발송: 유효기간은 남았지만 출하 가능일은 이미 지남
+  // → 포털은 발주 대신 '새 출하일 요청', AX는 '새 출하일로 다시 견적'을 안내하는 장면 (src/lib/shared/quoteDates.ts)
   {
-    const r = await request("B", [HS("CL8", 1800, 1500, 30, { label: "외장 배강도" })], at(6, 10), { siteName: "청주 ○○지식산업센터 (가상)" });
-    await quoteSent(r.rfqId, at(6, 15));
+    const r = await request("B", [HS("CL8", 1800, 1500, 30, { label: "외장 배강도" })], at(9, 10), { siteName: "청주 ○○지식산업센터 (가상)" });
+    await quoteSent(r.rfqId, at(9, 15));
     const r2 = await request("C", [T("LE6", 1200, 1800, 10, { label: "로이 강화" })], at(1, 10), { siteName: "성동 ○○스튜디오 (가상)" });
     await quoteSent(r2.rfqId, at(1, 15));
   }

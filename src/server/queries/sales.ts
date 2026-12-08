@@ -1,5 +1,6 @@
 /** 내부: 견적·수주 · 거래처 · 수익성 조회 (생산 담당에게는 판매가·마진 제외) */
 import { v } from "@/lib/shared/v";
+import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { AppError } from "@/lib/shared/errors";
 import { query } from "../kernel";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
@@ -28,6 +29,8 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
      order by r.created_at desc limit 300`,
     [a.status ?? null, a.q ?? null],
   );
+  // 발송했지만 출하 가능일이 이미 지난 견적 — 그대로는 발주할 수 없음 (새 출하일로 다시 보내야 함)
+  for (const r of rows) r.ship_passed = !r.order_id && (r.quote_status === "SENT" || r.quote_status === "ACCEPTED") && shipDatePassed(r.ship_date as string | null, qx.today);
   // 마진율(원가 필요)은 대표만 — 서버 계산으로 덧붙인다. 영업은 판매가 기준 '마진 등급'만
   if (costOk(qx.actor.role)) {
     const ids = rows.map((r) => r.quote_id).filter(Boolean) as string[];
@@ -72,7 +75,8 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
     next: rfqNextAction(status, (latest?.status as QuoteStatus | undefined) ?? null, (costing as { verdict?: string } | null)?.verdict ?? null),
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
-  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role) };
+  const shipPassed = !!latest && !order && (latest.status === "SENT" || latest.status === "ACCEPTED") && shipDatePassed(latest.ship_date as string | null, qx.today);
+  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {

@@ -3,6 +3,7 @@
  * 모든 단계가 같은 사건번호(case_no)를 쓴다. 견적은 개정(revision)으로 쌓이고, 승인된 견적의 계산 조건은 스냅샷으로 고정된다.
  */
 import { runQuoteEngine, type QuoteEngineInput, type QuoteResult } from "@/lib/engine/quoteEngine";
+import { shipDatePassed, SHIP_PASSED_MESSAGE } from "@/lib/shared/quoteDates";
 import { addDays } from "@/lib/engine/calendar";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
@@ -421,11 +422,14 @@ async function expireIfNeeded(cx: Cx, q: { id: string; status: string; valid_unt
  * 수락·발주 직전 확인 (거래처가 누르는 경우 포함):
  *  ① 요청이 종료(회신 불가·철회·만료)되지 않았는가 ② 이 요청의 최신 견적인가
  *  ③ 승인 당시 판정이 BLOCK이 아니었는가 ④ 지금의 제조조건으로도 안전·필수 조건을 위반하지 않는가
+ *  ⑤ 견적의 출하 가능일이 아직 지나지 않았는가
  * 원가 계산표·제조조건은 거래처 권한으로 보이지 않으므로 서버가 내부 권한으로 확인한다 (대상은 이미 확인된 견적 1건).
  */
-async function assertOrderable(cx: Cx, q: { id: string; rfq_id: string; revision: number }) {
+async function assertOrderable(cx: Cx, q: { id: string; rfq_id: string; revision: number; ship_date: string | null }) {
   const rfq = await one<{ status: string }>(cx.tx, `select status from rfqs where id = $1`, [q.rfq_id], "견적 요청");
   if (["DECLINED", "WITHDRAWN", "EXPIRED"].includes(rfq.status)) throw stateError("종료된 견적 요청입니다. 새로 요청해주세요.");
+  // ⑤ 출하 가능일이 지난 견적 — 지난 날짜를 약속 출하일로 만들지 않는다 (src/lib/shared/quoteDates.ts)
+  if (shipDatePassed(q.ship_date, cx.today)) throw stateError(SHIP_PASSED_MESSAGE, { shipPassed: true, shipDate: q.ship_date });
   await elevated(cx.tx, async () => {
     const latest = (await cx.tx.query<{ revision: number }>(`select max(revision)::int as revision from quotes where rfq_id = $1`, [q.rfq_id]))[0]?.revision ?? q.revision;
     if (latest !== q.revision) throw stateError("더 최근 견적이 있습니다. 최신 견적으로 진행해주세요.");

@@ -16,7 +16,7 @@ import { useView } from "@/lib/client/view";
 interface Home {
   customer: { id: string; name: string };
   rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string; replyBy: string | null }[];
-  quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; revision: number }[];
+  quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; shipPassed?: boolean; revision: number }[];
   orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
   openInquiries: number;
@@ -74,14 +74,14 @@ export default function PortalHome() {
                     <PortalLink key={x.id} href={`/portal/rfq/${x.rfq_id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border-2 border-[var(--t-active)]/40 bg-surface p-4" testid="portal-quote-card">
                       <div className="flex items-center justify-between gap-2">
                         <span className="num text-[0.78rem] font-bold text-ink-3">{x.case_no}</span>
-                        <Badge tone="theme">견적 확인 필요</Badge>
+                        {x.shipPassed ? <Badge tone="warn">출하일 지남 · 새 출하일 필요</Badge> : <Badge tone="theme">견적 확인 필요</Badge>}
                       </div>
                       <p className="num mt-2 text-[1.5rem] font-extrabold">{won(x.total)}</p>
                       <p className="text-[0.78rem] text-ink-3">
-                        부가세 포함 · 출하 가능 {day(x.ship_date)} · 유효 {day(x.valid_until)}까지
+                        부가세 포함 · <span className={x.shipPassed ? "font-semibold text-bad" : undefined}>출하 가능 {day(x.ship_date)}{x.shipPassed && " (지남)"}</span> · 유효 {day(x.valid_until)}까지
                       </p>
                       <span className="mt-2 inline-flex items-center gap-1 text-[0.84rem] font-semibold text-tink">
-                        확인하고 발주하기 <ArrowRight size={15} aria-hidden />
+                        {x.shipPassed ? "새 출하일 요청하기" : "확인하고 발주하기"} <ArrowRight size={15} aria-hidden />
                       </span>
                     </PortalLink>
                   ))}

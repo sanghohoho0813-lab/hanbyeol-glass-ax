@@ -4,6 +4,7 @@
  * 그 위에 DB 행 보안(RLS)이 다른 거래처·내부 전용 표를 0행으로 막는다 (이중 차단).
  */
 import { v } from "@/lib/shared/v";
+import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { AppError } from "@/lib/shared/errors";
 import { CUSTOMER_STEPS, stepIndex, type CustomerStage } from "@/lib/engine/progress";
 import { query } from "../kernel";
@@ -32,7 +33,7 @@ export const portalHome = query({ name: "portal.home", roles: ["customer"], args
   return {
     customer,
     rfqs: rfqs.map(({ reply_due_at, ...r }) => ({ ...r, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) })),
-    quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.valid_until < today && q.status === "SENT") })),
+    quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.valid_until < today && q.status === "SENT"), shipPassed: (q.status === "SENT" || q.status === "ACCEPTED") && shipDatePassed(q.ship_date, today) })),
     orders: orders.map((o) => ({ ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) })),
     shipments,
     openInquiries: inquiries,
@@ -56,7 +57,7 @@ export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: 
   const qlines = quotes[0] ? await tx.query(`select line_no, description, qty, area_m2, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [quotes[0].id]) : [];
   const order = (await tx.query(`select id, case_no, customer_stage, status from orders where rfq_id = $1`, [a.rfqId]))[0] ?? null;
   const { reply_due_at, ...rest } = r;
-  return { rfq: { ...rest, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today) })), quoteLines: qlines, order, today: qx.today };
+  return { rfq: { ...rest, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today), shipPassed: (q.status === "SENT" || q.status === "ACCEPTED") && shipDatePassed(q.ship_date, qx.today) })), quoteLines: qlines, order, today: qx.today };
 });
 
 export const portalOrder = query({ name: "portal.order", roles: ["customer"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {

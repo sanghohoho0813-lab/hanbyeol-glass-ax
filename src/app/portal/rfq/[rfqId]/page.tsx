@@ -2,7 +2,7 @@
 /** 거래처: 견적 요청 상세 — 견적 확인 → 수락·발주 / 변경 요청 / 거절 · 요청 철회. 내부 원가·마진·생산 정보는 서버 응답에 없다. */
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, FileDown } from "lucide-react";
+import { CalendarClock, CheckCircle2, FileDown } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, PRODUCT_LABEL } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
@@ -16,7 +16,7 @@ interface RD {
   rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean; replyBy: string | null };
   lines: { line_no: number; label: string; kind: string; plies: { materialId: string }[]; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number }[];
   files: { id: string; name: string; size: number }[];
-  quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean }[];
+  quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean; shipPassed?: boolean }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
   order: { id: string; case_no: string; customer_stage: string; status: string } | null;
   today: string;
@@ -29,7 +29,9 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
     <Q q={q} rows={8}>
       {(d) => {
         const qt = d.quotes.find((x) => ["SENT", "ACCEPTED", "CHANGE_REQUESTED", "EXPIRED", "ORDERED", "REJECTED"].includes(x.status));
-        const canDecide = qt && qt.status === "SENT" && !qt.expired && !d.order;
+        // 출하 가능일이 지난 견적은 발주할 수 없다 (서버도 같은 규칙으로 거부) — 새 출하일 요청으로 안내
+        const shipPassed = !!qt && !!qt.shipPassed && !qt.expired && !d.order;
+        const canDecide = qt && qt.status === "SENT" && !qt.expired && !shipPassed && !d.order;
         return (
           <div className="space-y-5">
             <div>
@@ -65,8 +67,9 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                     </p>
                   </div>
                   <div className="text-right text-[0.84rem]">
-                    <p>
-                      출하 가능일 <b>{day(qt.ship_date)}</b>
+                    <p className={shipPassed ? "font-bold text-bad" : undefined}>
+                      출하 가능일 <b className={shipPassed ? "line-through decoration-1" : undefined}>{day(qt.ship_date)}</b>
+                      {shipPassed && " (지남)"}
                     </p>
                     <p className={qt.expired ? "font-bold text-bad" : "text-ink-3"}>유효기간 {day(qt.valid_until)}{qt.expired && " (만료)"}</p>
                   </div>
@@ -107,8 +110,15 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                   </div>
                 )}
                 {qt.expired && qt.status === "SENT" && <p className="border-t border-line px-5 py-3 text-[0.84rem] text-bad">유효기간이 지나 발주할 수 없습니다. 아래 &lsquo;변경 요청&rsquo;으로 새 견적을 받아보세요.</p>}
+                {shipPassed && (
+                  <div className="border-t border-line bg-warn-soft/50 px-5 py-3 text-[0.86rem]" data-testid="portal-ship-passed">
+                    <p className="font-bold text-warn">출하 가능일이 지나 이 견적으로는 발주할 수 없습니다</p>
+                    <p className="mt-0.5 text-ink-2">지난 날짜로 납기를 약속하지 않도록 막아 두었습니다. &lsquo;새 출하일 요청&rsquo;을 누르면 담당자가 지금 생산 일정으로 다시 계산해 새 견적을 보내드립니다. 금액·품목은 그대로 요청됩니다.</p>
+                  </div>
+                )}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
                   <ReadOnlyGuard>
+                    {shipPassed && qt.status === "SENT" && <NewShipDateButton quoteId={qt.id} version={qt.version} shipDate={qt.ship_date} />}
                     {(qt.status === "SENT" || qt.status === "EXPIRED") && !d.order && (
                       <ReasonButton name="quote.requestChange" args={{ quoteId: qt.id, expectedVersion: qt.version }} field="message" title="견적 변경 요청" label="원하시는 변경 (수량·납기·가공·단가 등)" variant="secondary" done="변경 요청을 보냈습니다." testid="portal-change">
                         변경 요청
@@ -168,6 +178,45 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
         );
       }}
     </Q>
+  );
+}
+
+/** 새 출하일 요청 (변경 요청 · 내용은 자동으로 채움) — 확인 후 보냄 · 담당자 접수함·회신 기한으로 연결된다 */
+function NewShipDateButton({ quoteId, version, shipDate }: { quoteId: string; version: number; shipDate: string }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  async function go() {
+    const r = await cmd.run("quote.requestChange", { quoteId, expectedVersion: version, message: `출하 가능일(${shipDate})이 지났습니다. 같은 품목·수량으로 새 출하일을 알려주세요.` });
+    if (r) {
+      setOpen(false);
+      toast("ok", "새 출하일을 요청했습니다. 담당자가 다시 계산해 새 견적을 보내드립니다.");
+    }
+  }
+  return (
+    <>
+      <Button size="lg" icon={<CalendarClock size={18} />} onClick={() => setOpen(true)} data-testid="portal-new-ship-date">
+        새 출하일 요청
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="새 출하일 요청"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              닫기
+            </Button>
+            <Button size="lg" busy={cmd.busy} onClick={go} data-testid="portal-new-ship-date-ok">
+              요청 보내기
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[0.9rem] text-ink-2">같은 품목·수량으로 새 출하일을 요청합니다. 담당자가 지금 생산 일정으로 다시 계산해 새 견적을 보내드리며, 회신 예정 시각은 이 화면에 표시됩니다.</p>
+        <ErrorBox error={cmd.error} />
+      </Modal>
+    </>
   );
 }
 

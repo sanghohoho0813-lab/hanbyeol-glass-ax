@@ -20,3 +20,4 @@ test-results/
 playwright-report/
 .next-e2e-live/
 .next-vz/
+.next-shot/

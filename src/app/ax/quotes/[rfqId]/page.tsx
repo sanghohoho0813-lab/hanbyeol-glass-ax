@@ -40,6 +40,8 @@ interface Detail {
   order: { id: string; status: string; case_no: string; promised_date: string | null } | null;
   events: EventRow[];
   canPrice: boolean;
+  /** 발송한 견적의 출하 가능일이 이미 지남 — 그대로는 발주 불가 (서버 판정 · 한국 날짜) */
+  shipPassed?: boolean;
 }
 interface Cfg {
   config: { furnace: { bedWidthMm: number; bedLengthMm: number } };
@@ -89,6 +91,13 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
               </Notice>
             )}
             {d.rfq.status === "DECLINED" && <Notice tone="bad" title="제작 불가로 회신함">{d.rfq.decline_reason}</Notice>}
+            {d.shipPassed && latest && (
+              <div className="mt-3" data-testid="quote-ship-passed-notice">
+                <Notice tone="warn" title={`출하 가능일(${day(latest.ship_date)})이 지났습니다 — 이 견적으로는 발주할 수 없습니다`}>
+                  지난 날짜를 약속 출하일로 만들지 않도록 거래처 포털에서도 발주가 막혀 있습니다. {biz ? "'새 출하일로 다시 견적'을 누르면 지금 재고·일정으로 다시 계산한 새 차수가 만들어집니다. 확인한 뒤 승인·발송하세요." : "대표·사무실이 새 출하일로 다시 견적해야 합니다."}
+                </Notice>
+              </div>
+            )}
             {!["DECLINED", "WITHDRAWN", "EXPIRED"].includes(d.rfq.status) && (
               <div className="mt-3">
                 <StepBar steps={QUOTE_STEPS} current={quoteStep(d)} label="견적 진행 단계" testid="quote-steps" />
@@ -258,6 +267,16 @@ function Actions({ d }: { d: Detail }) {
         거래처에 발송
       </CmdButton>
     );
+  // 출하 가능일이 지난 발송 견적: 발주 대신 재견적이 주 행동 (발주 버튼은 서버가 어차피 거부)
+  if ((latest.status === "SENT" || latest.status === "ACCEPTED") && d.shipPassed && !d.order)
+    return (
+      <>
+        <ReasonButton name="quote.reject" args={{ quoteId: latest.id, expectedVersion: latest.version }} title="거래처 거절 기록" label="거절 사유 (전화로 들은 내용)" variant="ghost" done="거절로 기록했습니다.">
+          거절 기록
+        </ReasonButton>
+        <ReQuoteButton d={d} />
+      </>
+    );
   if (latest.status === "SENT")
     return (
       <>
@@ -281,6 +300,50 @@ function Actions({ d }: { d: Detail }) {
 }
 
 /** 전화·메일로 받은 발주를 거래처 대신 기록: 수락 → 발주 확정 (두 명령 · 각각 기록) */
+/** 출하 가능일이 지난 견적 → 변경 요청으로 기록하고 지금 재고·일정으로 다시 계산 (새 차수 초안 · 승인·발송은 사람이) */
+function ReQuoteButton({ d }: { d: Detail }) {
+  const latest = d.quotes[0];
+  const change = useCommand();
+  const compute = useCommand();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  async function go() {
+    const r = await change.run("quote.requestChange", { quoteId: latest.id, expectedVersion: latest.version, message: `출하 가능일(${latest.ship_date})이 지나 새 출하일로 다시 견적` });
+    if (!r) return;
+    setOpen(false);
+    const c = await compute.run("quote.compute", { rfqId: d.rfq.id });
+    if (!c) return toast("warn", `변경 요청으로 기록했습니다. 다시 계산은 실패했습니다 — '다시 계산'을 눌러주세요. ${compute.error?.message ?? ""}`);
+    toast("ok", "지금 재고·일정으로 다시 계산했습니다. 새 출하일을 확인하고 승인·발송하세요.");
+  }
+  return (
+    <>
+      <Button variant="primary" icon={<Calculator size={16} />} onClick={() => setOpen(true)} data-testid="quote-requote">
+        새 출하일로 다시 견적
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="새 출하일로 다시 견적"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              닫기
+            </Button>
+            <Button busy={change.busy || compute.busy} onClick={go} data-testid="quote-requote-ok">
+              기록하고 다시 계산
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[0.86rem] text-ink-2">
+          {latest.revision}차 견적(출하 {day(latest.ship_date)})을 &lsquo;변경 요청&rsquo;으로 기록하고, 지금 재고·일정·원가로 {latest.revision + 1}차 초안을 계산합니다. 거래처에는 아직 아무것도 보내지 않습니다 — 새 출하일을 확인한 뒤 승인·발송하세요.
+        </p>
+        <ErrorBox error={change.error} />
+      </Modal>
+    </>
+  );
+}
+
 function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?: boolean }) {
   const latest = d.quotes[0];
   const accept = useCommand();
