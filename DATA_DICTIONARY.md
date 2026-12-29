@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 52개 · 열 699개 (마이그레이션 17개 적용 결과)
+표 53개 · 열 715개 (마이그레이션 18개 적용 결과)
 
 ### `companies`
 
@@ -206,6 +206,7 @@
 | `created_by` | text | ✓ |  |
 | `created_at` | timestamp with time zone |  | now() |
 | `price_source` | text |  | 'ENTERED'::text |
+| `sheet_order_id` | text | ✓ |  |
 
 ### `inventory_moves`
 
@@ -908,6 +909,26 @@
 | `owner_member_id` | text | ✓ |  |
 | `decided_by` | text | ✓ |  |
 | `decided_at` | timestamp with time zone | ✓ |  |
+| `data_class` | text |  | 'LIVE'::text |
+| `created_by` | text | ✓ |  |
+| `version` | integer |  | 1 |
+| `created_at` | timestamp with time zone |  | now() |
+| `updated_at` | timestamp with time zone |  | now() |
+
+### `sheet_orders`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `id` | text |  |  |
+| `company_id` | text |  |  |
+| `sku_id` | text |  |  |
+| `supplier` | text |  | ''::text |
+| `qty` | integer |  |  |
+| `received_qty` | integer |  | 0 |
+| `ordered_on` | text |  |  |
+| `expected_on` | text |  |  |
+| `status` | text |  | 'ORDERED'::text |
+| `note` | text |  | ''::text |
 | `data_class` | text |  | 'LIVE'::text |
 | `created_by` | text | ✓ |  |
 | `version` | integer |  | 1 |

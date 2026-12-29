@@ -17,7 +17,7 @@ import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, yymm
 import { routeRequest } from "./intake";
 import { activeConfig, activeCost, materials as loadMaterials, recomputeOrder, type OrderLineRow } from "./common";
 import { addMove, lockInventory, reservedFor } from "./inventory";
-import { rescheduleAll } from "./production";
+import { rescheduleAll } from "./reschedule";
 import type { Tx } from "../sql";
 
 const shipLines = v.arr(v.obj({ orderLineId: v.id("orl_"), qty: v.int({ min: 1, max: 20000, label: "출하 수량" }) }), { min: 1, max: 200 });

@@ -203,7 +203,7 @@ export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice
   if (["CONVERTED", "WITHDRAWN", "DECLINED"].includes(r.status)) throw stateError("종료된 요청은 견적을 계산할 수 없습니다.");
   const rows = await cx.tx.query<RfqLineRow>(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [rfqId]);
   if (!rows.length) throw stateError("견적할 품목이 없습니다.");
-  const ctx = await engineContext(cx.tx);
+  const ctx = await engineContext(cx.tx, cx.today);
   const input: QuoteEngineInput = {
     lines: rows.map((x) => lineSpecOf(x)),
     today: cx.today,

@@ -122,6 +122,8 @@ DB의 check 제약이 허용하지 않는 값은 저장 자체가 거부된다 (
 | `rfqs.status` | `SUBMITTED` · `IN_REVIEW` · `QUOTED` · `CHANGE_REQUESTED` · `CONVERTED` · `DECLINED` · `WITHDRAWN` · `EXPIRED` |
 | `sheet_lots.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `sheet_lots.price_source` | `ENTERED` · `SKU_DEFAULT` · `IMPORT` |
+| `sheet_orders.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
+| `sheet_orders.status` | `ORDERED` · `RECEIVED` · `CANCELLED` |
 | `sheet_skus.price_status` | `HYPOTHESIS` · `CONFIRMED` |
 | `shipments.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `shipments.status` | `PLANNED` · `DISPATCHED` · `DELIVERED` · `CANCELLED` |

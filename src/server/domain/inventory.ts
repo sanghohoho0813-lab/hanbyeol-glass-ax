@@ -8,6 +8,7 @@
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, one, updateVersioned, type Cx } from "../kernel";
+import { rescheduleAll } from "./reschedule";
 import { elevated } from "../context";
 import type { Tx } from "../sql";
 
@@ -94,10 +95,20 @@ export async function consumeSheets(cx: Cx, skuId: string, count: number, refTyp
   return used;
 }
 
+/** 입고를 발주에 맞춘다: 들어온 만큼 더하고, 다 들어오면 끝낸다 (더 많이 들어와도 받는다 — 실물 수량이 맞다) */
+async function applyReceipt(cx: Cx, purchaseId: string, skuId: string, qty: number): Promise<{ left: number }> {
+  const p = await one<{ status: string; sku_id: string; qty: number; received_qty: number }>(cx.tx, `select status, sku_id, qty, received_qty from sheet_orders where id = $1 for update`, [purchaseId], "원판 발주");
+  if (p.status !== "ORDERED") throw stateError("이미 끝난 발주입니다. 발주를 고르지 말고 입고만 기록해주세요.");
+  if (p.sku_id !== skuId) throw new AppError("VALIDATION", "발주한 원판 규격과 입고 규격이 다릅니다.");
+  const received = p.received_qty + qty;
+  await cx.tx.query(`update sheet_orders set received_qty = $2, status = $3, version = version + 1, updated_at = $4 where id = $1`, [purchaseId, received, received >= p.qty ? "RECEIVED" : "ORDERED", cx.now]);
+  return { left: Math.max(0, p.qty - received) };
+}
+
 export const receiveLot = command({
   name: "inventory.receive",
   roles: ["production", "office", "ceo"],
-  args: v.obj({ skuId: v.id(), lotNo: v.str({ min: 1, max: 60, label: "LOT 번호" }), supplier: v.dflt(v.str({ max: 80 }), ""), receivedOn: v.date("입고일"), qty: v.int({ min: 1, max: 5000, label: "수량" }), unitCost: v.opt(v.int({ min: 0, max: 10_000_000, label: "장당 단가" })) }),
+  args: v.obj({ skuId: v.id(), lotNo: v.str({ min: 1, max: 60, label: "LOT 번호" }), supplier: v.dflt(v.str({ max: 80 }), ""), receivedOn: v.date("입고일"), qty: v.int({ min: 1, max: 5000, label: "수량" }), unitCost: v.opt(v.int({ min: 0, max: 10_000_000, label: "장당 단가" })), purchaseId: v.opt(v.id("sho_")) }),
 }).run(async (cx, a) => {
     // 매입 단가: 대표만 직접 입력 · 비우면 원판 규격의 기준 단가(서버가 읽음) — 영업·생산은 단가를 보지도 넣지도 않는다
     if (a.unitCost !== undefined && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "매입 단가 입력은 대표만 할 수 있습니다. 단가를 비우면 기준 단가로 기록됩니다.");
@@ -108,11 +119,14 @@ export const receiveLot = command({
     if (dup.length) throw new AppError("DUPLICATE", "같은 LOT 번호가 이미 입고되었습니다.");
     const id = newId("lot");
     // 단가 출처: 대표가 넣은 실제 단가(ENTERED) / 원판 규격의 기준 단가(SKU_DEFAULT — 규격 단가가 확인 전이면 실적 원가로 쓰지 않음)
-    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, price_source: a.unitCost === undefined ? "SKU_DEFAULT" : "ENTERED", data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });
+    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, price_source: a.unitCost === undefined ? "SKU_DEFAULT" : "ENTERED", data_class: cx.dataClass, sheet_order_id: a.purchaseId ?? null, created_by: cx.actor.memberId, created_at: cx.now });
+    const purchase = a.purchaseId ? await applyReceipt(cx, a.purchaseId, a.skuId, a.qty) : null;
     await addMove(cx, { skuId: a.skuId, kind: "RECEIPT", dOnHand: a.qty, dReserved: 0, refType: "lot", refId: id, lotId: id });
     await cx.audit("sheet_lot", id, null, { ...a, unitCost: a.unitCost === undefined ? "기준 단가" : a.unitCost });
     await cx.emit({ type: "SHEET_RECEIVED", entityType: "sheet_lot", entityId: id, payload: { skuId: a.skuId, qty: a.qty } });
-    return { lotId: id };
+    // 원판이 들어오면 기다리던 주문의 출하 예정일이 당겨진다
+    const s = await rescheduleAll(cx);
+    return { lotId: id, purchaseLeft: purchase?.left ?? null, moved: s.impacts.length };
 });
 
 export const adjustStock = command({
@@ -127,6 +141,7 @@ export const adjustStock = command({
     const after = await skuBalance(cx.tx, a.skuId);
     await cx.audit("sheet_sku", a.skuId, before, { ...after, reason: a.reason });
     await cx.emit({ type: "STOCK_ADJUSTED", entityType: "sheet_sku", entityId: a.skuId, payload: { delta: a.delta, reason: a.reason } });
+    await rescheduleAll(cx);
     return after;
 });
 

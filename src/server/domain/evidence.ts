@@ -406,7 +406,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         targetId: r.rfq_id,
         caseNo: r.case_no,
         title: role === "ceo" ? `${r.case_no} 하한가 미만 견적 승인 판단` : blocked ? `${r.case_no} ${r.customer} 제조 불가 — 사양 변경 안내 또는 회신` : `${r.case_no} ${r.customer} 견적 검토·발송`,
-        reason: blocked ? `접수 ${hours}시간 경과${dueNote} · 안전·필수 제조조건 위반으로 승인할 수 없음 · 대안 사양과 함께 회신 필요` : `접수 ${hours}시간 경과${dueNote} · 엔진 판정 ${r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
+        reason: blocked ? `접수 ${hours}시간 경과${dueNote} · 안전·필수 제조조건 위반으로 승인할 수 없음 · 대안 사양과 함께 회신 필요` : `접수 ${hours}시간 경과${dueNote} · 엔진 판정 ${VERDICT_NAME[r.verdict] ?? r.verdict} · 견적 ${r.supply.toLocaleString()}원`,
         expectedEffect: blocked ? "거래처가 기다리지 않게 빠른 회신 → 재요청·수주 기회 유지" : "견적 처리시간(KPI-3) 단축 → 수주 가능성 상승",
         route: `/ax/quotes/${r.rfq_id}`,
         verifyEvent: role === "ceo" ? "QUOTE_APPROVED|QUOTE_SENT" : blocked ? "RFQ_DECLINED" : "QUOTE_SENT",
@@ -471,7 +471,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
       `select o.id, o.case_no, c.name as customer, o.promised_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id limit 10`,
       [lateIds],
     ) : [];
-    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 지금 기준 예상 출하 ${forecast.get(o.id)!.ship} · ${o.customer}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
+    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 지금 기준 예상 출하 ${forecast.get(o.id)!.ship} · ${o.customer}${forecast.get(o.id)!.sheetsToOrder ? ` · 원판 ${forecast.get(o.id)!.sheetsToOrder}장 발주 필요` : forecast.get(o.id)!.materialOn ? ` · 원판 입고 ${forecast.get(o.id)!.materialOn} 대기` : ""}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: forecast.get(o.id)!.sheetsToOrder ? "/ax/optimize?tab=needs" : `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
     if (role === "production") {
       const released = await tx.query<{ id: string; plan_no: string; planned_date: string }>(`select id, plan_no, planned_date from cut_plans where status = 'RELEASED' order by planned_date limit 5`);
       for (const p of released) out.push({ kind: "CUT_PENDING", targetType: "cut_plan", targetId: p.id, caseNo: p.plan_no, title: `${p.plan_no} 재단 완료 기록`, reason: `작업일 ${p.planned_date} · 원판 소비·잔재를 기록해야 실제 원가가 남습니다`, expectedEffect: "실제 원판 사용원가(KPI-1) 실측", route: `/ax/production?plan=${p.id}`, verifyEvent: "CUT_DONE", score: 1800 });

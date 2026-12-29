@@ -1,6 +1,7 @@
 "use client";
 /** 원판·잔재 최적화 — 같은 조건 비교 시험(일반 방식 vs 최적화 vs +잔재) · 원판 재고(LOT) · 잔재 재고 · 입출고 기록 */
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { FlaskConical, PackagePlus, Plus, Trash2, X } from "lucide-react";
 import type { NestResult } from "@/lib/engine/nesting";
 import { useQuery } from "@/lib/client/data";
@@ -10,6 +11,7 @@ import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { NestingView } from "@/components/viz/NestingView";
 import { CmdForm } from "@/components/forms/CmdForm";
+import { MaterialNeeds, type Needs } from "@/components/inventory/MaterialNeeds";
 import { Badge, Button, Card, Empty, Field, Input, Notice, PageHead, Select, Tabs, Toggle, cx } from "@/components/ui/ui";
 
 interface Inv {
@@ -21,24 +23,32 @@ interface Inv {
 }
 
 export default function OptimizePage() {
-  const [tab, setTab] = useState<"lab" | "sheets" | "remnants" | "moves">("lab");
+  const want = useSearchParams().get("tab");
+  const [tab, setTab] = useState<"lab" | "needs" | "sheets" | "remnants" | "moves">(want === "needs" || want === "sheets" || want === "remnants" || want === "moves" ? want : "lab");
   const inv = useQuery<Inv>("inventory.overview", {});
+  const needs = useQuery<Needs>("material.needs", {});
   return (
     <div>
-      <PageHead title="원판·잔재 최적화" sub="같은 조각·원판·칼날 조건으로 일반 방식과 최적화 배치를 비교하고, 원판·잔재 재고를 관리합니다." />
+      <PageHead title="원판·잔재 최적화" sub="같은 조각·원판·칼날 조건으로 일반 방식과 최적화 배치를 비교하고, 확정 주문에 모자란 원판과 원판·잔재 재고를 관리합니다." />
       <Tabs
         className="mb-4"
         value={tab}
         onChange={setTab}
         items={[
           { id: "lab", label: "같은 조건 비교 시험" },
+          { id: "needs", label: "원판 소요·발주", count: needs.data?.toOrderSkus || undefined },
           { id: "sheets", label: "원판 재고" },
           { id: "remnants", label: "잔재 재고", count: inv.data?.remnants.filter((r) => r.status === "AVAILABLE").length },
           { id: "moves", label: "입출고 기록" },
         ]}
       />
       {tab === "lab" && <Lab materials={inv.data?.materials ?? []} />}
-      {tab !== "lab" && (
+      {tab === "needs" && (
+        <Q q={needs} rows={6}>
+          {(d) => <MaterialNeeds d={d} />}
+        </Q>
+      )}
+      {tab !== "lab" && tab !== "needs" && (
         <Q q={inv} rows={6}>
           {(d) => (tab === "sheets" ? <Sheets d={d} /> : tab === "remnants" ? <Remnants d={d} /> : <Moves d={d} />)}
         </Q>

@@ -1141,6 +1141,32 @@ alter table orders add column if not exists due_note text not null default '';
 
 alter table orders add column if not exists due_changed_at timestamptz;
 
+-- 018_sheet_orders
+create table if not exists sheet_orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  supplier text not null default '',
+  qty integer not null check (qty > 0),
+  received_qty integer not null default 0 check (received_qty >= 0),
+  ordered_on text not null check (ordered_on is null or ordered_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  expected_on text not null check (expected_on is null or expected_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  status text not null default 'ORDERED' check (status in ('ORDERED','RECEIVED','CANCELLED')),
+  note text not null default '',
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+
+create index if not exists sheet_orders_open on sheet_orders(company_id, status, expected_on);
+
+alter table sheet_lots add column if not exists sheet_order_id text references sheet_orders(id);
+
+create index if not exists sheet_lots_sheet_order on sheet_lots(sheet_order_id) where sheet_order_id is not null;
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1752,6 +1778,20 @@ create policy hb_internal_read on improvement_actions as restrictive for select 
 create policy hb_internal_update on improvement_actions as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_delete on improvement_actions as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_write on improvement_actions as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
+alter table sheet_orders enable row level security;
+grant select, insert, update, delete on sheet_orders to hb_app;
+drop policy if exists hb_tenant on sheet_orders;
+create policy hb_tenant on sheet_orders as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on sheet_orders;
+drop policy if exists hb_internal_read on sheet_orders;
+drop policy if exists hb_internal_write on sheet_orders;
+drop policy if exists hb_internal_update on sheet_orders;
+drop policy if exists hb_internal_delete on sheet_orders;
+drop policy if exists hb_no_production on sheet_orders;
+create policy hb_internal_read on sheet_orders as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on sheet_orders as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on sheet_orders as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on sheet_orders as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
 alter table notifications enable row level security;
 grant select, insert, update, delete on notifications to hb_app;
 drop policy if exists hb_tenant on notifications;
@@ -1891,6 +1931,8 @@ revoke all on evidence_processed from hb_staff;
 revoke all on ai_action_log from hb_staff;
 revoke all on improvement_actions from hb_staff;
 grant select, insert, update, delete on improvement_actions to hb_staff;
+revoke all on sheet_orders from hb_staff;
+grant select, insert, update, delete on sheet_orders to hb_staff;
 revoke all on notifications from hb_staff;
 grant select, insert, update, delete on notifications to hb_staff;
 revoke all on notification_reads from hb_staff;
@@ -1971,6 +2013,7 @@ revoke all on file_access_log from hb_customer;
 revoke all on evidence_processed from hb_customer;
 revoke all on ai_action_log from hb_customer;
 revoke all on improvement_actions from hb_customer;
+revoke all on sheet_orders from hb_customer;
 revoke all on notifications from hb_customer;
 grant select (id, company_id, audience, customer_id, kind, title, body, href, case_no, urgent, data_class, created_at) on notifications to hb_customer;
 revoke all on notification_reads from hb_customer;

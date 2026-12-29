@@ -16,6 +16,7 @@ import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, ty
 import { lineViolations } from "@/lib/engine/lineQty";
 import { activeConfig, activeCost, availableRemnants, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, remainingWork, shipDates, shipForecast, skus as loadSkus, TO_SHIP_STATUSES, type OrderLineRow } from "./common";
 import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
+import { rescheduleAll } from "./reschedule";
 import type { Tx } from "../sql";
 
 function nestOptsOf(cfg: Awaited<ReturnType<typeof activeConfig>>, useRemnants: boolean): NestOptions {
@@ -27,35 +28,6 @@ function nestOptsOf(cfg: Awaited<ReturnType<typeof activeConfig>>, useRemnants: 
     useRemnants,
     allowShortage: true,
   };
-}
-
-/** 열린 주문 전체의 공정 일정을 다시 계산해 production_jobs·출하 예정일 저장, 변경 전후 비교 반환 */
-export async function rescheduleAll(cx: Cx) {
-  const cfg = await activeConfig(cx.tx);
-  const work = await remainingWork(cx.tx, cfg, await loadMaterials(cx.tx));
-  if (!work.length) return { impacts: [], items: [] };
-  const res = shipDates(work, cfg, cx.today);
-  const impacts: { caseNo: string; before: string | null; after: string; due?: string; late: boolean }[] = [];
-  for (const it of res.items) {
-    const o = work.find((x) => x.id === it.id)!;
-    // 만들 것이 끝난 주문은 잡아 둔 출하일을 지킨다 (다른 계획을 세울 때마다 하루씩 밀리지 않게). 약속보다 늦게 잡혀 있던 날짜는 지키지 않는다 — 이미 지난 날짜면 다음 근무일로
-    const ship = !it.slots.length && o.plannedShip && o.plannedShip > it.shipDate && (!it.due || o.plannedShip <= it.due) ? o.plannedShip : it.shipDate;
-    if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: !it.onTime });
-    await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
-    await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
-    // 일정에 남은 공정 = 아직 만들 것이 있다 → 재제작이 생기면 '완료'가 아니라 다시 '진행' (완료인데 미래 날짜로 보이던 문제)
-    // 일정에서 빠진 공정 = 남은 것이 없다 → 진행이던 공정은 '완료'
-    await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and status = 'IN_PROGRESS' and not (stage = any($2))`, [it.id, it.slots.map((s) => s.stage)]);
-    for (const s of it.slots) {
-      // 순서는 남은 공정끼리 다시 세지 않고 공정 고유 순서로 (끝난 공정과 번호가 겹치지 않게)
-      const seq = STAGES.indexOf(s.stage) + 1;
-      await cx.tx.query(
-        `insert into production_jobs (id, company_id, order_id, stage, seq, planned_start, planned_end, work_sec, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'PLANNED') on conflict (order_id, stage) do update set planned_start = excluded.planned_start, planned_end = excluded.planned_end, work_sec = excluded.work_sec, seq = excluded.seq, status = case when production_jobs.status in ('DONE','IN_PROGRESS') then 'IN_PROGRESS' else excluded.status end, updated_at = now()`,
-        [newId("job"), cx.actor.companyId, it.id, s.stage, seq, s.start, s.end, s.sec],
-      );
-    }
-  }
-  return { impacts, items: res.items.map((i) => ({ caseNo: i.caseNo, shipDate: i.shipDate, due: i.due, onTime: i.onTime, lateDays: i.lateDays })), overloaded: res.overloaded };
 }
 
 export const buildPlan = command({

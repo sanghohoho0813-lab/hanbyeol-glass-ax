@@ -3,6 +3,7 @@ import type { CommandDef, QueryDef } from "./kernel";
 import * as sales from "./domain/sales";
 import * as production from "./domain/production";
 import * as inventory from "./domain/inventory";
+import * as purchase from "./domain/purchase";
 import * as finance from "./domain/finance";
 import * as crm from "./domain/crm";
 import * as admin from "./domain/admin";
@@ -15,7 +16,7 @@ import * as aiUsage from "./domain/aiUsage";
 import * as improve from "./domain/improve";
 import { QUERIES } from "./queries";
 
-const modules = [sales, production, inventory, finance, crm, admin, evidence, intake, importer, files, notify, aiUsage, improve];
+const modules = [sales, production, inventory, purchase, finance, crm, admin, evidence, intake, importer, files, notify, aiUsage, improve];
 
 function isCommand(x: unknown): x is CommandDef {
   return !!x && typeof x === "object" && "name" in x && "roles" in x && "args" in x && "run" in x && typeof (x as CommandDef).run === "function";

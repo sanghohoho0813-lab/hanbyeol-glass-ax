@@ -22,7 +22,7 @@
 ## 명령 (쓰기)
 
 <!-- GEN:commands -->
-명령 74개
+명령 77개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -77,6 +77,9 @@
 | `plan.cancel` | ✓ | · | ✓ | · |  |
 | `plan.cutDone` | ✓ | · | ✓ | · |  |
 | `plan.release` | ✓ | · | ✓ | · |  |
+| `purchase.cancel` | ✓ | ✓ | ✓ | · |  |
+| `purchase.order` | ✓ | ✓ | ✓ | · |  |
+| `purchase.update` | ✓ | ✓ | ✓ | · |  |
 | `quote.accept` | ✓ | ✓ | · | ✓ |  |
 | `quote.adjust` | ✓ | ✓ | · | · |  |
 | `quote.approve` | ✓ | ✓ | · | · |  |
@@ -107,7 +110,7 @@
 거래처 포털 조회(`portal.*`)는 거래처 전용이며, 내부 직원의 "고객 화면 미리보기"는 별도 경로(읽기 전용 · 같은 거래처 권한)로만 본다.
 
 <!-- GEN:queries -->
-조회 51개
+조회 52개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -141,6 +144,7 @@
 | `inquiry.thread` | ✓ | ✓ | · | ✓ |  |
 | `inventory.overview` | ✓ | ✓ | ✓ | · |  |
 | `lab.compare` | ✓ | ✓ | ✓ | · |  |
+| `material.needs` | ✓ | ✓ | ✓ | · |  |
 | `order.detail` | ✓ | ✓ | ✓ | · |  |
 | `plan.detail` | ✓ | ✓ | ✓ | · |  |
 | `portal.account` | · | · | · | ✓ |  |
@@ -216,6 +220,7 @@
 | `evidence_processed` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `ai_action_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `improvement_actions` | 회사 행 전체 | 읽기·쓰기 | **접근 불가** |
+| `sheet_orders` | 회사 행 전체 | 읽기·쓰기 | **접근 불가** |
 | `notifications` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: actor_member_id, assignee_member_id |
 | `notification_reads` | 회사 행 전체 | 읽기·쓰기 | 회사 행 |
 | `audit_log` | 회사 행 전체 | 추가만 | 추가만 (읽기 불가) |

@@ -8,7 +8,7 @@ import { KPI_CONTRACTS } from "@/lib/engine/kpi";
 import { lateFee } from "@/lib/engine/lateFee";
 import { query } from "../kernel";
 import { appMode } from "../mode";
-import { activeConfig, activeCost, availableRemnants, shipForecast } from "../domain/common";
+import { activeConfig, activeCost, availableRemnants, glassNames, materialPlan, shipForecast } from "../domain/common";
 import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
 import { costOk, marginGradeSql, redactKpis } from "./redact";
@@ -84,7 +84,8 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const cfg = await activeConfig(tx);
   // 지연 위험: 저장된 계획일이 아니라 지금 기준 예상 출하일로 (계획 전 주문·날이 지나 낡은 계획도 잡는다)
   // 늦는 주문 전체로 건수·지체상금을 세고 화면에는 약속일이 이른 8건 (금액은 생산 담당에게 주지 않는다)
-  const forecast = await shipForecast(tx, today, cfg);
+  const material = await materialPlan(tx, cfg, today);
+  const forecast = await shipForecast(tx, today, cfg, undefined, material);
   const lateIds = [...forecast].filter(([, f]) => f.lateDays > 0).map(([id]) => id);
   const lateAll = lateIds.length ? await tx.query<{ id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string; supply_amount: number; late_fee_pct: number | null }>(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, c.name as customer_name, o.supply_amount, c.late_fee_pct from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id`, [lateIds]) : [];
   const lateRows = lateAll.map(({ supply_amount, late_fee_pct, ...o }) => {
@@ -123,14 +124,23 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const loadNext = await tx.query<{ stage: string; sec: number }>(`select stage, coalesce(sum(work_sec),0)::float as sec from production_jobs where status in ('PLANNED','IN_PROGRESS') and planned_start <= $1 group by stage`, [addDays(today, 6)]);
   // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
   const insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[] = [];
-  for (const g of mergeGroups) insights.push({ level: "info", title: `${g.material_id} 계획 전 주문 ${g.orders}건 — 통합 생산 검토`, detail: `${g.case_nos.join(", ")}를 한 계획으로 묶으면 원판·강화로 가동을 줄일 수 있는지 계산해 보세요.`, route: `/ax/production`, basis: "규칙: 같은 재질 · 발주 확정 · 계획 전 주문 2건 이상" });
+  const glass = await glassNames(tx);
+  const sheetsToOrder = material.toOrder.reduce((s, x) => s + x.separate, 0);
+  if (sheetsToOrder) {
+    const short = [...material.orders.values()].filter((o) => o.toOrder > 0);
+    const late = short.filter((o) => (forecast.get(o.orderId)?.lateDays ?? 0) > 0).length;
+    insights.push({ level: late ? "risk" : "warn", title: `원판 ${sheetsToOrder}장 발주 필요`, detail: `${[...new Set(material.toOrder.map((x) => glass.get(x.materialId) ?? x.materialId))].join(", ")} — 확정 주문 ${short.length}건이 원판을 기다립니다.${late ? ` 오늘 발주해도 ${late}건은 약속일을 넘깁니다.` : ""}`, route: "/ax/optimize?tab=needs", basis: "최적화 계산: 확정 주문 전체에 재고·입고 예정분을 급한 순서로 배분" });
+  }
+  const lateSheets = await n(tx, `select count(*)::int as n from sheet_orders where status = 'ORDERED' and expected_on < $1`, [today]);
+  if (lateSheets) insights.push({ level: "warn", title: `입고 예정일이 지난 원판 발주 ${lateSheets}건`, detail: "공급사에 확인해 새 예정일을 적거나, 들어왔으면 입고를 기록하세요.", route: "/ax/optimize?tab=needs", basis: "규칙: 입고 예정일 < 오늘 · 미입고" });
+  for (const g of mergeGroups) insights.push({ level: "info", title: `${glass.get(g.material_id) ?? g.material_id} 계획 전 주문 ${g.orders}건 — 통합 생산 검토`, detail: `${g.case_nos.join(", ")}를 한 계획으로 묶으면 원판·강화로 가동을 줄일 수 있는지 계산해 보세요.`, route: `/ax/production`, basis: "규칙: 같은 재질 · 발주 확정 · 계획 전 주문 2건 이상" });
   if (queue.blocked) insights.push({ level: "risk", title: `제조 불가 판정 견적 ${queue.blocked}건`, detail: "안전·필수 제조조건 위반 — 거래처에 사양 변경을 요청하거나 회신 불가로 처리하세요.", route: "/ax/quotes?status=IN_REVIEW", basis: "규칙: 제조 조건 검사에서 불가" });
   if (lateRisk.length) insights.push({ level: "warn", title: `납기 지연 위험 ${lateSum.count}건`, detail: "지금부터 남은 작업을 그대로 진행하면 약속일을 넘깁니다. 우선순위 조정·분할 출하를 검토하세요.", route: "/ax/production", basis: "최적화 계산: 유한용량 일정 재계산 결과" });
   {
     // 계획 전 주문과 재질이 같은 잔재만 신호로 (재고 전체 나열은 '원판·잔재 최적화' 화면에서)
     const pendingMats = new Set((await tx.query<{ m: string }>(`select distinct p->>'materialId' as m from orders o join order_lines ol on ol.order_id = o.id, jsonb_array_elements(ol.spec->'plies') p where o.status = 'CONFIRMED'`)).map((r) => r.m));
     const usable = [...remByMat.entries()].filter(([m, g]) => pendingMats.has(m) && g.area > 1).sort((a, b) => b[1].area - a[1].area);
-    if (usable.length) insights.push({ level: "info", title: `계획 전 주문과 같은 재질의 재사용 잔재 ${usable.reduce((s, [, g]) => s + g.n, 0)}장`, detail: `${usable.map(([m, g]) => `${m} ${g.n}장(${g.area.toFixed(1)}㎡)`).join(" · ")} — 생산계획을 만들 때 잔재부터 배치합니다.`, route: "/ax/optimize", basis: "규칙: 계획 전 주문 재질 = 재고 잔재 재질" });
+    if (usable.length) insights.push({ level: "info", title: `계획 전 주문과 같은 재질의 재사용 잔재 ${usable.reduce((s, [, g]) => s + g.n, 0)}장`, detail: `${usable.map(([m, g]) => `${glass.get(m) ?? m} ${g.n}장(${g.area.toFixed(1)}㎡)`).join(" · ")} — 생산계획을 만들 때 잔재부터 배치합니다.`, route: "/ax/optimize", basis: "규칙: 계획 전 주문 재질 = 재고 잔재 재질" });
   }
   if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "통계 집계: 검사 기록 합계" });
   // 지금 먼저 할 일 (최대 3): AX 코치와 같은 후보 계산 — 화면마다 따로 우선순위를 만들지 않는다

@@ -411,7 +411,8 @@ export function FurnaceScheduleCard({ r, bed, fee }: { r: QuoteResult; bed?: { w
         )}
         {r.schedule.shortage.length > 0 && (
           <Notice tone="warn" title="원판 재고 부족">
-            {r.schedule.shortage.map((x) => `${x.skuId} ${x.short}장 부족 (필요 ${x.need} · 가용 ${x.available})`).join(" · ")} — 입고 기간이 출하일에 반영되었습니다.
+            {r.schedule.shortage.map((x) => `${x.label ?? x.skuId} ${x.short}장 부족 (필요 ${x.need} · 쓸 수 있음 ${x.available}${x.fromIncoming ? ` · 발주한 원판 ${x.fromIncoming}장으로 채움` : ""})`).join(" · ")}
+            <span className="mt-0.5 block">쓸 수 있음 = 재고에서 확정된 다른 주문 몫을 뺀 장수 · 원판이 들어오는 {day(r.schedule.releaseDate)}부터 만드는 것으로 출하일을 계산했습니다.</span>
           </Notice>
         )}
       </Section>

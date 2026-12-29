@@ -292,6 +292,9 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
     await request("D", [T("CL10", 1500, 2200, 8)], at(0, 9.2), { siteName: "진천 ○○ (가상)", targetPrice: 900000, note: "단가 협의 희망" });
     await request("C", [T("CL10", 900, 2000, 4, { label: "샤워 도어", holes: [{ diameterMm: 8, xMm: 15, yMm: 1000 }] })], at(0, 9.6), { siteName: "성수 ○○ (가상)" });
   }
+  // 원판 소요·발주 예시 (가상): 투명 6mm가 확정 주문보다 모자람 · 투명 10mm는 이미 발주해 입고 대기
+  await run("inventory.adjust", "production", { skuId: "CL6-3660x2440", delta: -16, reason: "재고 실사 차이 (데모 예시)" }, at(0, 7.5));
+  await run("purchase.order", "production", { skuId: "CL10-3660x2440", qty: 20, orderedOn: todaySeoul(at(2)), expectedOn: inDays(5), supplier: "원판 공급사 (가상)", note: "데모 예시" }, at(0, 7.6));
   // 문의 · 상담
   await run("inquiry.create", cust("B"), { subject: "다음 달 난간 물량 일정 문의", body: "청주 현장 2차분(약 40장) 일정 협의가 필요합니다. 통화 가능하신 시간 알려주세요." }, at(1, 17));
   await run("crm.log", "office", { customerId: cid.E, kind: "CALL", summary: "신규 거래처 — 월 2~3회 소량 창호 유리 발주 예정, 포털 사용 안내", done: true }, at(10, 14));

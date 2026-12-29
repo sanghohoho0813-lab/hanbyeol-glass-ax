@@ -24,6 +24,7 @@ export const BACKUP_TABLES = [
   "cost_params",
   "equipment",
   "equipment_events",
+  "sheet_orders",
   "sheet_lots",
   "inventory_moves",
   "remnants",
@@ -112,7 +113,7 @@ export function packBackup(b: BackupFile): Buffer {
 }
 
 /** 백업 형식 v1 이후에 생긴 표 — 예전 백업에는 없어도 된다 */
-const LATER_TABLES = new Set(["evidence_processed", "ai_action_log", "improvement_actions", "notifications", "notification_reads"]);
+const LATER_TABLES = new Set(["evidence_processed", "ai_action_log", "improvement_actions", "notifications", "notification_reads", "sheet_orders"]);
 /** 이 표들은 처음부터 있었다 — 시험이 '백업 대상 표 = 처음 표 + 나중 표'를 대조한다 (표를 늘리고 여기에 적지 않으면 예전 백업을 못 읽는다) */
 export const isLaterTable = (t: string) => LATER_TABLES.has(t);
 

@@ -36,9 +36,10 @@ beforeAll(async () => {
 
 describe("지금 기준 출하 예상", () => {
   it("계획 전 주문도 약속일을 못 맞추면 지연 위험으로 잡는다", async () => {
-    const o = (await rows<{ id: string }>(`select id from orders where status = 'CONFIRMED' and planned_ship_date is null limit 1`))[0];
+    const o = (await rows<{ id: string }>(`select id from orders where status = 'CONFIRMED' order by case_no limit 1`))[0];
     expect(o, "계획 전 주문").toBeTruthy();
-    await rows(`update orders set promised_date = '2026-11-30' where id = $1`, [o.id]);
+    // 발주 확정 직후: 저장된 계획 출하일이 아직 없다
+    await rows(`update orders set promised_date = '2026-11-30', planned_ship_date = null where id = $1`, [o.id]);
     const d = await q<Dash>("office", "ax.dashboard");
     const hit = d.lateRisk.find((x) => x.id === o.id)!;
     expect(hit, "약속일이 오늘인데 아무것도 만들지 않은 주문").toBeTruthy();

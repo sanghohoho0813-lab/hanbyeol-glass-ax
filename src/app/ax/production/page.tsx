@@ -1,6 +1,7 @@
 "use client";
 /** 생산계획 — 계획 전 주문 묶기(통합 생산) · 원판·잔재 배치 계획 · 작업 지시 · 강화로 대기 · 공정 부하 · 긴급 주문 영향 미리보기 */
 import Link from "next/link";
+import { SheetWait } from "@/components/inventory/SheetWait";
 import { LateFeeChange } from "@/components/LateFee";
 import type { FeeChange } from "@/lib/engine/lateFee";
 import { Suspense, useMemo, useState } from "react";
@@ -13,7 +14,7 @@ import { day, pct } from "@/lib/client/format";
 import { CaseNo, Q, SB, Section } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
+import { LinkButton, Badge, Button, Card, Empty, ErrorBox, LoadingBlock, Notice, PageHead, Tabs, Toggle, cx } from "@/components/ui/ui";
 import { Disclose, revealTarget } from "@/components/view";
 import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
@@ -21,7 +22,7 @@ import { useView } from "@/lib/client/view";
 
 interface Board {
   today: string;
-  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late_days: number; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
+  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late_days: number; material_on: string | null; sheets_to_order: number; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
   plans: { id: string; plan_no: string; material_id: string; status: string; metrics: { newSheets: number; remnantsUsed: number; utilization: number; pieces: number; shortageSheets: number }; baseline_metrics: { newSheets: number; utilization: number } | null; order_ids: string[]; planned_date: string | null; version: number; cut_at: string | null }[];
   loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; utilization: number; cycle_sec: number; version: number; plan_status: string; plan_no: string }[];
   rework: { id: string; case_no: string; qty: number; status: string }[];
@@ -74,6 +75,7 @@ function Production() {
                 </button>
               </Notice>
             )}
+            <SheetNotice orders={d.orders} />
             <PlanBuilder d={d} canPlan={canPlan} />
             <div className={cx("grid gap-5", !simple && "@5xl/main:grid-cols-2")}>
               <PlansCard d={d} canPlan={canPlan} />
@@ -87,6 +89,25 @@ function Production() {
         )}
       </Q>
       {rush && <RushModal orderId={rush} onClose={() => router.replace("/ax/production")} order={q.data?.orders.find((o) => o.id === rush)} />}
+    </div>
+  );
+}
+
+/** 원판이 모자란 주문은 계획을 세워도 작업 지시할 수 없다 — 계획 화면에서 먼저 알린다 */
+function SheetNotice({ orders }: { orders: Board["orders"] }) {
+  const need = orders.filter((o) => o.sheets_to_order > 0);
+  const wait = orders.filter((o) => o.material_on && !o.sheets_to_order);
+  if (!need.length && !wait.length) return null;
+  return (
+    <div data-testid="sheet-notice">
+      <Notice tone={need.length ? "warn" : "info"} title={need.length ? `원판을 발주해야 만들 수 있는 주문 ${need.length}건` : `발주한 원판을 기다리는 주문 ${wait.length}건`}>
+        출하 예상에는 원판이 들어오는 날부터 만드는 것으로 넣었습니다.
+        <span className="mt-2 block">
+          <LinkButton href="/ax/optimize?tab=needs" size="sm" className="min-h-[44px]" testid="sheet-needs-link">
+            모자란 원판 보기
+          </LinkButton>
+        </span>
+      </Notice>
     </div>
   );
 }
@@ -149,8 +170,9 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
                   <p className="text-[0.74rem] text-ink-3">
                     {matsOf(o).join(" · ")} · 재단 남음 {o.toPlan}조각 · 약속 {day(o.promised_date)}
                   </p>
-                  {(o.late || o.priority < 5) && (
+                  {(o.late || o.priority < 5 || o.material_on) && (
                     <p className="mt-1 flex flex-wrap gap-1">
+                      <SheetWait on={o.material_on} toOrder={o.sheets_to_order} />
                       {o.late && <Badge tone="bad">지연 위험{o.late_days > 0 && ` · ${o.late_days}일`}</Badge>}
                       {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
                     </p>
@@ -334,6 +356,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                   <td className="num" data-label="예상 출하">
                     <span className={cx("whitespace-nowrap", o.late && "font-bold text-bad")}>{o.forecast_ship ? day(o.forecast_ship) : "보류 중"}</span>
                     {o.late && o.late_days > 0 && <span className="block whitespace-nowrap text-[0.74rem] font-bold text-bad">{o.late_days}일 늦음</span>}
+                    {o.material_on && <span className="mt-0.5 block"><SheetWait on={o.material_on} toOrder={o.sheets_to_order} /></span>}
                     {o.planned_ship_date !== o.forecast_ship && o.forecast_ship && <span className="block whitespace-nowrap text-[0.72rem] text-ink-3">{o.planned_ship_date ? `계획 ${day(o.planned_ship_date)}` : "계획 전"}</span>}
                   </td>
                   <td className="num text-right" data-label="우선순위">{o.priority}</td>

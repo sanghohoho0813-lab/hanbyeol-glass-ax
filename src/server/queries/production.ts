@@ -38,7 +38,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
     // 보류 주문은 일정에 넣지 않으므로 약속일이 지났는지만 본다
     const f = forecast.get(o.id);
     const late = f ? f.lateDays > 0 : !!o.promised_date && o.promised_date < qx.today;
-    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => (j as { order_id: string }).order_id === o.id) };
+    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, material_on: f?.materialOn ?? null, sheets_to_order: f?.sheetsToOrder ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => (j as { order_id: string }).order_id === o.id) };
   });
   // 공정별 앞으로 15근무일 부하 (저장된 일정 기준)
   const days: string[] = [];
@@ -157,7 +157,7 @@ export const qualityOverview = query({ name: "quality.overview", roles: [...INTE
 /** 긴급 주문 미리보기 (저장 없이) */
 export const rushPreview = query({ name: "schedule.rushPreview", roles: [...INTERNAL], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
   const cfg = await activeConfig(qx.tx);
-  const items = await openWork(qx.tx, cfg, await materials(qx.tx));
+  const items = await openWork(qx.tx, cfg, await materials(qx.tx), qx.today);
   if (!items.some((i) => i.id === a.orderId)) throw new AppError("STATE", "생산 전·생산 중 주문만 긴급 처리할 수 있습니다.");
   const impacts = previewRush(items, a.orderId, cfg, qx.today);
   const before = schedule(items, cfg, qx.today).items.find((i) => i.id === a.orderId);

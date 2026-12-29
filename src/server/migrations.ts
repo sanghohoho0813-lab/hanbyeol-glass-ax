@@ -49,6 +49,7 @@ export const INTERNAL_ONLY = [
   "evidence_processed",
   "ai_action_log",
   "improvement_actions",
+  "sheet_orders",
   "audit_log",
   "domain_events",
 ];
@@ -1129,6 +1130,33 @@ alter table orders add column if not exists due_note text not null default '';
 alter table orders add column if not exists due_changed_at timestamptz
 `,
   },
+  {
+    // 원판 발주 — 언제 몇 장 들어오는지 (단가·금액은 적지 않는다 · 매입 단가는 입고 LOT에서 대표만)
+    name: "018_sheet_orders",
+    sql: `
+create table if not exists sheet_orders (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  sku_id text not null,
+  supplier text not null default '',
+  qty integer not null check (qty > 0),
+  received_qty integer not null default 0 check (received_qty >= 0),
+  ${DATE("ordered_on", false)},
+  ${DATE("expected_on", false)},
+  status text not null default 'ORDERED' check (status in ('ORDERED','RECEIVED','CANCELLED')),
+  note text not null default '',
+  ${DC},
+  created_by text,
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  foreign key (company_id, sku_id) references sheet_skus(company_id, id)
+);
+create index if not exists sheet_orders_open on sheet_orders(company_id, status, expected_on);
+alter table sheet_lots add column if not exists sheet_order_id text references sheet_orders(id);
+create index if not exists sheet_lots_sheet_order on sheet_lots(sheet_order_id) where sheet_order_id is not null
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1363,6 +1391,7 @@ export const APP_TABLES = [
   "evidence_processed",
   "ai_action_log",
   "improvement_actions",
+  "sheet_orders",
   "notifications",
   "notification_reads",
   "audit_log",
@@ -1371,7 +1400,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v13";
+export const SECURITY_VERSION = "security_v14";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");
