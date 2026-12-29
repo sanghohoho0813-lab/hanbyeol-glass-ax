@@ -20,7 +20,7 @@ import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCar
 import { FixCautions, FixChanges, type Offer } from "@/components/quote/FixOffer";
 import { lineTitle } from "@/lib/engine/specFix";
 import { marginGradeOf } from "@/lib/engine/salesView";
-import { Modal, useToast } from "@/components/ui/overlay";
+import { CloseButton, Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, Toggle, cx } from "@/components/ui/ui";
 import { Disclose, StepBar } from "@/components/view";
 import { SectionNav } from "@/components/SectionNav";
@@ -435,12 +435,11 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
+        discard={() => {}} // 열 때마다 사유를 새로 채운다
         title={fix ? "대안 사양과 함께 회신" : "제작 불가 회신"}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              닫기
-            </Button>
+            <CloseButton />
             <Button variant={canOffer && offer ? "primary" : "danger"} busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="rfq-decline-ok">
               {canOffer && offer ? "대안과 함께 보내기" : "제작 불가로 회신"}
             </Button>
@@ -503,9 +502,7 @@ function ReQuoteButton({ d }: { d: Detail }) {
         title="새 출하일로 다시 견적"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              닫기
-            </Button>
+            <CloseButton />
             <Button busy={change.busy || compute.busy} onClick={go} data-testid="quote-requote-ok">
               기록하고 다시 계산
             </Button>
@@ -555,12 +552,11 @@ function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?:
       <Modal
         open={open}
         onClose={() => setOpen(false)}
+        discard={() => setPo("")}
         title="발주 확정"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              닫기
-            </Button>
+            <CloseButton />
             <Button busy={accept.busy || confirm.busy} onClick={go} data-testid="phone-order-ok">
               발주 확정
             </Button>
@@ -592,7 +588,7 @@ function AdjustButton({ d }: { d: Detail }) {
   const [note, setNote] = useState(latest.customer_note ?? "");
   const [reason, setReason] = useState("");
   // 견적이 다시 계산되면(버전이 바뀌면) 예전에 적어 둔 금액·날짜를 버리고 지금 견적에서 다시 시작한다
-  const { open, close, openFresh } = useFreshOpen([latest.id, latest.version], () => {
+  const { open, close, openFresh, discard } = useFreshOpen([latest.id, latest.version], () => {
     setPrices({});
     setShip(latest.ship_date);
     setValid(latest.valid_until);
@@ -620,13 +616,12 @@ function AdjustButton({ d }: { d: Detail }) {
       <Modal
         open={open}
         onClose={close}
+        discard={discard}
         title="견적 조정"
         wide
         footer={
           <>
-            <Button variant="secondary" onClick={close}>
-              닫기
-            </Button>
+            <CloseButton />
             <Button busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="quote-adjust-ok">
               조정 저장
             </Button>

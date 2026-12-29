@@ -31,7 +31,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
   const toast = useToast();
   const [v, setV] = useState(() => initOf(fields));
   const shown = fields.filter((f) => !f.show || f.show(v));
-  const { open, close, openFresh } = useFreshOpen(initOf(fields), () => (setV(initOf(fields)), setMissing([])));
+  const { open, close, openFresh, discard } = useFreshOpen(initOf(fields), () => (setV(initOf(fields)), setMissing([]), cmd.setError(null)));
   const [missing, setMissing] = useState<string[]>([]);
   async function go(extra: Record<string, unknown> = {}) {
     // 고르는 칸을 비워 두면 서버까지 보내지 않고 그 칸에 바로 알려준다 ('대상 번호가 올바르지 않습니다' 같은 말 대신)
@@ -66,6 +66,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
       <Modal
         open={open}
         onClose={close}
+        discard={discard}
         title={title}
         footer={
           <Button busy={cmd.busy} onClick={() => go()} data-testid={testid ? `${testid}-ok` : undefined}>

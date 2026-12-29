@@ -25,6 +25,38 @@ interface Inv {
   moves: { id: string; kind: string; sku_id: string; d_on_hand: number; d_reserved: number; ref_type: string; note: string; created_at: string; lot_no: string | null; plan_no: string | null }[];
 }
 
+/**
+ * 재고 조정 수량 — 늘릴지 줄일지 먼저 고르고 장수만 적는다.
+ * 휴대폰 숫자 자판에는 '−'가 없을 수 있고, 적힌 5를 '-5'로 고쳐 치면 부호가 빠져 줄일 재고가 늘어날 수 있었다.
+ */
+function StockDelta({ onHand, delta, onChange }: { onHand: number; delta: number; onChange: (d: number) => void }) {
+  const [dir, setDir] = useState<1 | -1 | 0>(0);
+  const [n, setN] = useState("");
+  const put = (d: 1 | -1 | 0, q: string) => {
+    setDir(d);
+    setN(q);
+    onChange(d * (Number(q) || 0) || 0);
+  };
+  const after = onHand + delta;
+  return (
+    <div className="space-y-2.5">
+      <div role="group" aria-label="늘릴지 줄일지" className="grid grid-cols-2 gap-2">
+        {([[-1, "줄이기 (−)"], [1, "늘리기 (+)"]] as const).map(([d, t]) => (
+          <button key={d} type="button" onClick={() => put(d, n)} aria-pressed={dir === d} className={cx("hov press h-11 rounded-xl border px-3 text-[0.88rem]", dir === d ? "border-ink bg-ink font-bold text-surface" : "border-line-strong bg-surface font-semibold text-ink-2")} data-testid={d < 0 ? "adj-minus" : "adj-plus"}>
+            {t}
+          </button>
+        ))}
+      </div>
+      <Field label="몇 장" required htmlFor="adj-d">
+        <Input id="adj-d" type="number" min={0} value={n} onChange={(e) => put(dir, e.target.value.replace("-", ""))} />
+      </Field>
+      <p className={cx("num text-[0.84rem]", after < 0 ? "font-semibold text-bad" : "text-ink-2")} role="status" data-testid="adj-after">
+        {Number(n) > 0 && !dir ? "늘릴지 줄일지 골라주세요." : after < 0 ? `지금 재고 ${onHand}장보다 많이 줄일 수 없습니다.` : `지금 ${onHand}장 → 조정 후 ${after}장`}
+      </p>
+    </div>
+  );
+}
+
 export default function OptimizePage() {
   const want = useSearchParams().get("tab");
   const [tab, setTab] = useState<"lab" | "needs" | "sheets" | "remnants" | "moves">(want === "needs" || want === "sheets" || want === "remnants" || want === "moves" ? want : "lab");
@@ -319,9 +351,7 @@ function Sheets({ d }: { d: Inv }) {
                   <td className="text-right" data-c="act">
                     {(me?.role === "ceo" || me?.role === "production") && (
                       <ReasonButton name="inventory.adjust" args={{ skuId: s.id }} title={`재고 조정 · ${glass.sku(s.id)}`} label="조정 사유 (실사 차이·파손 등)" size="sm" variant="ghost" done={(r) => movedText("재고를 조정했습니다.", r)} extra={(v, set) => (
-                        <Field label="조정 수량 (+ 증가 / − 감소)" htmlFor="adj-d">
-                          <Input id="adj-d" type="number" value={String(v.delta ?? "")} onChange={(e) => set({ delta: Number(e.target.value) || 0 })} />
-                        </Field>
+                        <StockDelta onHand={s.onHand} delta={Number(v.delta ?? 0)} onChange={(delta) => set({ delta })} />
                       )}>
                         조정
                       </ReasonButton>

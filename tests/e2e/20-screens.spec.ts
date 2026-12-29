@@ -265,3 +265,140 @@ test("입력 창: 적던 내용이 있으면 바깥 누르기·Esc·닫기로 �
     await ctx.close();
   }
 });
+
+test.describe("10차 검토 — 입력 창", () => {
+  const FILL_PRICE = '[role="dialog"] input[type="number"]';
+  test("단가 첫 자리를 고쳐도 뒤의 0이 사라지지 않는다 (100000 → 200000)", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "ceo");
+    const rfqs = (await api<{ id: string }[]>(page, "rfq.list")).body.data;
+    let opened = false;
+    for (const r of rfqs.slice(0, 20)) {
+      await page.goto(`/ax/quotes/${r.id}`);
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      const b = page.getByTestId("quote-adjust");
+      if (!(await b.isVisible().catch(() => false))) continue;
+      await b.click();
+      opened = true;
+      break;
+    }
+    expect(opened, "금액을 조정할 수 있는 견적").toBe(true);
+    const price = page.locator(FILL_PRICE).first();
+    await price.fill("100000");
+    await price.press("Home");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type("2");
+    await expect(price).toHaveValue("200000");
+    // '0'만 있던 칸은 바로 쳐도 05가 되지 않고, 소수도 그대로
+    await price.fill("0");
+    await price.press("End");
+    await page.keyboard.type("50");
+    await expect(price).toHaveValue("50");
+  });
+
+  test("'지우고 닫기'는 정말 지운다 — 다시 열면 비어 있고, 다음 실적에 섞이지 않는다", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "production");
+    const orders = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data.orders;
+    let opened = false;
+    for (const o of orders) {
+      await page.goto(`/ax/orders/${o.id}`);
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      const btn = page.getByTestId("result-CUT");
+      if (!(await btn.isVisible().catch(() => false)) || !(await btn.isEnabled())) continue;
+      await btn.click();
+      opened = true;
+      break;
+    }
+    expect(opened).toBe(true);
+    const box = page.getByRole("dialog");
+    await box.locator('input[id^="d-"]').first().click();
+    await page.keyboard.type("3");
+    await box.locator("#wm").click();
+    await page.keyboard.type("45");
+    await page.getByTestId("overlay-close").click();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(box).toHaveCount(0);
+    await page.getByTestId("result-CUT").click();
+    await expect(box.locator('input[id^="d-"]').first()).toHaveValue("0");
+    await expect(box.locator("#wm")).toHaveValue("0");
+    // 버튼이 채운 값도 적던 내용이다
+    await page.getByTestId("fill-rest").first().click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("overlay-ask")).toBeVisible();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(box).toHaveCount(0);
+  });
+
+  test("창 위에 창이 열려 있으면 Esc는 맨 위 창에만 — 사유를 적던 중이면 묻고, 아래 창은 그대로", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "ceo");
+    await page.goto("/ax/production");
+    await page.getByTestId("rush-preview").first().click();
+    await expect(page.getByTestId("rush-modal")).toBeVisible();
+    await page.getByTestId("rush-modal").getByRole("button", { name: /최우선/ }).click();
+    const reason = page.locator('[role="dialog"] textarea').last();
+    await reason.click();
+    await page.keyboard.type("급한 현장", { delay: 20 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("overlay-ask")).toHaveCount(1);
+    await expect(page.getByTestId("rush-modal")).toBeVisible();
+    await page.getByTestId("overlay-ask-keep").click();
+    await expect(reason).toHaveValue("급한 현장");
+    // 창 아래의 '닫기'도 X와 똑같이 묻는다
+    await page.locator('[role="dialog"]').last().getByRole("button", { name: "닫기", exact: true }).last().click();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("휴대폰: 재고 줄이기는 방향을 고르고 장수만 적는다 — 고른 대로 줄어든다", async ({ browser }) => {
+    const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+    await prefs(ctx);
+    const page = await ctx.newPage();
+    await loginAs(page, "production");
+    const stock = async () => (await api<{ skus: { id: string; onHand: number; available: number }[] }>(page, "inventory.overview", {})).body.data.skus;
+    await page.goto("/ax/optimize?tab=sheets");
+    await page.getByRole("button", { name: "조정", exact: true }).first().click();
+    const box = page.getByRole("dialog");
+    const before = await stock();
+    await box.locator("#adj-d").click();
+    await page.keyboard.type("1");
+    await expect(box.getByTestId("adj-after")).toContainText("골라주세요");
+    await box.getByTestId("adj-minus").click();
+    const text = await box.getByTestId("adj-after").innerText();
+    const [, a, b] = text.match(/지금 (\d+)장 → 조정 후 (\d+)장/)!;
+    expect(Number(b)).toBe(Number(a) - 1);
+    expect((await box.getByTestId("adj-minus").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await noHorizontalOverflow(page);
+    await box.locator("textarea").fill("자동 시험 · 파손 1장");
+    await box.getByRole("button", { name: "저장" }).click();
+    await expect(box).toHaveCount(0);
+    const after = await stock();
+    const moved = after.filter((s) => s.onHand !== before.find((x) => x.id === s.id)!.onHand);
+    expect(moved.map((s) => s.onHand - before.find((x) => x.id === s.id)!.onHand)).toEqual([-1]);
+    await ctx.close();
+  });
+
+  test("문의 답변: AI 초안을 넣기만 하고 닫아도 먼저 묻는다", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "customer:0");
+    await cmd(page, "inquiry.create", { subject: "닫기 확인 시험", body: "납기를 알려주세요." });
+    await loginAs(page, "office");
+    const inq = (await api<{ id: string; subject: string }[]>(page, "inquiry.list", {})).body.data.find((x) => x.subject === "닫기 확인 시험")!;
+    await page.goto(`/ax/customers?tab=inquiries&i=${inq.id}`);
+    await expect(page.getByTestId("inquiry-thread")).toBeVisible();
+    await page.getByTestId("ai-INQUIRY_REPLY_DRAFT").click();
+    await page.getByTestId("ai-apply-draft").click();
+    const drawer = page.getByTestId("drawer");
+    await expect(drawer.getByRole("textbox", { name: "메시지" })).not.toHaveValue("");
+    if (await page.getByTestId("ai-panel").count()) await page.keyboard.press("Escape"); // AI 창만 닫힌다
+    await expect(page.getByTestId("ai-panel")).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("overlay-ask")).toBeVisible();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(drawer).toHaveCount(0);
+  });
+});

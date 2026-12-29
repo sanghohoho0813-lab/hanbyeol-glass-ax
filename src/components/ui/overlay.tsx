@@ -10,6 +10,8 @@ import { X, CheckCircle2, AlertTriangle, Info } from "lucide-react";
 import { Button, cx } from "./ui";
 
 let openCount = 0;
+/** 열린 창의 순서 — Esc·Tab은 맨 위 창만 받는다 (긴급 처리 미리보기 위에 사유 창이 열려 있으면 사유 창만) */
+const stack: symbol[] = [];
 function lockScroll() {
   openCount++;
   if (openCount === 1) {
@@ -43,7 +45,10 @@ export function useOverlay(open: boolean, onClose: () => void, onDismiss: () => 
     if (!open) return;
     prevFocus.current = document.activeElement as HTMLElement | null;
     lockScroll();
+    const me = Symbol("overlay");
+    stack.push(me);
     const key = (e: KeyboardEvent) => {
+      if (stack[stack.length - 1] !== me) return;
       // 한글 조합 중의 Esc는 글자 조합을 끝내는 키다 — 창을 닫지 않는다
       if (e.key === "Escape" && !e.isComposing) {
         e.stopPropagation();
@@ -75,6 +80,7 @@ export function useOverlay(open: boolean, onClose: () => void, onDismiss: () => 
     return () => {
       clearTimeout(start);
       document.removeEventListener("keydown", key);
+      stack.splice(stack.indexOf(me), 1);
       unlockScroll();
       prevFocus.current?.focus?.();
     };
@@ -92,21 +98,34 @@ const isField = (t: EventTarget): t is Field => t instanceof HTMLInputElement ||
 const valueOf = (f: Field) => (f instanceof HTMLInputElement && (f.type === "checkbox" || f.type === "radio") ? String(f.checked) : f.value);
 
 /**
- * 입력하던 내용이 있으면 바깥 누르기·Esc·닫기(X)로 바로 닫지 않고 먼저 묻는다 (현장에서 장갑 낀 손으로 바깥을 스쳐도 적던 것이 사라지지 않게).
- * 처음 값과 달라진 칸이 남아 있을 때만 묻는다 → 보내고 비워진 칸·찾기 칸(type=search)은 묻지 않는다. 저장이 끝나 닫히는 것은 그대로 닫힌다.
+ * 적던 내용이 있으면 바깥 누르기·Esc·닫기로 바로 닫지 않고 먼저 묻는다 (현장에서 장갑 낀 손으로 바깥을 스쳐도 닫히지 않게).
+ * - 창이 열릴 때(칸이 나중에 생기면 생길 때)의 값과 달라진 칸이 있을 때만 묻는다. 버튼이 채운 값도 센다. 보내고 비워진 칸·찾기 칸은 묻지 않는다.
+ * - discard: '지우고 닫기'가 실제로 지우는 방법. 입력값은 대개 창을 연 쪽이 들고 있어서, 지우지 않으면 다음에 열 때 남아 다음 기록에 섞인다.
+ *   입력칸이 있는 창은 반드시 준다 (닫히면 통째로 사라지는 창은 빈 함수). 안 주면 바로 적용되는 설정 창으로 보고 묻지 않는다.
  */
-function useGuarded(open: boolean, onClose: () => void, sticky?: boolean) {
+function useGuarded(open: boolean, onClose: () => void, discard?: () => void, sticky?: boolean) {
   const [ask, setAsk] = useState(false);
   const before = useRef(new Map<Field, string>());
   const last = useRef<Field | null>(null);
   const panel = useOverlay(open, onClose, () => (ask ? keep() : sticky ? undefined : request()));
   useEffect(() => {
-    if (open) return;
-    before.current.clear();
-    last.current = null;
-    setAsk(false);
-  }, [open]);
-  const changed = () => [...before.current].some(([f, v]) => f.isConnected && valueOf(f) !== v);
+    if (!open || !panel.current) return;
+    const seen = before.current;
+    const scan = () =>
+      panel.current?.querySelectorAll("input, textarea, select").forEach((f) => {
+        if (isField(f) && f.type !== "search" && !seen.has(f)) seen.set(f, valueOf(f));
+      });
+    scan();
+    const added = new MutationObserver(scan);
+    added.observe(panel.current, { childList: true, subtree: true });
+    return () => {
+      added.disconnect();
+      seen.clear();
+      last.current = null;
+      setAsk(false);
+    };
+  }, [open, panel]);
+  const changed = () => !!discard && [...before.current].some(([f, v]) => f.isConnected && valueOf(f) !== v);
   function request() {
     if (changed()) setAsk(true);
     else onClose();
@@ -115,15 +134,26 @@ function useGuarded(open: boolean, onClose: () => void, sticky?: boolean) {
     setAsk(false);
     last.current?.focus();
   }
+  function drop() {
+    discard?.();
+    onClose();
+  }
   const watch = {
     onFocusCapture: (e: FocusEvent<HTMLDivElement>) => {
-      const t = e.target;
-      if (!isField(t) || t.type === "search" || !panel.current?.contains(t)) return;
-      last.current = t;
-      if (!before.current.has(t)) before.current.set(t, valueOf(t));
+      if (isField(e.target) && panel.current?.contains(e.target)) last.current = e.target;
     },
   };
-  return { panel, ask, request, keep, watch };
+  return { panel, ask, request, keep, drop, watch };
+}
+
+const CloseCtx = createContext<() => void>(() => {});
+/** 창 아래의 '닫기' — X와 똑같이 적던 내용이 있으면 먼저 묻는다 */
+export function CloseButton({ children = "닫기" }: { children?: ReactNode }) {
+  return (
+    <Button variant="secondary" onClick={useContext(CloseCtx)}>
+      {children}
+    </Button>
+  );
 }
 
 function AskClose({ keep, close }: { keep: () => void; close: () => void }) {
@@ -140,9 +170,9 @@ function AskClose({ keep, close }: { keep: () => void; close: () => void }) {
   );
 }
 
-/** sticky: 바깥 누르기·Esc로는 닫히지 않는다 (한 번만 보여 주는 임시 비밀번호처럼 잘못 닫으면 되돌릴 수 없는 창) */
-export function Modal({ open, onClose, title, children, footer, wide, testid, sticky }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; testid?: string; sticky?: boolean }) {
-  const { panel, ask, request, keep, watch } = useGuarded(open, onClose, sticky);
+/** sticky: 바깥 누르기·Esc로는 닫히지 않는다 (한 번만 보여 주는 임시 비밀번호) · "locked": 닫기 버튼도 없다 (꼭 끝내야 하는 비밀번호 변경) */
+export function Modal({ open, onClose, discard, title, children, footer, wide, testid, sticky }: { open: boolean; onClose: () => void; discard?: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; testid?: string; sticky?: boolean | "locked" }) {
+  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, discard, !!sticky);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" data-testid={testid ?? "modal"}>
@@ -150,14 +180,20 @@ export function Modal({ open, onClose, title, children, footer, wide, testid, st
       <div ref={panel} {...watch} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} className={cx("sheet-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[22px] bg-surface shadow-2xl sm:rounded-[22px]", wide ? "sm:max-w-4xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <h2 className="text-[1.02rem] font-bold">{title}</h2>
-          <button type="button" onClick={request} className="hov press -mr-2 inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink-3 hover:bg-[#eef0f3] hover:text-ink sm:mr-0 sm:h-9 sm:w-9" aria-label="닫기" data-testid="overlay-close">
-            <X size={20} />
-          </button>
+          {sticky !== "locked" && (
+            <button type="button" onClick={request} className="hov press -mr-2 inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink-3 hover:bg-[#eef0f3] hover:text-ink sm:mr-0 sm:h-9 sm:w-9" aria-label="닫기" data-testid="overlay-close">
+              <X size={20} />
+            </button>
+          )}
         </div>
         {/* 창은 본문 밖에 그려져서 본문 폭을 보는 표 규칙(tbl-cards 등)이 닿지 않는다 → 휴대폰에서는 창도 같은 기준을 갖게 한다 */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-sm:@container/main">{children}</div>
-        {ask && <AskClose keep={keep} close={onClose} />}
-        {footer && !ask && <div className="safe-b flex flex-wrap justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3">{footer}</div>}
+        {ask && <AskClose keep={keep} close={drop} />}
+        {footer && !ask && (
+          <div className="safe-b flex flex-wrap justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3">
+            <CloseCtx.Provider value={request}>{footer}</CloseCtx.Provider>
+          </div>
+        )}
       </div>
     </div>,
     document.body,
@@ -165,7 +201,8 @@ export function Modal({ open, onClose, title, children, footer, wide, testid, st
 }
 
 export function Drawer({ open, onClose, title, children, side = "right", testid, wide, action }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; side?: "right" | "left"; testid?: string; wide?: boolean; action?: ReactNode }) {
-  const { panel, ask, request, keep, watch } = useGuarded(open, onClose);
+  // 서랍의 내용은 닫히면 통째로 사라진다 → 적던 답변이 있으면 언제나 묻는다
+  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, () => {});
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[55]" data-testid={testid ?? "drawer"}>
@@ -179,7 +216,7 @@ export function Drawer({ open, onClose, title, children, side = "right", testid,
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-        {ask && <AskClose keep={keep} close={onClose} />}
+        {ask && <AskClose keep={keep} close={drop} />}
       </div>
     </div>,
     document.body,

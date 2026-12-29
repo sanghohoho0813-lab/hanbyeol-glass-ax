@@ -268,7 +268,7 @@ export function ForcePasswordChange() {
     }
   }
   return (
-    <Modal open onClose={() => {}} title="비밀번호를 먼저 바꿔주세요" footer={<Button busy={busy} onClick={save}>변경하고 시작</Button>}>
+    <Modal open sticky="locked" onClose={() => {}} title="비밀번호를 먼저 바꿔주세요" footer={<Button busy={busy} onClick={save}>변경하고 시작</Button>}>
       <div className="space-y-3">
         <p className="text-[0.86rem] text-ink-3">관리자가 만든 임시 비밀번호로 로그인했습니다. 본인만 아는 비밀번호로 바꿔야 계속할 수 있습니다.</p>
         <Field label="현재(임시) 비밀번호" htmlFor="pw-cur">

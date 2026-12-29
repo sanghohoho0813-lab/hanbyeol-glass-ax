@@ -2,7 +2,7 @@
 /** 명령 버튼 · 확인 대화상자 · 사유 입력 대화상자 — 실행 중 잠금, 같은 시도 재시도 키, 오류는 대화상자 안에 표시 */
 import { useState, type ReactNode } from "react";
 import { useCommand } from "@/lib/client/data";
-import { Modal, useToast } from "@/components/ui/overlay";
+import { CloseButton, Modal, useToast } from "@/components/ui/overlay";
 import { Button, ErrorBox, Field, Input, Textarea } from "@/components/ui/ui";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "soft";
@@ -37,9 +37,7 @@ export function CmdButton({ name, args, children, variant = "secondary", size = 
           title={confirm.title}
           footer={
             <>
-              <Button variant="secondary" onClick={() => setOpen(false)}>
-                닫기
-              </Button>
+              <CloseButton />
               <Button variant={variant === "danger" ? "danger" : "primary"} busy={cmd.busy} onClick={go} data-testid={testid ? `${testid}-ok` : undefined}>
                 {confirm.ok ?? "확인"}
               </Button>
@@ -63,12 +61,12 @@ export function ReasonButton({ name, args, field = "reason", label = "사유", t
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [more, setMore] = useState<Record<string, unknown>>({});
+  const clear = () => (setText(""), setMore({}), cmd.setError(null));
   async function go() {
     const r = await cmd.run(name, { ...args, ...more, [field]: text.trim() });
     if (r !== null) {
       setOpen(false);
-      setText("");
-      setMore({});
+      clear();
       const d = typeof done === "function" ? done(r) : done ? { tone: "ok" as const, text: done } : null;
       if (d) toast(d.tone, d.text);
       onDone?.(r);
@@ -83,12 +81,11 @@ export function ReasonButton({ name, args, field = "reason", label = "사유", t
       <Modal
         open={open}
         onClose={() => setOpen(false)}
+        discard={clear}
         title={title}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              닫기
-            </Button>
+            <CloseButton />
             <Button variant={variant === "danger" ? "danger" : "primary"} busy={cmd.busy} disabled={text.trim().length < min} onClick={go} data-testid={testid ? `${testid}-ok` : undefined}>
               {ok}
             </Button>

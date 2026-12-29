@@ -302,9 +302,10 @@ function AcceptButton({ d }: { d: RD }) {
   const [po, setPo] = useState("");
   const [site, setSite] = useState(d.rfq.site_name);
   const [shipTo, setShipTo] = useState(d.rfq.ship_to);
-  const { open, close, openFresh } = useFreshOpen([d.rfq.site_name, d.rfq.ship_to], () => {
+  const { open, close, openFresh, discard } = useFreshOpen([d.rfq.site_name, d.rfq.ship_to], () => {
     setSite(d.rfq.site_name);
     setShipTo(d.rfq.ship_to);
+    setPo("");
   });
   async function go() {
     // 이미 수락만 된 견적은 수락을 건너뛰고 발주 확정만
@@ -330,6 +331,7 @@ function AcceptButton({ d }: { d: RD }) {
       <Modal
         open={open}
         onClose={close}
+        discard={discard}
         title="발주 확정"
         footer={
           <Button size="lg" busy={accept.busy || confirm.busy} onClick={go} data-testid="portal-accept-ok">

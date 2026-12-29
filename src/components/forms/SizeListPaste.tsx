@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { ClipboardPaste } from "lucide-react";
 import { EDGE_LABEL, INTERLAYER_LABEL, PRODUCT_LABEL } from "@/lib/client/labels";
 import { MAX_SIZE_TEXT, mergeSame, parseSizeList, resolveSpec, sumArea, sumQty, type SizeEdge, type SizeKind, type SizeMaterial, type SizeRow } from "@/lib/shared/sizeList";
-import { Modal } from "@/components/ui/overlay";
+import { CloseButton, Modal } from "@/components/ui/overlay";
 import { Badge, Button, Field, Notice, Select, Textarea, Toggle } from "@/components/ui/ui";
 
 export interface PasteDefaults {
@@ -33,24 +33,23 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
     const m = x.materialIds.map((id) => materials.find((y) => y.id === id)?.name ?? id);
     return `${PRODUCT_LABEL[x.kind]} · ${m.length > 1 && m[0] === m[1] ? `${m[0]} 2장` : m.join(" + ")} · ${EDGE_LABEL[x.edge]}${x.kind === "LAMINATED" ? ` · ${INTERLAYER_LABEL[x.interlayer]}` : ""}`;
   };
+  const clear = () => (setText(""), setMerge(false));
   function add() {
     onAdd(rows, base);
-    setText("");
-    setMerge(false);
+    clear();
     onClose();
   }
   return (
     <Modal
       open={open}
       onClose={onClose}
+      discard={clear}
       wide
       testid="size-paste"
       title="치수 목록 붙여넣기"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
-            취소
-          </Button>
+          <CloseButton>취소</CloseButton>
           <Button onClick={add} disabled={!rows.length || over > 0} data-testid="size-paste-add">
             {rows.length ? `품목 ${rows.length}개 넣기` : "품목 넣기"}
           </Button>

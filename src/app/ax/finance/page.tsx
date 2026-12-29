@@ -125,7 +125,7 @@ function ShipmentModal({ order, onClose }: { order: FD["ready"][number]; onClose
     }
   }
   return (
-    <Modal open onClose={onClose} title={`출하 만들기 · ${order.case_no}`} footer={<Button busy={cmd.busy} onClick={go} data-testid="shipment-create-ok">출하 예정 저장</Button>}>
+    <Modal open onClose={onClose} discard={() => {}} title={`출하 만들기 · ${order.case_no}`} footer={<Button busy={cmd.busy} onClick={go} data-testid="shipment-create-ok">출하 예정 저장</Button>}>
       <div className="space-y-3">
         {lines.map((l) => (
           <div key={l.id} className="flex items-end justify-between gap-2 rounded-xl border border-line p-3">

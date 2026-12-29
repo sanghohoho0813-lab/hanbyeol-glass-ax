@@ -39,7 +39,8 @@ function TempShown({ pw, who, onClose }: { pw: string; who: string; onClose: () 
 export function CreateMemberButton({ customerId, customerName, roles = ["office", "production"], label = "사용자 추가" }: { customerId?: string; customerName?: string; roles?: Role[]; label?: string }) {
   const cmd = useCommand();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ email: "", name: "", title: "", role: (customerId ? "customer" : roles[0]) as Role });
+  const blank = { email: "", name: "", title: "", role: (customerId ? "customer" : roles[0]) as Role };
+  const [f, setF] = useState(blank);
   const [shown, setShown] = useState<string | null>(null);
   async function go() {
     const r = await cmd.run<{ tempPassword: string }>("member.create", { ...f, customerId });
@@ -53,7 +54,7 @@ export function CreateMemberButton({ customerId, customerName, roles = ["office"
       <Button size="sm" variant="secondary" icon={<UserPlus size={15} />} onClick={() => setOpen(true)} data-testid="member-create">
         {label}
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title={customerId ? `${customerName} 포털 계정 발급` : "사용자 추가"} footer={<Button busy={cmd.busy} onClick={go} data-testid="member-create-ok">발급</Button>}>
+      <Modal open={open} onClose={() => setOpen(false)} discard={() => (setF(blank), cmd.setError(null))} title={customerId ? `${customerName} 포털 계정 발급` : "사용자 추가"} footer={<Button busy={cmd.busy} onClick={go} data-testid="member-create-ok">발급</Button>}>
         <div className="space-y-3">
           {customerId && <Notice tone="info">이 계정은 {customerName}의 견적·주문·출하만 볼 수 있습니다 (서버·DB 행 보안으로 차단).</Notice>}
           <Field label="이메일 (로그인 아이디)" required htmlFor="m-email" error={cmd.error?.fieldErrors.email}>
@@ -81,7 +82,7 @@ export function CreateMemberButton({ customerId, customerName, roles = ["office"
           <ErrorBox error={cmd.error} />
         </div>
       </Modal>
-      {shown && <TempShown pw={shown} who={f.name || f.email} onClose={() => setShown(null)} />}
+      {shown && <TempShown pw={shown} who={f.name || f.email} onClose={() => (setShown(null), setF(blank))} />}
     </>
   );
 }

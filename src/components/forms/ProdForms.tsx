@@ -81,16 +81,15 @@ export function ResultButton({ orderId, lines, stage, label, variant = "secondar
   const [v, setV] = useState<Record<string, { good: number; defect: number }>>({});
   const [minutes, setMinutes] = useState(0);
   const [note, setNote] = useState("");
+  // 작업 시간·메모는 이 기록의 것 — 남겨 두면 다음 실적에 잘못 붙어 원가 정산이 틀어진다
+  const clear = () => (setV({}), setMinutes(0), setNote(""), cmd.setError(null));
   async function go() {
     const ls = lines.map((l) => ({ orderLineId: l.id, good: v[l.id]?.good ?? 0, defect: v[l.id]?.defect ?? 0 })).filter((l) => l.good + l.defect > 0);
     if (!ls.length) return cmd.setError(new Error("수량을 1개 이상 입력해주세요.") as never);
     const r = await cmd.run("result.record", { orderId, stage, lines: ls, workMinutes: minutes, note });
     if (r) {
       setOpen(false);
-      setV({});
-      // 작업 시간·메모는 이 기록의 것 — 남겨 두면 다음 실적에 잘못 붙어 원가 정산이 틀어진다
-      setMinutes(0);
-      setNote("");
+      clear();
       toast("ok", `${STAGE_LABEL[stage]} 실적을 기록했습니다.`);
     }
   }
@@ -99,7 +98,7 @@ export function ResultButton({ orderId, lines, stage, label, variant = "secondar
       <Button variant={variant} size="sm" onClick={() => setOpen(true)} data-testid={`result-${stage}`}>
         {label ?? `${STAGE_LABEL[stage]} 실적 입력`}
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title={`${STAGE_LABEL[stage]} 실적 입력`} footer={<Button busy={cmd.busy} onClick={go}>기록</Button>}>
+      <Modal open={open} onClose={() => setOpen(false)} discard={clear} title={`${STAGE_LABEL[stage]} 실적 입력`} footer={<Button busy={cmd.busy} onClick={go}>기록</Button>}>
         <div className="space-y-3">
           <p className="text-[0.82rem] text-ink-3">생산계획 없이 처리한 작업(수작업·외주 등)을 기록합니다. 계획대로 재단·강화한 경우에는 생산계획 화면의 &lsquo;재단 완료&rsquo;·&lsquo;강화로 완료&rsquo;를 쓰세요.</p>
           <FillRest lines={lines} onFill={() => setV(Object.fromEntries(lines.map((l) => [l.id, { good: l.hint ?? 0, defect: 0 }])))} label="남은 수량을 모두 양품으로" />
@@ -210,14 +209,14 @@ export function InspectionButton({ orderId, lines, variant = "primary", label = 
   const [open, setOpen] = useState(false);
   const [v, setV] = useState<InspV>({});
   const [note, setNote] = useState("");
+  const clear = () => (setV({}), setNote(""), cmd.setError(null));
   async function go() {
     const ls = inspArgs(lines, v);
     if (!ls.length) return cmd.setError(new Error("검사 수량을 입력해주세요.") as never);
     const r = await cmd.run<{ reworkOrders?: number }>("inspection.record", { orderId, lines: ls, note });
     if (r) {
       setOpen(false);
-      setV({});
-      setNote("");
+      clear();
       const failed = ls.reduce((s, l) => s + l.failed, 0);
       toast(failed ? "warn" : "ok", failed ? `검사 기록 — 불합격 ${failed}장은 재작업 지시로 넘어갔습니다.` : "검사를 기록했습니다.");
     }
@@ -227,7 +226,7 @@ export function InspectionButton({ orderId, lines, variant = "primary", label = 
       <Button variant={variant} size="sm" onClick={() => setOpen(true)} disabled={!lines.length} data-testid="inspection-open">
         {label}
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="품질 검사 기록" wide footer={<Button busy={cmd.busy} onClick={go} data-testid="inspection-save">기록</Button>}>
+      <Modal open={open} onClose={() => setOpen(false)} discard={clear} title="품질 검사 기록" wide footer={<Button busy={cmd.busy} onClick={go} data-testid="inspection-save">기록</Button>}>
         <div className="space-y-3">
           <InspectionFields lines={lines} v={v} setV={setV} />
           <Field label="메모" htmlFor="in-note">
@@ -246,8 +245,11 @@ export function CorrectButton({ kind, id, lines, initial }: { kind: "result" | "
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const [iv, setIv] = useState<InspV>(() => Object.fromEntries(Object.entries(initial).map(([k, x]) => [k, { passed: x.passed ?? 0, failed: x.failed ?? 0, defects: x.defects ?? [] }])));
-  const [rv, setRv] = useState<Record<string, { good: number; defect: number }>>(() => Object.fromEntries(Object.entries(initial).map(([k, x]) => [k, { good: x.good ?? 0, defect: x.defect ?? 0 }])));
+  const iv0 = (): InspV => Object.fromEntries(Object.entries(initial).map(([k, x]) => [k, { passed: x.passed ?? 0, failed: x.failed ?? 0, defects: x.defects ?? [] }]));
+  const rv0 = (): Record<string, { good: number; defect: number }> => Object.fromEntries(Object.entries(initial).map(([k, x]) => [k, { good: x.good ?? 0, defect: x.defect ?? 0 }]));
+  const [iv, setIv] = useState(iv0);
+  const [rv, setRv] = useState(rv0);
+  const clear = () => (setIv(iv0()), setRv(rv0()), setReason(""), cmd.setError(null));
   async function go() {
     const r =
       kind === "inspection"
@@ -266,6 +268,7 @@ export function CorrectButton({ kind, id, lines, initial }: { kind: "result" | "
       <Modal
         open={open}
         onClose={() => setOpen(false)}
+        discard={clear}
         title={kind === "inspection" ? "검사 기록 정정" : "공정 실적 정정"}
         wide
         footer={

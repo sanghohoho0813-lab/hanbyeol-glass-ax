@@ -168,7 +168,7 @@ function ReworkEdit({ r }: { r: QD["rework"][number] }) {
   const [decision, setDecision] = useState(r.decision);
   const [status, setStatus] = useState(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
   const [cost, setCost] = useState<string>(r.actual_cost == null ? "" : String(r.actual_cost));
-  const { open, close, openFresh } = useFreshOpen([r.id, r.version], () => {
+  const { open, close, openFresh, discard } = useFreshOpen([r.id, r.version], () => {
     setDecision(r.decision);
     setStatus(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
     setCost(r.actual_cost == null ? "" : String(r.actual_cost));
@@ -185,7 +185,7 @@ function ReworkEdit({ r }: { r: QD["rework"][number] }) {
       <Button size="sm" variant="secondary" onClick={openFresh} data-testid="rework-edit">
         처리
       </Button>
-      <Modal open={open} onClose={close} title={`재작업 처리 · ${r.case_no} ${r.line_no}번 ${r.qty}장`} footer={<Button busy={cmd.busy} onClick={go} data-testid="rework-save">저장</Button>}>
+      <Modal open={open} onClose={close} discard={discard} title={`재작업 처리 · ${r.case_no} ${r.line_no}번 ${r.qty}장`} footer={<Button busy={cmd.busy} onClick={go} data-testid="rework-save">저장</Button>}>
         <div className="space-y-3">
           <Field label="처리 방법" htmlFor="rw-d">
             <Select id="rw-d" value={decision} onChange={(e) => setDecision(e.target.value)}>

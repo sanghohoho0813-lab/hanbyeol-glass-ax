@@ -179,6 +179,7 @@ function AddForm({ cause: first, today, onClose }: { cause: string; today: strin
     <Modal
       open
       onClose={onClose}
+      discard={() => {}}
       title="개선 조치 등록"
       testid="improve-form"
       footer={
@@ -246,6 +247,7 @@ function Decide({ it }: { it: Item }) {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
+        discard={() => (setDecision("KEPT"), setNote(""), cmd.setError(null))}
         title="개선 조치 결정"
         testid="improve-decide-form"
         footer={
