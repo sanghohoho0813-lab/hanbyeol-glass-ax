@@ -57,7 +57,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   // 이 거래처의 지난 정산 (대표만) — 견적가를 바꾸지 않는 참고값
   const history =
     costing && costOk(qx.actor.role) && costing.verdict !== "BLOCKED"
-      ? await customerHistory(qx.tx, rfq.customer_id as string, { rfqId: a.rfqId, price: Number(latest.supply_amount) || Number(costing.recommended_price), estCost: Number(costing.est_cost), floorPrice: Number(costing.floor_price) || null, costVersion: Number(costing.cost_params_version) })
+      ? await customerHistory(qx.tx, rfq.customer_id as string, { rfqId: a.rfqId, quoteId: latest.id as string, price: Number(latest.supply_amount) || Number(costing.recommended_price), estCost: Number(costing.est_cost), floorPrice: Number(costing.floor_price) || null, costVersion: Number(costing.cost_params_version) })
       : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
   const links = await rfqLinks(qx.tx, a.rfqId, (rfq.source_rfq_id as string | null) ?? null, lines);
@@ -144,7 +144,7 @@ export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "o
     )
   )[0];
   // 원가·수익성의 거래처별 표와 같은 계산 (원판·잔재 원가가 빠진 정산은 '실제 마진'이 아니므로 뺀다)
-  const settled = costOk(qx.actor.role) ? ((await customerMargins(qx.tx, await sampleClass(qx.tx), a.customerId))[0] ?? null) : null;
+  const settled = costOk(qx.actor.role) ? ((await customerMargins(qx.tx, await sampleClass(qx.tx), { customerId: a.customerId }))[0] ?? null) : null;
   const reorder = (await reorderSignals(qx.tx, qx.today)).find((s) => s.customerId === a.customerId) ?? null;
   // 주문별 예상·실제 원가(마진)는 대표만
   let ordersOut = orders as Record<string, unknown>[];

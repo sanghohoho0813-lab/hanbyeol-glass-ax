@@ -82,7 +82,8 @@ export function Modal({ open, onClose, title, children, footer, wide, testid }: 
             <X size={20} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {/* 창은 본문 밖에 그려져서 본문 폭을 보는 표 규칙(tbl-cards 등)이 닿지 않는다 → 휴대폰에서는 창도 같은 기준을 갖게 한다 */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-sm:@container/main">{children}</div>
         {footer && <div className="safe-b flex flex-wrap justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3">{footer}</div>}
       </div>
     </div>,

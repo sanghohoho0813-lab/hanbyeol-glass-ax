@@ -125,11 +125,41 @@ test("AX 코치 카드: 할 일이 먼저 보이고, 펼치면 완료로 치는 
   await expect(card).toContainText("AI 모델 아님");
   const why = card.getByTestId("mission-why").first();
   await expect(why).toBeVisible();
-  expect((await why.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // 카드가 떠오르는 움직임이 끝난 뒤의 높이로 잰다 (움직이는 중에는 43.99997px처럼 소수 오차가 낀다)
+  await expect.poll(async () => (await why.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(card.getByTestId("mission-why-body")).toHaveCount(0);
   await why.click();
   const body = card.getByTestId("mission-why-body");
   await expect(body).toContainText("본인 계정으로 기록하면 완료");
   await expect(body).toContainText("기대 효과(미검증)");
   await expect(body).not.toContainText(/[A-Z]{3,}_[A-Z]+/);
+});
+
+test("휴대폰: 견적 조정 창에서 품목·단가가 창 밖으로 넘치지 않고, 단가 숫자가 끝까지 보인다", async ({ browser }) => {
+  const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+  await prefs(ctx);
+  const page = await ctx.newPage();
+  await loginAs(page, "customer:0");
+  // 큰 접합 유리 — 단가가 일곱 자리에 가깝고 품목 이름도 길다
+  const line = (w: number, h: number) => ({ label: "아주 긴 이름의 로비 전면 창", kind: "LAMINATED", plies: [{ materialId: "CL10", process: "TEMPER" }, { materialId: "CL10", process: "TEMPER" }], interlayer: "PVB_152", widthMm: w, heightMm: h, qty: 3, edge: "FLAT_POLISH", holes: [] });
+  const { rfqId } = (await cmd<{ rfqId: string }>(page, "rfq.submit", { clientKey: `adj-${Date.now()}`, siteName: "조정 창 시험", lines: [line(1800, 2300), line(1500, 2200)] })).body.result;
+  await loginAs(page, "ceo");
+  const quote = (await cmd<{ verdict: string }>(page, "quote.compute", { rfqId })).body.result;
+  expect(quote.verdict).not.toBe("BLOCKED");
+  await page.goto(`/ax/quotes/${rfqId}`);
+  await page.getByRole("button", { name: "금액·날짜 조정" }).first().click();
+  const box = page.getByRole("dialog");
+  await expect(box.locator("table input").first()).toBeVisible();
+  const m = await box.evaluate((e) => ({
+    table: e.querySelector("table")!.parentElement!.scrollWidth - e.querySelector("table")!.parentElement!.clientWidth,
+    inputs: [...e.querySelectorAll("table input")].map((i) => ({ digits: (i as HTMLInputElement).value.length, cut: i.scrollWidth - i.clientWidth, h: Math.round(i.getBoundingClientRect().height) })),
+  }));
+  expect(m.table, "표가 창보다 넓다").toBeLessThanOrEqual(1);
+  expect(m.inputs).toHaveLength(2);
+  for (const i of m.inputs) {
+    expect(i.digits, "큰 단가로 시험한다").toBeGreaterThanOrEqual(6);
+    expect(i.cut, "단가 숫자가 잘린다").toBeLessThanOrEqual(1);
+    expect(i.h).toBeGreaterThanOrEqual(44);
+  }
+  await ctx.close();
 });

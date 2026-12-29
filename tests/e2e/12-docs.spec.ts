@@ -103,7 +103,8 @@ test("거래처 휴대폰: 견적서·거래명세서 진입 → 한눈에/크�
   const page = await ctx.newPage();
   let shipped: string | null = null;
   let quoted: string | null = null;
-  for (let i = 0; i < 3 && !(shipped && quoted); i++) {
+  let statements = 0;
+  for (let i = 0; i < 3 && !(statements && quoted); i++) {
     await loginAs(page, `customer:${i}`);
     // 거래처마다 처음부터 — 앞 거래처의 주문 번호가 남아 있으면 (당연히) 이 거래처는 열 수 없다
     shipped = null;
@@ -134,8 +135,10 @@ test("거래처 휴대폰: 견적서·거래명세서 진입 → 한눈에/크�
     await noHorizontalOverflow(page);
     await page.getByTestId("portal-back").click();
     await expect(page).toHaveURL(new RegExp(`/portal/orders/${shipped}`));
+    statements++;
   }
-  expect(shipped, "출발한 출하가 있는 거래처").toBeTruthy();
+  // 마지막 거래처가 아니라 '한 곳이라도 확인했는가' — 견적서를 찾느라 다음 거래처로 넘어가도 앞에서 확인한 것은 그대로다
+  expect(statements, "거래명세서를 확인한 거래처").toBeGreaterThan(0);
   if (quoted) {
     await page.goto(`/portal/rfq/${quoted}`);
     await page.getByTestId("portal-quote-print").click();

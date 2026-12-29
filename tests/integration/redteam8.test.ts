@@ -241,6 +241,28 @@ describe("보류한 주문의 작업", () => {
   });
 });
 
+describe("9차 검토", () => {
+  it("RT9-4 직원이 창에서 보지 못한 '확인할 점'이 생겼으면 보내지 않고 다시 계산하게 한다", async () => {
+    // 구멍을 옮기면 만들 수 있지만 꼭짓점과 가까워 경고가 남는 요청
+    const id = await submit("custA", [{ ...DOOR, holes: [{ diameterMm: 10, xMm: 12, yMm: 12 }] }]);
+    const fix = (await detail(id)).costing.result.fix!;
+    expect(fix.solved).toBe(true);
+    expect(fix.cautions?.length, "남은 경고가 있는 대안").toBeGreaterThan(0);
+    // 경고 항목이 생기기 전에 계산해 둔 견적을 흉내 낸다 → 직원 창에는 경고가 없다
+    const saved = (await rows<{ id: string; result: unknown }>(`select qc.id, qc.result from quote_costings qc join quotes q on q.id = qc.quote_id where q.rfq_id = $1 and q.status = 'DRAFT'`, [id]))[0];
+    await rows(`update quote_costings set result = result #- '{fix,cautions}' where id = $1`, [saved.id]);
+    await expect(decline(id)).rejects.toMatchObject({ code: "STATE", message: expect.stringContaining("다시 계산") });
+    await rows(`update quote_costings set result = $2::jsonb where id = $1`, [saved.id, JSON.stringify(saved.result)]);
+    expect((await decline(id)).offered).toBe(true);
+    expect((await portal(id)).offer!.cautions!.length).toBe(fix.cautions!.length);
+  });
+
+  it("RT9-7 잠금 안내는 거래처도 볼 수 있으므로 내부 업무 이름을 넣지 않는다", () => {
+    expect(LOCK_BUSY).not.toMatch(/생산|재고|원판|일정/);
+    expect(LOCK_BUSY).toContain("저장되지 않았습니다");
+  });
+});
+
 describe("생산·재고 잠금", () => {
   it("P2-11 너무 오래 기다리면 저장되지 않았다고 알리고, 다른 DB 오류는 그대로 올린다", async () => {
     const fake = (code: string) => ({ query: async (sql: string) => (sql.includes("advisory") ? Promise.reject(Object.assign(new Error("x"), { code })) : []) }) as never;

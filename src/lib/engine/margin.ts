@@ -47,14 +47,16 @@ export type QuoteOutlook =
   | { state: "NONE" }
   /** 정산이 적어 흐름이라고 할 수 없다 */
   | { state: "SHORT"; minN: number }
-  /** 그 뒤 원가 설정이 바뀌어, 지난 차이를 지금 견적에 그대로 대 볼 수 없다 */
+  /** 이 견적의 주문이 이미 정산됐다 — 짐작하지 않고 실제 마진을 말한다 (원가 기록이 빠졌으면 null) */
+  | { state: "SETTLED"; margin: number | null }
+  /** 원가 설정·원판 단가가 이번 견적과 달라, 지난 차이를 그대로 대 볼 수 없다 */
   | { state: "COST_CHANGED"; same: number; minN: number }
   /** 지난 정산과 같은 만큼 벌어질 때의 마진 (참고값) */
   | { state: "OK"; same: number; ratio: number; margin: number; floorMargin: number | null; below: boolean };
 
 /**
  * 이번 견적이 지난 정산과 같은 만큼 벌어진다면 마진이 얼마인가.
- * 지금 견적과 같은 원가 설정으로 계산했던 정산만 쓴다 — 설정을 고친 뒤에도 옛 오차를 또 더하면 두 번 반영된다.
+ * 지금 견적과 같은 원가 설정·원판 단가로 계산했던 정산만 쓴다 — 설정이나 단가를 고친 뒤에도 옛 오차를 또 더하면 두 번 반영된다.
  */
 export function quoteOutlook(past: MarginTotals | null, same: MarginTotals, quote: { price: number; estCost: number; floorPrice: number | null }): QuoteOutlook {
   if (!past?.n) return { state: "NONE" };

@@ -10,6 +10,7 @@ import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } 
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { movedText } from "@/lib/client/moved";
 import { useCommand, useQuery } from "@/lib/client/data";
+import { needsCeoCheck, type ShellGate } from "@/lib/shared/sendGate";
 import { useSession } from "@/lib/client/session";
 import { CHANNEL_LABEL, EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL, QUOTE_STATUS, RFQ_STATUS, ORDER_STATUS_LABEL } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
@@ -288,8 +289,7 @@ function Actions({ d }: { d: Detail }) {
   const latest = d.quotes[0];
   const { me } = useSession();
   // 운영 배포에서 제조조건·원가가 아직 가설(데모 설정값)이면 대표만, 확인하고 발송할 수 있다 (서버가 같은 규칙으로 막는다)
-  const shell = useQuery<{ mode: string; config: { status: string }; cost: { confirmed: boolean } | null }>("ax.shell", {});
-  const hyp = shell.data?.mode === "live" && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.confirmed === false);
+  const hyp = needsCeoCheck(useQuery<ShellGate>("ax.shell", {}).data, "price");
   const ack = hyp && me?.role === "ceo";
   const hypNotice = hyp && <Notice tone="warn">제조조건·원가 설정이 아직 가설(데모 설정값)입니다. {me?.role === "ceo" ? "이 가격을 거래처에 보내도 되는지 확인한 뒤 발송하세요 (확인 기록이 남습니다)." : "대표가 확인해야 발송할 수 있습니다."}</Notice>;
   const blocked = d.costing?.verdict === "BLOCKED";
@@ -395,8 +395,7 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
   const fix = blocked && r?.fix?.solved ? r.fix : null;
   // 운영 자료에서 제조조건이 아직 가설이면 '만들 수 있다'는 답은 대표가 확인하고 보낸다 (서버도 같은 규칙으로 거부)
   const { me } = useSession();
-  const shell = useQuery<{ mode: string; config: { status: string } }>("ax.shell", {});
-  const hyp = shell.data?.mode === "live" && shell.data.config.status !== "CONFIRMED";
+  const hyp = needsCeoCheck(useQuery<ShellGate>("ax.shell", {}).data, "spec");
   const canOffer = !!fix && (!hyp || me?.role === "ceo");
   const label = (n: { lineKey: string; text: string }) => (one || n.lineKey === "-" ? n.text : `${lineTitle(n.lineKey)}: ${n.text}`);
   const one = d.lines.length === 1;
@@ -636,7 +635,7 @@ function AdjustButton({ d }: { d: Detail }) {
       >
         <div className="space-y-4">
           <div className="overflow-x-auto">
-            <table className="tbl tbl-cards min-w-[520px]" data-cols="3">
+            <table className="tbl tbl-cards min-w-[520px]">
               <thead>
                 <tr>
                   <th>품목</th>
@@ -651,8 +650,8 @@ function AdjustButton({ d }: { d: Detail }) {
                     <td className="max-w-[240px] truncate text-[0.84rem]" data-c="sub">{glass.text(l.description)}</td>
                     <td className="num text-right" data-label="수량">{l.qty}</td>
                     <td className="num text-right text-ink-3" data-label="추천 단가">{won(l.unit_price)}</td>
-                    <td className="text-right" data-label="조정 단가">
-                      <Input type="number" min={0} className="h-9 w-32 text-right" value={prices[l.line_no] ?? l.unit_price} onChange={(e) => setPrices({ ...prices, [l.line_no]: Math.max(0, Number(e.target.value) || 0) })} aria-label={`${l.line_no}번 품목 단가`} />
+                    <td className="text-right" data-label="조정 단가" data-c="full">
+                      <Input type="number" min={0} className="h-11 w-full text-right sm:h-9 sm:w-32" value={prices[l.line_no] ?? l.unit_price} onChange={(e) => setPrices({ ...prices, [l.line_no]: Math.max(0, Number(e.target.value) || 0) })} aria-label={`${l.line_no}번 품목 단가`} />
                     </td>
                   </tr>
                 ))}

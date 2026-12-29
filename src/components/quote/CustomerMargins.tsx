@@ -31,6 +31,14 @@ function Dumbbell({ est, act, lo, hi }: { est: number; act: number; lo: number; 
   );
 }
 
+/** 점의 뜻: 빈 점 = 예상 · 채운 점 = 실제 */
+const DotKey = () => (
+  <span className="inline-flex items-center gap-2 font-semibold">
+    <span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full border-2 border-ink-3" aria-hidden />예상</span>
+    <span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-ink-3" aria-hidden />실제</span>
+  </span>
+);
+
 export function CustomerMarginTable({ rows, demo }: { rows: CustomerMargin[]; demo: boolean }) {
   const [sort, setSort] = useState<"revenue" | "margin">("revenue");
   const [all, setAll] = useState(false);
@@ -53,6 +61,8 @@ export function CustomerMarginTable({ rows, demo }: { rows: CustomerMargin[]; de
         <Empty title="아직 비교할 정산이 없습니다." sub="주문이 전량 인수되면 거래처별로 예상 마진과 실제 마진을 자동으로 비교합니다." />
       ) : (
         <>
+          {/* 휴대폰 카드에는 표 머리글이 없어 점의 뜻을 표 위에 적는다 */}
+          <p className="mb-2 text-[0.76rem] text-ink-3 @2xl/main:hidden" data-testid="margin-key"><DotKey /></p>
           <div className="-mx-5 overflow-x-auto border-t border-line">
             <table className="tbl tbl-cards min-w-[680px]">
               <thead>
@@ -62,10 +72,7 @@ export function CustomerMarginTable({ rows, demo }: { rows: CustomerMargin[]; de
                   <th className="text-right">실제 이익</th>
                   <th className="text-right">예상 → 실제 마진</th>
                   <th className="w-[22%]">
-                    <span className="inline-flex items-center gap-2 font-semibold">
-                      <span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full border-2 border-ink-3" aria-hidden />예상</span>
-                      <span className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-ink-3" aria-hidden />실제</span>
-                    </span>
+                    <DotKey />
                   </th>
                   <th>가장 벌어진 항목 (합계)</th>
                 </tr>
@@ -137,9 +144,12 @@ export function CustomerHistoryCard({ h, customerId, customerName }: { h: Custom
       testid="customer-history"
     >
       {!p?.n || em === null || am === null ? (
+        <>
         <p className="text-[0.84rem] text-ink-3">
-          아직 정산이 끝난 주문이 없어 견적이 실제로 얼마나 남았는지 비교할 수 없습니다.{p && p.excluded > 0 && ` (원판·잔재 원가 기록이 빠진 정산 ${p.excluded}건은 쓰지 않습니다)`}
+          {o.state === "SETTLED" ? "이 견적 말고는 정산이 끝난 주문이 없습니다." : "아직 정산이 끝난 주문이 없어 견적이 실제로 얼마나 남았는지 비교할 수 없습니다."}{p && p.excluded > 0 && ` (원판·잔재 원가 기록이 빠진 정산 ${p.excluded}건은 쓰지 않습니다)`}
         </p>
+        {o.state === "SETTLED" && <Outlook o={o} />}
+        </>
       ) : (
         <>
           <KV
@@ -165,9 +175,20 @@ function Outlook({ o }: { o: QuoteOutlook }) {
         <Badge>표본 부족</Badge> 정산 {o.minN}건이 쌓이면 이번 견적에 대 본 예상 마진을 함께 보여줍니다.
       </p>
     );
-  if (o.state === "COST_CHANGED") return <p className="mt-3 text-[0.8rem] text-ink-3">그 뒤 원가 설정이 바뀌어 지난 차이를 이번 견적에 그대로 대 보지 않습니다. 지금 설정으로 견적한 정산 {o.same}건 · {o.minN}건부터 비교합니다.</p>;
+  if (o.state === "SETTLED")
+    return (
+      <p className="mt-3 text-[0.84rem] text-ink-2" data-testid="history-settled">
+        {o.margin === null ? "이 견적의 주문은 정산이 끝났지만 원판·잔재 원가 기록이 빠져 실제 마진을 말할 수 없습니다." : <>이 견적의 주문은 정산이 끝났습니다. 실제 마진 <b className={cx("num", o.margin < 0.08 && "text-bad")}>{pct(o.margin)}</b></>}
+      </p>
+    );
+  if (o.state === "COST_CHANGED")
+    return (
+      <p className="mt-3 text-[0.8rem] text-ink-3" data-testid="history-other-basis">
+        지난 정산 중 이번과 같은 원가 설정·원판 단가로 견적한 것은 {o.same}건입니다. {o.minN}건부터 이번 견적에 대 본 마진을 보여줍니다 (기준이 다른 정산의 차이를 더하면 두 번 반영됩니다).
+      </p>
+    );
   const gap = o.ratio - 1;
-  const how = `같은 원가 설정으로 견적한 정산 ${o.same}건에서 실제 원가가 예상보다 ${Math.abs(gap) < 0.0005 ? "거의 같았습니다" : `${pct(Math.abs(gap))} ${gap > 0 ? "더" : "덜"} 들었습니다`}.`;
+  const how = `같은 원가 설정·원판 단가로 견적한 정산 ${o.same}건에서 실제 원가가 ${Math.abs(gap) < 0.0005 ? "예상과 거의 같았습니다" : `예상보다 ${pct(Math.abs(gap))} ${gap > 0 ? "더" : "덜"} 들었습니다`}.`;
   return (
     <div className="mt-3" data-testid="history-outlook">
       <Notice tone={o.below ? "warn" : "info"} title={`이번에도 같은 만큼 벌어지면 마진 ${pct(o.margin)}${o.below ? ` — 최저 마진 ${pct(o.floorMargin)} 아래` : ""}`}>

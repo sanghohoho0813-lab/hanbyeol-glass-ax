@@ -210,11 +210,15 @@ async function offeredFix(cx: Cx, rfqId: string, ack: boolean): Promise<OfferedF
   const now = runQuoteEngine({ lines: fix.lines, today: cx.today, includeDelivery: false }, ctx, false);
   if (now.blocked) throw stateError("제조조건이나 원판이 바뀌어 이 대안으로는 만들 수 없습니다. '다시 계산'을 누른 뒤 보내주세요.");
   const told = (n: { lineKey: string; text: string }) => (fix.lines.length > 1 && n.lineKey !== "-" ? `${lineTitle(n.lineKey)}: ${n.text}` : n.text);
+  // 직원이 창에서 본 '확인할 점'과 지금 계산이 다르면 보내지 않는다 — 아무도 보지 못한 경고가 거래처에게 먼저 가지 않게
+  const cautions = now.violations.filter((x) => x.severity === "WARN").map((x) => told({ lineKey: x.lineKey, text: x.message }));
+  const seen = (fix.cautions ?? []).map(told);
+  if (cautions.length !== seen.length || cautions.some((x) => !seen.includes(x))) throw stateError("대안에서 확인할 점이 계산했을 때와 달라졌습니다. '다시 계산'을 눌러 확인한 뒤 보내주세요.");
   const rows = await cx.tx.query<{ line_no: number; note: string }>(`select line_no, note from rfq_lines where rfq_id = $1 and line_no < 1000`, [rfqId]);
   return {
     hypothesis,
     changes: fix.changes.map(told),
-    cautions: now.violations.filter((x) => x.severity === "WARN").map((x) => told({ lineKey: x.lineKey, text: x.message })),
+    cautions,
     lines: fix.lines.map((l) => ({ label: l.label ?? "", kind: l.kind, plies: l.plies, interlayer: l.interlayer, widthMm: l.widthMm, heightMm: l.heightMm, qty: l.qty, edge: l.edge, holes: l.holes, notches: l.notches, cutouts: l.cutouts, rotationAllowed: l.rotationAllowed, note: rows.find((x) => `L${x.line_no}` === l.key)?.note ?? "" })),
   };
 }
@@ -263,6 +267,9 @@ export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice
     includeDelivery: over.includeDelivery ?? r.include_delivery,
   };
   const res: QuoteResult = runQuoteEngine(input, ctx);
+  // 이 계산에 쓴 원판 단가 — 단가는 원가 설정 버전과 따로 바뀌므로, 나중에 '같은 기준이었나'를 판단하려면 함께 남겨야 한다
+  const used = new Set(input.lines.flatMap((l) => l.plies.map((p) => p.materialId)));
+  const sheetPrices = Object.fromEntries(ctx.skus.filter((s) => used.has(s.materialId)).map((s) => [s.id, s.unitCost]));
   if (over.rawPricePerM2) await cx.tx.query(`update rfqs set raw_price = $2 where id = $1`, [rfqId, JSON.stringify(over.rawPricePerM2)]);
   // 새 계산이 나오면 이전의 열린 견적(작성·승인·발송·수락·변경요청)은 모두 대체 — 옛 견적으로 발주하는 우회 차단
   await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','ACCEPTED','CHANGE_REQUESTED')`, [rfqId]);
@@ -316,7 +323,7 @@ export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice
     input_digest: res.inputDigest,
     factory_config_version: res.configVersion,
     cost_params_version: res.costVersion,
-    input: { ...input, context: { configStatus: ctx.cfg.status, costSource: ctx.cost.source, openOrders: ctx.openWork.length, mergeCandidates: ctx.mergeCandidates.length, remnants: ctx.remnants.length, sheetStock: ctx.sheetStock } },
+    input: { ...input, context: { configStatus: ctx.cfg.status, costSource: ctx.cost.source, openOrders: ctx.openWork.length, mergeCandidates: ctx.mergeCandidates.length, remnants: ctx.remnants.length, sheetStock: ctx.sheetStock, sheetPrices } },
     result: res,
     verdict: res.decision.verdict,
     est_cost: res.price.estCost,

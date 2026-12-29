@@ -126,6 +126,31 @@ describe("견적 상세의 지난 정산", () => {
       expect((await q<Rfq>("ceo", "rfq.detail", { rfqId })).history!.outlook).toEqual({ state: "COST_CHANGED", same: 0, minN: 5 });
       await setVersion(1);
       await sys(`delete from cost_params where version_no in (91, 92)`);
+
+      // RT9-2: 원판 단가는 원가 설정 버전과 따로 바뀐다 — 단가를 고쳐 다시 계산한 견적에 옛 오차를 또 더하지 않는다
+      const prices = await sys<{ id: string; unit_cost: number }>(`select id, unit_cost from sheet_skus`);
+      const outlook = async () => (await q<Rfq>("ceo", "rfq.detail", { rfqId })).history!.outlook;
+      try {
+        await sys(`update sheet_skus set unit_cost = round(unit_cost * 1.4)`);
+        await c("office", "quote.compute", { rfqId });
+        expect(await outlook()).toEqual({ state: "COST_CHANGED", same: 0, minN: 5 });
+      } finally {
+        for (const x of prices) await sys(`update sheet_skus set unit_cost = $2 where id = $1`, [x.id, x.unit_cost]);
+      }
+      await c("office", "quote.compute", { rfqId });
+      expect((await outlook()).state).toBe("OK");
+      // 대표가 원재료 단가를 직접 넣은 견적도 기준이 다르다
+      await c("ceo", "quote.compute", { rfqId, rawPricePerM2: { CL10: 60_000 } });
+      expect((await outlook()).state).toBe("COST_CHANGED");
+      await sys(`update rfqs set raw_price = '{}'::jsonb where id = $1`, [rfqId]);
+      await c("office", "quote.compute", { rfqId });
+
+      // RT9-1: 정산이 끝난 견적을 열면 그 정산은 '지난 정산'이 아니고, 짐작 대신 실제 마진을 말한다
+      const own = (await sys<{ rfq_id: string; supply_amount: number; actual_cost: number }>(`select o.rfq_id, o.supply_amount, oc.actual_cost from orders o join order_closeouts oc on oc.order_id = o.id join rfqs r on r.id = o.rfq_id where r.customer_id = $1 order by o.id limit 1`, [custId]))[0];
+      const all = (await profit()).customers.find((x) => x.customerId === custId)!;
+      const mine = (await q<Rfq>("ceo", "rfq.detail", { rfqId: own.rfq_id })).history!;
+      expect(mine.past).toMatchObject({ n: all.n - 1, revenue: all.revenue - own.supply_amount });
+      expect(mine.outlook).toEqual({ state: "SETTLED", margin: (own.supply_amount - own.actual_cost) / own.supply_amount });
     } finally {
       for (const x of others) await sys(`update orders set customer_id = $2 where id = $1`, [x.id, x.customer_id]);
       for (const x of costs) await sys(`update order_closeouts set actual_cost = $2 where order_id = $1`, [x.order_id, x.actual_cost]);
