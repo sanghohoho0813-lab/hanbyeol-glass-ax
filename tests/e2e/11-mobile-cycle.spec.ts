@@ -112,7 +112,18 @@ test("휴대폰 6. 사무실: 출하 등록(실제 운송비) → 거래처 휴�
 
   await asWho(page, "customer:1");
   await page.goto(`/portal/orders/${orderId}`);
-  await page.getByTestId("portal-deliver").click();
+  // 운송 중: 상태·거래명세서·인수 확인이 한 줄에 안 들어가면 줄을 바꾼다 (좁은 휴대폰까지 버튼이 잘리지 않게)
+  const deliver = page.getByTestId("portal-deliver");
+  const size = page.viewportSize()!;
+  for (const width of [size.width, 360]) {
+    await page.setViewportSize({ width, height: size.height });
+    await expect(deliver).toBeVisible();
+    await noOverflow(page);
+    const b = (await deliver.boundingBox())!;
+    expect(b.x + b.width, `${width}px에서 '인수 확인' 버튼 오른쪽 끝`).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(size);
+  await deliver.click();
   await okModal(page, "portal-deliver-ok");
   await expect(page.locator("main")).toContainText("인수 완료");
   await noOverflow(page);

@@ -151,7 +151,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                           </span>
                         </span>
                       </span>
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
                         <SB map={SHIP_STATUS} v={s.status} />
                         {["DISPATCHED", "DELIVERED"].includes(s.status) && (
                           <LinkButton href={href(`/portal/orders/${o.id}/print/${s.id}`)} size="sm" variant="ghost" icon={<Printer size={14} />} testid="portal-shipment-print" label={`${s.shipment_no} 거래명세서 보기`}>
@@ -179,7 +179,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                       <span className="num">
                         {i.invoice_no} · 발행 {day(i.issued_on)} · 결제 기한 {day(i.due_on)}
                       </span>
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="num">
                           {won(i.total)} {i.paid > 0 && <span className="text-ink-3">(입금 {won(i.paid)})</span>}
                         </span>
