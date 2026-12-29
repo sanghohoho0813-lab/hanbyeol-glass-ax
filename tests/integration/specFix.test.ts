@@ -102,6 +102,60 @@ describe("대안 사양과 함께 회신", () => {
   });
 });
 
+describe("제작 불가 → 대안 → 다시 요청 → 발주 건수", () => {
+  type P = { rows: { id: string; offer_state: string | null }[]; offers: { blocked: number; offered: number; rerequested: number; ordered: number; waiting: number } | null };
+  const page = (more = {}) => q<P>("office", "rfq.page", { tab: "closed", limit: 100, ...more });
+  const stateOf = async (id: string) => (await page()).rows.find((r) => r.id === id)?.offer_state;
+  it("요청 하나를 한 번만 세고, 취소한 재요청은 답이 아니며, 제작 불가가 아닌 거절은 세지 않는다", async () => {
+    const zero = (await page()).offers!;
+    const [a, b] = [await submit("custA", [BAD]), await submit("custA", [BAD])];
+    await decline("office", a, true);
+    await decline("office", b, false); // 이유만 회신
+    const good = await submit("custA", [OK]);
+    await decline("office", good, false); // 만들 수 있지만 거절 → 제작 불가가 아니다
+    expect((await page()).offers).toEqual({ ...zero, blocked: zero.blocked + 2, offered: zero.offered + 1, waiting: zero.waiting + 1 });
+    expect(await stateOf(a)).toBe("WAITING");
+    expect(await stateOf(b)).toBeNull();
+
+    const lines = (await q<Portal>("custA", "portal.rfq", { rfqId: a })).offer!.lines;
+    const first = await submit("custA", lines, { sourceRfqId: a });
+    expect(await stateOf(a)).toBe("REREQUESTED");
+    await c("custA", "rfq.withdraw", { rfqId: first, expectedVersion: await version(first), reason: "잘못 보냄" });
+    expect(await stateOf(a)).toBe("WAITING");
+    // 두 번 다시 요청해도 한 건
+    const again = await submit("custA", lines, { sourceRfqId: a });
+    await submit("custA", lines, { sourceRfqId: a });
+    const two = (await page()).offers!;
+    expect([two.offered, two.rerequested, two.ordered]).toEqual([zero.offered + 1, zero.rerequested + 1, zero.ordered]);
+
+    const quote = async () => (await sys<{ id: string; version: number }>(`select id, version from quotes where rfq_id = $1 order by revision desc limit 1`, [again]))[0];
+    let x = await quote();
+    await c("ceo", "quote.approve", { quoteId: x.id, expectedVersion: x.version, hypothesisAck: true });
+    x = await quote();
+    await c("custA", "order.confirm", { quoteId: x.id });
+    expect(await stateOf(a)).toBe("ORDERED");
+    const last = (await page()).offers!;
+    expect([last.offered, last.rerequested, last.ordered, last.waiting]).toEqual([zero.offered + 1, zero.rerequested + 1, zero.ordered + 1, zero.waiting]);
+
+    // 견적까지 받고 거절한 것은 '답 없음'이 아니다 (거래처 화면에도 대안이 새로 온 것처럼 다시 뜨지 않는다)
+    const r = await submit("custA", [BAD]);
+    await decline("office", r, true);
+    const rr = await submit("custA", lines, { sourceRfqId: r });
+    const one = async () => (await sys<{ id: string; version: number }>(`select id, version from quotes where rfq_id = $1 order by revision desc limit 1`, [rr]))[0];
+    let y = await one();
+    await c("ceo", "quote.approve", { quoteId: y.id, expectedVersion: y.version, hypothesisAck: true });
+    y = await one();
+    await c("custA", "quote.reject", { quoteId: y.id, expectedVersion: y.version, reason: "금액이 맞지 않음" });
+    expect(await stateOf(r)).toBe("REREQUESTED");
+    const p = await q<Portal>("custA", "portal.rfq", { rfqId: r });
+    expect(p.followUp?.id).toBe(rr);
+    expect(p.rfq.label).toBe("회신: 제작 불가");
+    // 검색 중이거나 다른 탭에서는 요약을 계산하지 않는다
+    expect((await page({ q: "대안" })).offers).toBeNull();
+    expect((await page({ tab: "open" })).offers).toBeNull();
+  });
+});
+
 describe("대안을 보낼 수 없는 경우", () => {
   it("자동으로 정할 수 없는 사양이면 함께 보내기를 거부하고, 이유만 회신할 수 있다", async () => {
     const rfqId = await submit("custA", [STUCK]);

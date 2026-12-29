@@ -235,13 +235,15 @@ export function Toggle({ checked, onChange, label, id }: { checked: boolean; onC
 
 export function Tabs<T extends string>({ value, onChange, items, className }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode; count?: number }[]; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
+  // 건수는 나중에 도착해 탭 폭을 바꾼다 — 그때도 고른 탭이 잘리지 않게 다시 맞춘다
+  const widths = items.map((i) => i.count ?? "").join();
   // 좁은 화면에서 고른 탭이 가려져 있으면 보이는 곳으로 (화면 전체는 움직이지 않는다)
   useEffect(() => {
     const el = box.current;
     const on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!el || !on || el.scrollWidth <= el.clientWidth) return;
     el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
-  }, [value]);
+  }, [value, widths]);
   return (
     <div ref={box} role="tablist" className={cx("relative flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-[#eceef2] p-1", className)}>
       {items.map((it) => (

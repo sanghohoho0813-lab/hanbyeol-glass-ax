@@ -11,7 +11,7 @@ import { AppError } from "@/lib/shared/errors";
 import { CUSTOMER_STEPS, stepIndex, type CustomerStage } from "@/lib/engine/progress";
 import type { OfferedFix } from "../domain/sales";
 import { query } from "../kernel";
-import { rfqLinks } from "./lists";
+import { followedSql, rfqLinks } from "./lists";
 import { awaitingReply, type RfqStatus } from "@/lib/engine/intake";
 
 /** 거래처에 보여줄 회신 예정 시각: 회신을 기다리는 상태일 때만 */
@@ -21,7 +21,7 @@ const RFQ_STAGE: Record<string, string> = { SUBMITTED: "접수됨", IN_REVIEW: "
 
 /** 제작 불가 회신: 만들 수 있는 대안 사양이 함께 왔고 아직 다시 요청하지 않았으면 그 사실을 먼저 알린다 */
 const rfqLabel = (r: { status: string; offered?: boolean }) => (r.status === "DECLINED" && r.offered ? "대안 사양 도착" : (RFQ_STAGE[r.status] ?? r.status));
-const OFFERED_SQL = (t: string) => `(${t}.offered_fix is not null and not exists (select 1 from rfqs f where f.source_rfq_id = ${t}.id and f.status <> 'WITHDRAWN'))`;
+const OFFERED_SQL = (t: string) => `(${t}.offered_fix is not null and not ${followedSql(`${t}.id`)})`;
 
 export const portalHome = query({ name: "portal.home", roles: ["customer"], args: v.obj({}) }).run(async (qx) => {
   const tx = qx.tx;

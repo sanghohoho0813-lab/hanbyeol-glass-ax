@@ -33,6 +33,19 @@ async function textWhere(qx: Qx, q: string | null | undefined, cols: string[], c
 const countOf = async (qx: Qx, sql: string, p: unknown[]) => Number((await qx.tx.query<{ n: number }>(sql, p))[0]?.n ?? 0);
 
 // ── 견적·수주 ──────────────────────────────────────────────
+/**
+ * 대안을 받고 다시 보낸 요청으로 치는 것 (목록·건수·포털이 같은 규칙을 쓴다).
+ * 잘못 보내 취소한 요청은 답이 아니지만, 견적까지 받고 거절한 것은 답이다 (거절도 요청 상태는 WITHDRAWN)
+ */
+const FOLLOWED = `(f.status <> 'WITHDRAWN' or exists (select 1 from quotes fq where fq.rfq_id = f.id and fq.status = 'REJECTED'))`;
+export const followedSql = (sourceId: string) => `exists (select 1 from rfqs f where f.source_rfq_id = ${sourceId} and ${FOLLOWED})`;
+/** 대안을 보낸 요청이 지금 어디까지 왔나 */
+const OFFER_STATE = `case when r.status <> 'DECLINED' or r.offered_fix is null then null
+  when exists (select 1 from rfqs f join orders fo on fo.rfq_id = f.id and fo.status <> 'CANCELLED' where f.source_rfq_id = r.id) then 'ORDERED'
+  when ${followedSql("r.id")} then 'REREQUESTED'
+  else 'WAITING' end`;
+export const OFFER_DAYS = 90;
+
 export async function rfqRows(qx: Qx, a: Page & { statuses?: string[] | null }) {
   const priceOk = qx.actor.role !== "production";
   const w = await textWhere(qx, a.q, ["r.case_no", "c.name", "r.site_name"], "r.customer_id", 4);
@@ -41,8 +54,8 @@ export async function rfqRows(qx: Qx, a: Page & { statuses?: string[] | null }) 
        (select count(*)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as lines,
        (select coalesce(sum(l.qty),0)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as pieces,
        lq.id as quote_id, lq.status as quote_status, lq.revision, lq.supply_amount, lq.ship_date, lq.valid_until, lq.sent_at, qc.verdict, ${marginGradeSql("lq.supply_amount", "qc")} as margin_grade,
-       o.id as order_id, o.status as order_status
-     from (select r.id, r.case_no, r.status, r.channel, r.site_name, r.requested_date, r.created_at, r.updated_at, r.version, r.customer_id from rfqs r join customers c on c.id = r.customer_id where ($1::text[] is null or r.status = any($1)) and ${w.sql} order by r.created_at desc, r.id desc limit $2 offset $3) r
+       o.id as order_id, o.status as order_status, ${OFFER_STATE} as offer_state
+     from (select r.id, r.case_no, r.status, r.channel, r.site_name, r.requested_date, r.created_at, r.updated_at, r.version, r.customer_id, r.offered_fix from rfqs r join customers c on c.id = r.customer_id where ($1::text[] is null or r.status = any($1)) and ${w.sql} order by r.created_at desc, r.id desc limit $2 offset $3) r
      join customers c on c.id = r.customer_id
      left join lateral (select * from quotes q where q.rfq_id = r.id order by q.revision desc limit 1) lq on true
      left join quote_costings qc on qc.quote_id = lq.id
@@ -66,6 +79,19 @@ export async function rfqRows(qx: Qx, a: Page & { statuses?: string[] | null }) 
   return rows.map((r) => (priceOk ? r : { ...r, supply_amount: null, margin_grade: null }));
 }
 
+/** 제작 불가 → 대안 → 다시 요청 → 발주 (요청 하나를 한 번만 센다 · 최근 90일 접수분). 대안 덕분에 팔렸다는 뜻이 아니라 이어진 건수다 */
+async function offerFlow(qx: Qx) {
+  const rows = await qx.tx.query<{ state: "WAITING" | "REREQUESTED" | "ORDERED" | null; n: number }>(
+    `select ${OFFER_STATE} as state, count(*)::int as n from rfqs r
+      where r.status = 'DECLINED' and r.created_at > $1::timestamptz - interval '${OFFER_DAYS} days'
+        and (r.offered_fix is not null or (select qc.verdict from quotes q join quote_costings qc on qc.quote_id = q.id where q.rfq_id = r.id order by q.revision desc limit 1) = 'BLOCKED')
+      group by 1`,
+    [qx.now.toISOString()],
+  );
+  const n = (...s: (string | null)[]) => rows.filter((x) => s.includes(x.state)).reduce((t, x) => t + x.n, 0);
+  return { days: OFFER_DAYS, blocked: n(null, "WAITING", "REREQUESTED", "ORDERED"), offered: n("WAITING", "REREQUESTED", "ORDERED"), rerequested: n("REREQUESTED", "ORDERED"), ordered: n("ORDERED"), waiting: n("WAITING") };
+}
+
 export const RFQ_TABS = { open: REPLY_WAIT, QUOTED: ["QUOTED"], CONVERTED: ["CONVERTED"], closed: ["DECLINED", "WITHDRAWN", "EXPIRED"], all: null } as const;
 
 /** 견적·수주 목록 한 쪽: 탭별 건수는 전체(검색어 반영) 기준 */
@@ -73,7 +99,7 @@ export const rfqPage = query({ name: "rfq.page", roles: ["ceo", "office", "produ
   const w = await textWhere(qx, a.q, ["r.case_no", "c.name", "r.site_name"], "r.customer_id", 1);
   const by = await qx.tx.query<{ status: string; n: number }>(`select r.status, count(*)::int as n from rfqs r join customers c on c.id = r.customer_id where ${w.sql} group by r.status`, w.params);
   const counts = Object.fromEntries(Object.entries(RFQ_TABS).map(([k, m]) => [k, by.filter((x) => !m || (m as readonly string[]).includes(x.status)).reduce((s, x) => s + x.n, 0)])) as Record<keyof typeof RFQ_TABS, number>;
-  return { rows: await rfqRows(qx, { statuses: RFQ_TABS[a.tab] as unknown as string[] | null, q: a.q, limit: a.limit }), counts, total: counts[a.tab], limit: a.limit };
+  return { rows: await rfqRows(qx, { statuses: RFQ_TABS[a.tab] as unknown as string[] | null, q: a.q, limit: a.limit }), counts, total: counts[a.tab], limit: a.limit, offers: a.tab === "closed" && !a.q?.trim() ? await offerFlow(qx) : null };
 });
 
 // ── 출하 · 청구 · 입금 ─────────────────────────────────────
@@ -147,7 +173,7 @@ export const exportRows = query({ name: "export.rows", roles: ["ceo", "office", 
 /** 제작 불가 회신 → 대안 사양으로 다시 온 요청의 앞뒤 연결 (거래처 역할이면 행 보안으로 자기 요청만) */
 export async function rfqLinks(tx: Qx["tx"], rfqId: string, sourceId: string | null) {
   type Link = { id: string; case_no: string; status: string };
-  const followUp = (await tx.query<Link>(`select id, case_no, status from rfqs where source_rfq_id = $1 and status <> 'WITHDRAWN' order by created_at desc, id desc limit 1`, [rfqId]))[0] ?? null;
+  const followUp = (await tx.query<Link>(`select f.id, f.case_no, f.status from rfqs f where f.source_rfq_id = $1 and ${FOLLOWED} order by f.created_at desc, f.id desc limit 1`, [rfqId]))[0] ?? null;
   const source = sourceId ? ((await tx.query<Link>(`select id, case_no, status from rfqs where id = $1`, [sourceId]))[0] ?? null) : null;
   return { followUp, source };
 }

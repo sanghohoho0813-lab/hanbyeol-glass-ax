@@ -119,11 +119,10 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
         ) : (
           <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
-            <table className="tbl tbl-cards min-w-[800px]" data-cols="3">
+            <table className="tbl tbl-cards min-w-[700px]" data-cols="3">
               <thead>
                 <tr>
-                  <th>사건</th>
-                  <th>거래처</th>
+                  <th>사건 · 거래처</th>
                   <th>상태</th>
                   <th className="text-right">공급가</th>
                   <th className="text-right">예상 원가</th>
@@ -140,8 +139,8 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
                     <tr key={o.id} className="hov-row">
                       <td data-c="title">
                         <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} />
+                        <span className="mt-0.5 block font-semibold">{o.customer_name}</span>
                       </td>
-                      <td className="max-w-[150px] truncate font-semibold" data-c="sub">{o.customer_name}</td>
                       <td data-c="tag">
                         <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                         {!!o.missing && <span className="mt-0.5 block whitespace-nowrap text-[0.72rem] font-semibold text-warn">기록 부족 {o.missing}건</span>}

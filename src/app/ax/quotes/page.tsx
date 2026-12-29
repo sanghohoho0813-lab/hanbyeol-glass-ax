@@ -38,7 +38,15 @@ interface Row {
   margin_grade?: MarginGrade | null;
   order_id: string | null;
   order_status: string | null;
+  /** 제작 불가 회신에 대안을 함께 보낸 요청의 지금 상태 */
+  offer_state?: OfferState | null;
 }
+type OfferState = "WAITING" | "REREQUESTED" | "ORDERED";
+const OFFER: Record<OfferState, { label: string; tone: "warn" | "info" | "ok" }> = {
+  WAITING: { label: "대안 보냄 · 답 없음", tone: "warn" },
+  REREQUESTED: { label: "대안으로 다시 요청됨", tone: "info" },
+  ORDERED: { label: "대안으로 발주됨", tone: "ok" },
+};
 
 const TABS = [
   { id: "open", label: "판단 대기" },
@@ -54,6 +62,7 @@ interface PageD {
   counts: Record<TabId, number>;
   total: number;
   limit: number;
+  offers: { days: number; blocked: number; offered: number; rerequested: number; ordered: number; waiting: number } | null;
 }
 
 export default function QuotesPage() {
@@ -101,6 +110,7 @@ function Quotes() {
         <Tabs value={tab} onChange={change} items={TABS.map((t) => ({ id: t.id, label: t.label, count: counts?.[t.id] }))} />
         <ListSearch list={list} placeholder="사건번호·거래처·현장" busy={q.refreshing} className="ml-auto" />
       </div>
+      {tab === "closed" && !!q.data?.offers?.blocked && <OfferFlow o={q.data.offers} />}
       <Card data-tour="quote-list">
         <Q q={q} rows={6}>
           {(d) =>
@@ -145,6 +155,7 @@ function Quotes() {
                           </td>
                           <td>
                             <SB map={RFQ_STATUS} v={r.status} />
+                            {r.offer_state && <span className={cx("mt-0.5 block text-[0.72rem] font-semibold", r.offer_state === "WAITING" ? "text-warn" : r.offer_state === "ORDERED" ? "text-ok" : "text-ink-3")} data-testid="offer-state">{OFFER[r.offer_state].label}</span>}
                             {r.valid_left != null && r.valid_left >= 0 && !r.ship_passed && <span className={cx("mt-0.5 block text-[0.7rem] font-semibold", r.valid_left <= 3 ? "text-warn" : "text-ink-3")} data-testid="quote-valid-left">유효 {r.valid_left === 0 ? "오늘까지" : `D-${r.valid_left}`}</span>}
                           </td>
                           <td>{r.verdict ? <SB map={VERDICT} v={r.verdict} /> : <span className="text-ink-3">계산 전</span>}</td>
@@ -175,6 +186,7 @@ function Quotes() {
                         </p>
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[0.8rem]">
                           {r.verdict && <SB map={VERDICT} v={r.verdict} />}
+                          {r.offer_state && <Badge tone={OFFER[r.offer_state].tone}>{OFFER[r.offer_state].label}</Badge>}
                           {canPrice && r.verdict !== "BLOCKED" && r.supply_amount !== null && <span className="num font-bold">{won(r.supply_amount)}</span>}
                           {canPrice && r.verdict !== "BLOCKED" && (isCeo ? <span className={cx("num", r.est_margin_rate != null && r.est_margin_rate < 0.08 ? "font-semibold text-bad" : "text-ink-3")}>마진 {pct(r.est_margin_rate ?? null)}</span> : <GradeBadge g={r.margin_grade} />)}
                           {r.ship_date && <span className={r.ship_passed ? "font-semibold text-bad" : "text-ink-3"}>출하 {day(r.ship_date)}</span>}
@@ -193,5 +205,33 @@ function Quotes() {
         </Q>
       </Card>
     </div>
+  );
+}
+
+/** 만들 수 없다고 회신한 요청이 어떻게 이어졌나 — 건수만 (이어진 것이지, 대안 덕분이라고 단정하지 않는다) */
+function OfferFlow({ o }: { o: NonNullable<PageD["offers"]> }) {
+  const steps = [
+    ["제작 불가", o.blocked],
+    ["대안 보냄", o.offered],
+    ["다시 요청", o.rerequested],
+    ["발주", o.ordered],
+  ] as const;
+  return (
+    <Card className="mb-3 p-4" data-testid="offer-flow">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-[0.94rem] font-bold">제작 불가 요청이 어떻게 이어졌나</h2>
+        <span className="text-[0.76rem] text-ink-3">최근 {o.days}일 접수 · 요청 하나를 한 번만 셈</span>
+      </div>
+      <ol className="mt-3 grid grid-cols-4 gap-1.5 @xl/main:gap-2">
+        {steps.map(([label, n]) => (
+          <li key={label} className="min-w-0 rounded-xl bg-surface-2 px-0.5 py-2.5 text-center">
+            <span className="block whitespace-nowrap text-[0.74rem] tracking-tight text-ink-3">{label}</span>
+            <b className="num text-[1.15rem]">{n}</b>
+            <span className="text-[0.74rem] text-ink-3">건</span>
+          </li>
+        ))}
+      </ol>
+      {o.waiting > 0 && <p className="mt-2.5 text-[0.82rem] text-ink-2">아직 답이 없는 요청이 <b>{o.waiting}건</b> 있습니다. 전화로 동의받으면 그 요청을 열어 채워진 요청서로 바로 넣을 수 있습니다.</p>}
+    </Card>
   );
 }

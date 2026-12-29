@@ -33,8 +33,13 @@ test("노트북 폭(1280·1366·1440)에서 첫 화면의 표가 오른쪽에서
     await page.goto("/ax");
     await expect(page.locator("main table").first()).toBeVisible({ timeout: 20_000 });
     await noHorizontalOverflow(page);
-    const cut = await page.evaluate(() => [...document.querySelectorAll("main table")].filter((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth > 1).map((t) => `${t.closest("section")?.querySelector("h2,h3")?.textContent}: ${t.parentElement!.scrollWidth} > ${t.parentElement!.clientWidth}`));
-    expect(cut, `${width}px`).toEqual([]);
+    for (const u of ["/ax", "/ax/profit", "/ax/finance", "/ax/quality", "/ax/optimize?tab=needs", "/ax/optimize?tab=sheets", "/ax/evidence?tab=summary"]) {
+      await page.goto(u);
+      await expect(page.locator("main h1, main h2").first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForLoadState("networkidle");
+      const cut = await page.evaluate(() => [...document.querySelectorAll("main table")].filter((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth > 1).map((t) => `${t.closest("section")?.querySelector("h2,h3")?.textContent}: ${t.parentElement!.scrollWidth} > ${t.parentElement!.clientWidth}`));
+      expect(cut, `${width}px ${u}`).toEqual([]);
+    }
     const o = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data.orders[0];
     await page.goto(`/ax/orders/${o.id}`);
     const left = (await page.getByRole("heading", { name: "줄별 진행" }).boundingBox())!;

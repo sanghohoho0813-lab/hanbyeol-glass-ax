@@ -78,6 +78,19 @@ test("전화로 동의받으면 사무실이 채워진 요청서로 대신 넣�
     await okModal(page, "rfq-decline-ok");
     await expect(page.getByTestId("sent-offer")).toHaveCount(offer ? 1 : 0);
   }
+  // 목록: 아직 답이 없는 요청이 보이고, 그 줄에서 바로 열린다 (휴대폰 폭에서도 같은 정보)
+  await page.goto("/ax/quotes?status=closed");
+  await expect(page.getByTestId("offer-flow")).toContainText("아직 답이 없는 요청이");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page.getByText("대안 보냄 · 답 없음", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+  await noHorizontalOverflow(page);
+  // 고른 탭이 건수가 도착한 뒤에도 오른쪽에서 잘리지 않는다
+  await page.reload();
+  await expect(page.getByTestId("offer-flow")).toBeVisible();
+  const tab = (await page.getByRole("tab", { name: /종료/ }).boundingBox())!;
+  const bar = (await page.getByRole("tablist").first().boundingBox())!;
+  expect(tab.x + tab.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/ax/quotes/${a}`);
   await page.getByTestId("fix-by-phone").click();
   await expect(page.getByTestId("fix-summary")).toBeVisible();
