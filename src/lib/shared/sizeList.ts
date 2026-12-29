@@ -9,6 +9,7 @@
  * - 단위는 mm로만 읽는다. 1.2×0.9 처럼 m·cm로 보이는 값은 바꾸지 않고 "mm로 적어 달라"고 돌려준다
  * - 목록에 합계 줄이 있으면 읽은 수량 합과 비교할 수 있게 함께 돌려준다
  */
+import { josa } from "./josa";
 
 export type SizeKind = "TEMPERED" | "HEAT_STRENGTHENED" | "LAMINATED";
 export type SizeEdge = "SEAMED" | "FLAT_POLISH" | "PENCIL_POLISH";
@@ -291,7 +292,7 @@ export function parseSizeList(input: string, materials: SizeMaterial[]): SizeLis
       qty = null;
       notes.push("수량을 숫자로 읽지 못했습니다");
     } else if (qty !== null && qty > MAX_QTY) {
-      notes.push(`수량 ${qty.toLocaleString()}은(는) 한 품목 최대 ${MAX_QTY.toLocaleString()}장보다 많아 비워 두었습니다`);
+      notes.push(`수량 ${josa(qty.toLocaleString(), "은")} 한 품목 최대 ${MAX_QTY.toLocaleString()}장보다 많아 비워 두었습니다`);
       qty = null;
     } else if (qty === null) notes.push("수량이 적혀 있지 않습니다");
     if (CHANGED.test(raw)) notes.push("바꾼 내용이 적힌 줄입니다 — 치수와 수량을 확인해 주세요");
@@ -336,11 +337,11 @@ export function parseSizeList(input: string, materials: SizeMaterial[]): SizeLis
         // 수량이 따로 적혀 있으면 세 번째 숫자는 두께
         if (Number.isInteger(thirdNo) && thirdNo >= 2 && thirdNo <= 25) {
           thickness = `${thirdNo}T`;
-          notes.push(`세 번째 숫자 ${thirdNo}을(를) 두께로 읽었습니다`);
-        } else notes.push(`세 번째 숫자 ${thirdNo}이(가) 무엇인지 알 수 없습니다`);
+          notes.push(`세 번째 숫자 ${josa(thirdNo, "을")} 두께로 읽었습니다`);
+        } else notes.push(`세 번째 숫자 ${josa(thirdNo, "이")} 무엇인지 알 수 없습니다`);
       } else {
         qty = thirdNo;
-        notes.push(`세 번째 숫자 ${qty}을(를) 수량으로 읽었습니다 — 두께라면 고쳐 주세요`);
+        notes.push(`세 번째 숫자 ${josa(qty, "을")} 수량으로 읽었습니다 — 두께라면 고쳐 주세요`);
       }
     }
     const [b, a0] = text.split(CUT);
@@ -350,7 +351,7 @@ export function parseSizeList(input: string, materials: SizeMaterial[]): SizeLis
       const bare = new RegExp(String.raw`(?:^|[\s\-–—=:,(])(${NUM})\s*\)?\s*$`).exec(a.replace(/\s*$/, ""));
       if (bare) {
         qty = toNum(bare[1]);
-        if (!/^[\s]*[-–—=:]?\s*$/.test(a.slice(0, bare.index))) notes.push(`단위 없는 숫자 ${qty}을(를) 수량으로 읽었습니다 — 확인해 주세요`);
+        if (!/^[\s]*[-–—=:]?\s*$/.test(a.slice(0, bare.index))) notes.push(`단위 없는 숫자 ${josa(qty, "을")} 수량으로 읽었습니다 — 확인해 주세요`);
         a = a.slice(0, bare.index);
       }
     }
@@ -469,7 +470,7 @@ export function parseSizeList(input: string, materials: SizeMaterial[]): SizeLis
     }
     // 띄어쓰기로만 적힌 숫자: "거실 1200 900 3"
     const sp = new RegExp(String.raw`^(.*?)(?<![\d,.])(\d{3,4})\s+(\d{3,4})\s+(\d{1,2})\s*(?:${QTY_UNIT})?$`).exec(line);
-    if (sp && !/\d/.test(sp[1].replace(/^\s*\d{1,2}[.)]/, "").replace(THICK, ""))) return push(no, raw, toNum(sp[2]), toNum(sp[3]), toNum(sp[4]), sp[1], labelOf(sp[1]), [`띄어 쓴 숫자를 가로 ${sp[2]} · 세로 ${sp[3]} · 수량 ${sp[4]}(으)로 읽었습니다`]);
+    if (sp && !/\d/.test(sp[1].replace(/^\s*\d{1,2}[.)]/, "").replace(THICK, ""))) return push(no, raw, toNum(sp[2]), toNum(sp[3]), toNum(sp[4]), sp[1], labelOf(sp[1]), [`띄어 쓴 숫자를 가로 ${sp[2]} · 세로 ${sp[3]} · 수량 ${josa(sp[4], "으로")} 읽었습니다`]);
 
     // 치수 없이 사양만: 아래 줄에 적용
     const s = readSpec(line, materials);

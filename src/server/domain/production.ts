@@ -2,6 +2,7 @@
  * 생산: 생산계획(원판 배치·재고 예약·강화로 적재·공정 일정) → 재단 → 강화 → 접합 → 검사 → 재작업
  * 실적 수량은 언제나 유효 기록에서 다시 계산한다 (recomputeOrder) — 정정해도 집계가 어긋나지 않음.
  */
+import { josa } from "@/lib/shared/josa";
 import { elevated } from "../context";
 import { materialMap } from "@/lib/engine/config";
 import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
@@ -358,7 +359,7 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
     const n = l.good + l.defect;
     const pick = (cands: string[], what: string) => {
       if (l.materialId) {
-        if (!cands.includes(l.materialId)) throw new AppError("VALIDATION", `${ol.line_no}번 줄에 ${what} 재질 ${glass.get(l.materialId) ?? l.materialId}이(가) 없습니다.`);
+        if (!cands.includes(l.materialId)) throw new AppError("VALIDATION", `${ol.line_no}번 줄에 ${what} 재질 ${josa(glass.get(l.materialId) ?? l.materialId, "이")} 없습니다.`);
         return l.materialId;
       }
       if (cands.length > 1) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 판 재질이 여러 개입니다 (${cands.map((x) => glass.get(x) ?? x).join(" · ")}). ${what} 재질을 지정해주세요.`);

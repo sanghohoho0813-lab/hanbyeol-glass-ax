@@ -5,7 +5,8 @@ import { query, type Qx } from "../kernel";
 import { CALIBRATION_MIN_N } from "../domain/finance";
 import { sampleClass } from "./evidence";
 import { COST_POLICY_KEYS } from "@/lib/engine/config";
-import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy } from "@/lib/engine/calibration";
+import { calibrationEffect, COST_PARTS, type VersionAccuracy } from "@/lib/engine/calibration";
+import { customerHistory, customerMargins, partSum, UNUSABLE_LIKE, unusableSql } from "./margin";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { closeoutRows, PAGE_ARGS, rfqFiles, rfqLinks, rfqRows } from "./lists";
 import { outstandingOf } from "../domain/billing";
@@ -53,6 +54,11 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   // 생산 순서를 바꿔 희망일을 맞출 때 다른 주문에 생기는 지체상금 (거래처 조건을 입력한 주문만)
   const moves = priceOk ? ((costing?.result as QuoteResult | null | undefined)?.schedule?.impacts ?? []) : [];
   const lateFeeMove = moves.length ? feeChange(moves, await feeTerms(qx.tx, moves.map((m) => m.id))) : null;
+  // 이 거래처의 지난 정산 (대표만) — 견적가를 바꾸지 않는 참고값
+  const history =
+    costing && costOk(qx.actor.role) && costing.verdict !== "BLOCKED"
+      ? await customerHistory(qx.tx, rfq.customer_id as string, { rfqId: a.rfqId, price: Number(latest.supply_amount) || Number(costing.recommended_price), estCost: Number(costing.est_cost), floorPrice: Number(costing.floor_price) || null, costVersion: Number(costing.cost_params_version) })
+      : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
   const links = await rfqLinks(qx.tx, a.rfqId, (rfq.source_rfq_id as string | null) ?? null, lines);
   const events = await caseEvents(qx, rfq.case_no as string);
@@ -66,7 +72,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
   const shipPassed = !!latest && !order && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(latest.status as string) && shipDatePassed(latest.ship_date as string | null, qx.today);
-  return { ...links, routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, lateFee: lateFeeMove, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
+  return { ...links, routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, history, lateFee: lateFeeMove, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {
@@ -103,13 +109,9 @@ export const customerList = query({ name: "customer.list", roles: ["ceo", "offic
     [a.q ?? null],
   );
   const signals = await reorderSignals(qx.tx, qx.today);
-  // 거래처별 실제 마진(원가 정산)은 대표만
-  const cost = costOk(qx.actor.role)
-    ? new Map(
-        (await qx.tx.query<{ customer_id: string; actual_cost: number; closed_revenue: number }>(`select o.customer_id, coalesce(sum(oc.actual_cost),0)::float as actual_cost, coalesce(sum(o.supply_amount),0)::float as closed_revenue from order_closeouts oc join orders o on o.id = oc.order_id group by o.customer_id`)).map((x) => [x.customer_id, x]),
-      )
-    : null;
-  return rows.map((r) => ({ ...r, actual_cost: cost ? (cost.get(r.id)?.actual_cost ?? 0) : null, closed_revenue: cost ? (cost.get(r.id)?.closed_revenue ?? 0) : null, reorder: signals.find((s) => s.customerId === r.id) ?? null }));
+  // 거래처별 실제 마진(원가 정산)은 대표만 — 거래처 상세·원가·수익성과 같은 계산
+  const cost = costOk(qx.actor.role) ? new Map((await customerMargins(qx.tx, await sampleClass(qx.tx))).map((x) => [x.customerId, x])) : null;
+  return rows.map((r) => ({ ...r, actual_cost: cost ? (cost.get(r.id)?.actual ?? 0) : null, closed_revenue: cost ? (cost.get(r.id)?.revenue ?? 0) : null, reorder: signals.find((s) => s.customerId === r.id) ?? null }));
 });
 
 export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "office"], args: v.obj({ customerId: v.id("cus_") }) }).run(async (qx, a) => {
@@ -141,7 +143,8 @@ export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "o
       [a.customerId],
     )
   )[0];
-  const settled = costOk(qx.actor.role) ? (await qx.tx.query<{ n: number; revenue: number; cost: number }>(`select count(*)::int as n, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(oc.actual_cost),0)::float as cost from orders o join order_closeouts oc on oc.order_id = o.id where o.customer_id = $1`, [a.customerId]))[0] : null;
+  // 원가·수익성의 거래처별 표와 같은 계산 (원판·잔재 원가가 빠진 정산은 '실제 마진'이 아니므로 뺀다)
+  const settled = costOk(qx.actor.role) ? ((await customerMargins(qx.tx, await sampleClass(qx.tx), a.customerId))[0] ?? null) : null;
   const reorder = (await reorderSignals(qx.tx, qx.today)).find((s) => s.customerId === a.customerId) ?? null;
   // 주문별 예상·실제 원가(마진)는 대표만
   let ordersOut = orders as Record<string, unknown>[];
@@ -161,18 +164,15 @@ export const ACCURACY_DAYS = 180;
  */
 async function costAccuracy(qx: Qx) {
   const cls = await sampleClass(qx.tx);
-  const like = UNUSABLE_CLOSEOUT.map((u) => `%${u}%`);
-  const bad = `exists (select 1 from jsonb_array_elements_text(coalesce(oc.actual->'missing','[]'::jsonb)) m where m like any($2::text[]))`;
+  const like = UNUSABLE_LIKE;
+  const bad = unusableSql(2);
   const from = `from order_closeouts oc join orders o on o.id = oc.order_id join quote_costings qc on qc.quote_id = o.quote_id where oc.data_class = $1`;
   const byVersion = await qx.tx.query<{ version: number; n: number; bias: number; abs: number }>(
     `select qc.cost_params_version as version, count(*)::int as n, avg(oc.actual_cost::float / greatest(1, oc.est_cost) - 1) as bias, avg(abs(oc.actual_cost::float / greatest(1, oc.est_cost) - 1)) as abs ${from} and not ${bad} and oc.computed_at > $3::timestamptz - interval '${ACCURACY_DAYS} days' group by 1 order by 1`,
     [cls, like, qx.now.toISOString()],
   );
   const versions = await qx.tx.query<{ version: number; source: string; costKey: string }>(`select version_no as version, source, md5((params - $1::text[])::text) as "costKey" from cost_params`, [[...COST_POLICY_KEYS]]);
-  const sums = COST_PARTS.map((p) => {
-    const of = (col: string) => (p.key === "material" ? `(oc.${col}->>'material')::float + (oc.${col}->>'remnantCredit')::float` : `(oc.${col}->>'${p.key}')::float`);
-    return `coalesce(sum(${of("est")}),0)::float as e_${p.key}, coalesce(sum(${of("actual")}),0)::float as a_${p.key}`;
-  }).join(", ");
+  const sums = COST_PARTS.map((p) => `coalesce(sum(${partSum("est", p.key)}),0)::float as e_${p.key}, coalesce(sum(${partSum("actual", p.key)}),0)::float as a_${p.key}`).join(", ");
   const part = (
     await qx.tx.query<Record<string, number>>(
       `select count(*) filter (where not ${bad})::int as n, count(*) filter (where ${bad})::int as excluded from order_closeouts oc where oc.data_class = $1 and oc.computed_at > $3::timestamptz - interval '${ACCURACY_DAYS} days'`,
@@ -197,8 +197,8 @@ export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], a
   const list = await closeoutRows(qx, a);
   // 요약·업종별은 목록에 보이는 주문이 아니라 전체 주문으로. 원판·잔재 원가가 빠진 정산은 '실제 원가'가 아니므로 아래 정확도와 같은 기준으로 뺀다
   const cls = await sampleClass(qx.tx);
-  const like = UNUSABLE_CLOSEOUT.map((u) => `%${u}%`);
-  const ok = `(oc.order_id is not null and not exists (select 1 from jsonb_array_elements_text(coalesce(oc.actual->'missing','[]'::jsonb)) m where m like any($1::text[])))`;
+  const like = UNUSABLE_LIKE;
+  const ok = `(oc.order_id is not null and not ${unusableSql(1)})`;
   const summary = (
     await qx.tx.query<{ closed: number; open: number; usable: number; revenue: number; est: number; actual: number; ratio: number | null }>(
       `select count(oc.order_id)::int as closed, count(*) filter (where oc.order_id is null)::int as open, count(*) filter (where ${ok})::int as usable,
@@ -214,8 +214,9 @@ export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], a
     [like, cls],
   );
   const accuracy = await costAccuracy(qx);
+  const customers = (await customerMargins(qx.tx, cls)).filter((c) => c.n || c.excluded);
   const proposals = await qx.tx.query(`select * from calibration_proposals order by created_at desc limit 20`);
   const costVersions = await qx.tx.query(`select version_no, source, base_source, active, note, created_at from cost_params order by version_no desc`);
   const configVersions = await qx.tx.query(`select version_no, status, active, note, created_at from factory_configs order by version_no desc`);
-  return { orders: list.rows, total: list.total, summary: { ...summary, ratio: summary.ratio == null ? null : Number(summary.ratio) }, segments, accuracy, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
+  return { orders: list.rows, total: list.total, summary: { ...summary, ratio: summary.ratio == null ? null : Number(summary.ratio) }, segments, customers, accuracy, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
 });

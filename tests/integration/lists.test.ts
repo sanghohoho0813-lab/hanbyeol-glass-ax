@@ -61,9 +61,9 @@ describe("합계는 목록 길이와 상관없다", () => {
   it("거래처 상세: 매출·미수·전환 건수가 거래처 목록·원 기록과 같다", async () => {
     const list = await q<{ id: string; revenue: number; receivable: number; orders: number; closed_revenue: number; actual_cost: number }[]>("ceo", "customer.list");
     for (const x of list) {
-      const d = await q<{ totals: { revenue: number; receivable: number; activeOrders: number }; settled: { revenue: number; cost: number } }>("ceo", "customer.detail", { customerId: x.id });
+      const d = await q<{ totals: { revenue: number; receivable: number; activeOrders: number }; settled: { revenue: number; actual: number } | null }>("ceo", "customer.detail", { customerId: x.id });
       expect(d.totals).toMatchObject({ revenue: x.revenue, receivable: x.receivable, activeOrders: x.orders });
-      expect(d.settled).toMatchObject({ revenue: x.closed_revenue, cost: x.actual_cost });
+      expect({ revenue: d.settled?.revenue ?? 0, actual: d.settled?.actual ?? 0 }).toEqual({ revenue: x.closed_revenue, actual: x.actual_cost });
     }
     const office = await q<{ settled: unknown }>("office", "customer.detail", { customerId: list[0].id });
     expect(office.settled).toBeNull();

@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { AppError, stateError } from "@/lib/shared/errors";
+import { josa } from "@/lib/shared/josa";
 import { v } from "@/lib/shared/v";
 import { IMPORT_KINDS, MAX_IMPORT_ROWS, customerDuplicates, validateRow, type ImportKind } from "@/lib/shared/importer";
 import type { DataClass, Role } from "@/lib/shared/roles";
@@ -78,7 +79,7 @@ export async function checkRows(tx: Tx, kind: ImportKind, raw: Record<string, st
       const mat = mats.get(String(r.value.material ?? "").toUpperCase());
       if (!mat) {
         r.status = "ERROR";
-        r.errors.push(`재질 코드: '${r.value.material}'을(를) 찾을 수 없습니다 (설정의 재질 목록 확인)`);
+        r.errors.push(`'${r.value.material}' 재질을 찾을 수 없습니다 (설정의 재질 목록 확인)`);
         continue;
       }
       r.resolved = { materialId: mat };
@@ -89,7 +90,7 @@ export async function checkRows(tx: Tx, kind: ImportKind, raw: Record<string, st
         const sku = [`${mat}-${w}x${h}`, `${mat}-${h}x${w}`].find((id) => skus.has(id));
         if (!sku) {
           r.status = "ERROR";
-          r.errors.push(`원판 규격 ${mat} ${w}×${h}이(가) 등록되어 있지 않습니다 (설정 → 원판 규격에서 먼저 등록)`);
+          r.errors.push(`원판 규격 ${mat} ${w}×${josa(h, "이")} 등록되어 있지 않습니다 (설정 → 원판 규격에서 먼저 등록)`);
           continue;
         }
         r.resolved.skuId = sku;

@@ -25,6 +25,7 @@ import { Disclose, StepBar } from "@/components/view";
 import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
 import { usePageCrumb } from "@/components/shell/crumb";
+import { CustomerHistoryCard, type CustomerHistory } from "@/components/quote/CustomerMargins";
 
 /** 견적 업무 단계 — 접수 → 판단·승인 → 발송 → 거래처 결정 → 발주 (현재 단계는 서버 상태로만 정한다) */
 const QUOTE_STEPS = ["접수", "판단·승인", "발송", "거래처 결정", "발주"];
@@ -45,6 +46,8 @@ interface Detail {
   quotes: { id: string; status: string; revision: number; supply_amount: number | null; vat: number | null; total: number | null; valid_until: string; ship_date: string; customer_note: string; sent_at: string | null; created_at: string; version: number; created_by_name: string | null; approved_by_name: string | null; decision_note: string }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
   lateFee?: FeeChange | null;
+  /** 이 거래처의 지난 정산 — 대표에게만 온다 */
+  history?: CustomerHistory | null;
   costing: { scope?: "SALES"; verdict: string; est_cost?: number; est_margin_rate?: number; recommended_price: number; floor_price: number; override: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null; result: QuoteResult; created_at: string } | null;
   order: { id: string; status: string; case_no: string; promised_date: string | null } | null;
   events: EventRow[];
@@ -177,6 +180,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                   <>
                     <DecisionCard r={r} override={d.costing?.override} />
                     {r.decision.verdict !== "BLOCKED" && <PriceCard r={r} />}
+                    {d.history && <CustomerHistoryCard h={d.history} customerId={d.rfq.customer_id} customerName={d.rfq.customer_name} />}
                     {r.decision.verdict !== "BLOCKED" && (
                     <Disclose label="상세 계산 보기" hint="단독 vs 통합 생산 원가 · 원판 배치 · 강화로 일정 · 계산 단계" testid="quote-more" reveals={["plan-layout"]}>
                       <CostMergeCard r={r} />

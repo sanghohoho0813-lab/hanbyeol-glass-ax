@@ -8,6 +8,8 @@ import { useQuery } from "@/lib/client/data";
 import { costSourceLabel, type CostParams } from "@/lib/engine/config";
 import type { CalibrationEffect, VersionAccuracy } from "@/lib/engine/calibration";
 import { useSession } from "@/lib/client/session";
+import type { CustomerMargin } from "@/lib/engine/margin";
+import { CustomerMarginTable } from "@/components/quote/CustomerMargins";
 import { ORDER_STATUS_LABEL, ORDER_TONE } from "@/lib/client/labels";
 import { dt, man, pct, won } from "@/lib/client/format";
 import { CaseNo, HBars, Q, Section } from "@/components/common";
@@ -20,6 +22,7 @@ interface PD {
   total: number;
   summary: { closed: number; open: number; usable: number; revenue: number; est: number; actual: number; ratio: number | null };
   segments: { segment: string; revenue: number; cost: number }[];
+  customers: CustomerMargin[];
   proposals: { id: string; factor: string; sample_n: number; ratio_mean: number; ratio_sd: number; current_value: number; proposed_value: number; status: string; applied_version: number | null; created_at: string; decided_at: string | null }[];
   accuracy: { dataClass: "DEMO" | "LIVE"; days: number; n: number; excluded: number; parts: { key: string; label: string; perOrder: number; share: number }[]; versions: VersionAccuracy[]; effect: CalibrationEffect };
   costVersions: { version_no: number; source: CostParams["source"]; base_source: CostParams["baseSource"]; active: boolean; note: string; created_at: string }[];
@@ -68,6 +71,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
         <Stat label="실제 마진" value={pct(s.actMargin)} sub={`견적 때 예상 ${pct(s.estMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
         <Stat label="실제−예상 원가 차이율 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
       </div>
+      <CustomerMarginTable rows={d.customers} demo={cls === "DEMO"} />
       <Accuracy a={d.accuracy} />
       <Section
           title="원가 설정 보정 제안"

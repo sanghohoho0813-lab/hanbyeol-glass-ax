@@ -5,6 +5,7 @@
  *   → 영업·생산·거래처에게 원가·마진이 화면에서 오지 않는 것과 똑같이 AI 결과에도 들어갈 수 없다.
  * 기록: 실행할 때마다 ai_action_log에 (누가·무엇을·결과 유무) 한 줄 — 내용(결과 본문)은 남기지 않는다.
  */
+import { josa } from "@/lib/shared/josa";
 import { dayText } from "@/lib/shared/dateText";
 import { shipOutlook } from "@/lib/shared/quoteDates";
 import { VERDICT_NAME } from "@/lib/shared/verdict";
@@ -276,7 +277,7 @@ async function productFinder(qx: Qx, input: { use?: string; widthMm?: number; he
   return {
     ...base(id, qx),
     status: "OK",
-    top: { title: `${rule.name}을(를) 추천합니다`, reason: rule.why },
+    top: { title: `${josa(rule.name, "을")} 추천합니다`, reason: rule.why },
     reasons,
     risks,
     missing,

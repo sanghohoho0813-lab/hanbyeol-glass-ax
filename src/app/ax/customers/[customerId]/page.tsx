@@ -18,6 +18,7 @@ import { Drawer } from "@/components/ui/overlay";
 import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
 import { MoreRow } from "@/components/lists";
 import { usePageCrumb } from "@/components/shell/crumb";
+import type { CustomerMargin } from "@/lib/engine/margin";
 
 /** 지체상금 조건 — 입력하지 않았으면 null (0원으로 보이지 않게 구분) */
 const feeTerm = (p: number | null | undefined) => (p === null || p === undefined ? null : p === 0 ? "없음" : `하루 ${p}%`);
@@ -33,7 +34,8 @@ interface CD {
   invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; outstanding: number }[];
   /** 전체 기록 기준 합계 — 아래 목록은 최근 50~100건 */
   totals: { rfqs: number; sent: number; won: number; orders: number; activeOrders: number; revenue: number; activities: number; openActivities: number; inquiries: number; openInquiries: number; invoices: number; receivable: number };
-  settled: { n: number; revenue: number; cost: number } | null;
+  /** 정산이 끝난 주문의 합계 (대표만) — 원판·잔재 원가가 빠진 정산은 뺀 값 */
+  settled: CustomerMargin | null;
   reorder: { orders: number; avgDays: number; lastDate: string; nextDate: string; avgAmount: number; due: boolean; hasOpen: boolean } | null;
 }
 
@@ -104,7 +106,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
             <div className="mt-4 grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
               <Stat label="발주 매출" value={man(t.revenue)} sub={`주문 ${t.activeOrders.toLocaleString()}건`} />
               <Stat label="견적 전환" value={`${t.won}/${t.sent}`} sub={t.sent ? pct(t.won / t.sent, 0) : "발송 견적 없음"} />
-              {d.settled ? <Stat label="실제 마진 (정산 주문)" value={d.settled.revenue ? pct((d.settled.revenue - d.settled.cost) / d.settled.revenue) : "—"} sub={`정산 ${d.settled.n.toLocaleString()}건`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}
+              {d.canCost ? <Stat label="실제 마진 (정산 주문)" value={d.settled?.revenue ? pct((d.settled.revenue - d.settled.actual) / d.settled.revenue) : "—"} sub={!d.settled?.n ? "정산이 끝난 주문 없음" : `예상 ${pct(d.settled.revenue ? (d.settled.revenue - d.settled.est) / d.settled.revenue : null)} · 정산 ${d.settled.n.toLocaleString()}건${d.settled.excluded ? ` · 원가 기록 부족 ${d.settled.excluded.toLocaleString()}건 제외` : ""}`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}
               <Stat label="미수금" value={t.receivable ? won(t.receivable) : "없음"} tone={t.receivable ? "warn" : undefined} />
             </div>
             <Tabs className="mt-5" value={tab} onChange={setTab} items={[{ id: "deals", label: "견적·주문·청구" }, { id: "crm", label: "영업 활동·문의", count: t.openActivities + t.openInquiries }, { id: "accounts", label: "포털 계정", count: d.accounts.length }]} />

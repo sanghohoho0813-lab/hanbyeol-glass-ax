@@ -1,5 +1,6 @@
 "use client";
 /** 운영 관리 — 사용자·권한 · 운영 상태(배포 모드·DB·마이그레이션·오류) · 백업 · 감사 기록 · 자료 이관 · 데이터 내보내기 */
+import { josa } from "@/lib/shared/josa";
 import { useEffect, useState } from "react";
 import { Database, Download, FileDown, Search, ShieldCheck } from "lucide-react";
 import { call } from "@/lib/client/api";
@@ -73,7 +74,7 @@ function Users({ d, isCeo }: { d: AD; isCeo: boolean }) {
         {!m.active && <Badge>비활성</Badge>}
         {(isCeo || m.role === "customer") && m.role !== "ceo" && <ResetPasswordButton memberId={m.id} name={m.name} />}
         {isCeo && m.role !== "customer" && m.role !== "ceo" && (
-          <CmdButton name="member.update" args={{ memberId: m.id, expectedVersion: m.version, role: m.role === "office" ? "production" : "office" }} size="sm" variant="ghost" done="역할을 바꿨습니다." confirm={{ title: "역할 변경", body: `${m.name}의 역할을 ${ROLE_LABEL[m.role === "office" ? "production" : "office"]}(으)로 바꿉니다. 볼 수 있는 화면·데이터가 바로 바뀝니다.`, ok: "변경" }}>
+          <CmdButton name="member.update" args={{ memberId: m.id, expectedVersion: m.version, role: m.role === "office" ? "production" : "office" }} size="sm" variant="ghost" done="역할을 바꿨습니다." confirm={{ title: "역할 변경", body: `${m.name}의 역할을 ${josa(ROLE_LABEL[m.role === "office" ? "production" : "office"], "으로")} 바꿉니다. 볼 수 있는 화면·데이터가 바로 바뀝니다.`, ok: "변경" }}>
             → {ROLE_LABEL[m.role === "office" ? "production" : "office"]}
           </CmdButton>
         )}

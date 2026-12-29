@@ -3,6 +3,7 @@
  * 실패 시 AppError(VALIDATION, fieldErrors: { "lines.0.qty": "..." })
  */
 import { AppError } from "./errors";
+import { josa } from "./josa";
 
 export type Parser<T> = (v: unknown, path: string, errs: Record<string, string>) => T;
 
@@ -20,10 +21,10 @@ export function cleanText(s: string): string {
 export const v = {
   str(opts: { min?: number; max?: number; label?: string; pattern?: RegExp } = {}): Parser<string> {
     return (x, p, e) => {
-      if (typeof x !== "string") return fail(e, p, `${opts.label ?? "값"}을(를) 입력해주세요.`);
+      if (typeof x !== "string") return fail(e, p, `${josa(opts.label ?? "값", "을")} 입력해주세요.`);
       const s = cleanText(x);
-      if (s.length < (opts.min ?? 0)) return fail(e, p, `${opts.label ?? "값"}을(를) ${opts.min && opts.min > 1 ? `${opts.min}자 이상 ` : ""}입력해주세요.`);
-      if (s.length > (opts.max ?? 2000)) return fail(e, p, `${opts.label ?? "값"}이(가) 너무 깁니다 (${opts.max ?? 2000}자 이하).`);
+      if (s.length < (opts.min ?? 0)) return fail(e, p, `${josa(opts.label ?? "값", "을")} ${opts.min && opts.min > 1 ? `${opts.min}자 이상 ` : ""}입력해주세요.`);
+      if (s.length > (opts.max ?? 2000)) return fail(e, p, `${josa(opts.label ?? "값", "이")} 너무 깁니다 (${opts.max ?? 2000}자 이하).`);
       if (opts.pattern && !opts.pattern.test(s)) return fail(e, p, `${opts.label ?? "값"} 형식이 올바르지 않습니다.`);
       return s;
     };
@@ -31,18 +32,18 @@ export const v = {
   int(opts: { min?: number; max?: number; label?: string } = {}): Parser<number> {
     return (x, p, e) => {
       const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
-      if (typeof n !== "number" || !Number.isFinite(n) || !Number.isInteger(n)) return fail(e, p, `${opts.label ?? "값"}은(는) 정수여야 합니다.`);
-      if (opts.min !== undefined && n < opts.min) return fail(e, p, `${opts.label ?? "값"}은(는) ${opts.min} 이상이어야 합니다.`);
-      if (opts.max !== undefined && n > opts.max) return fail(e, p, `${opts.label ?? "값"}은(는) ${opts.max} 이하여야 합니다.`);
+      if (typeof n !== "number" || !Number.isFinite(n) || !Number.isInteger(n)) return fail(e, p, `${josa(opts.label ?? "값", "은")} 정수여야 합니다.`);
+      if (opts.min !== undefined && n < opts.min) return fail(e, p, `${josa(opts.label ?? "값", "은")} ${opts.min} 이상이어야 합니다.`);
+      if (opts.max !== undefined && n > opts.max) return fail(e, p, `${josa(opts.label ?? "값", "은")} ${opts.max} 이하여야 합니다.`);
       return n;
     };
   },
   num(opts: { min?: number; max?: number; label?: string } = {}): Parser<number> {
     return (x, p, e) => {
       const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
-      if (typeof n !== "number" || !Number.isFinite(n)) return fail(e, p, `${opts.label ?? "값"}은(는) 숫자여야 합니다.`);
-      if (opts.min !== undefined && n < opts.min) return fail(e, p, `${opts.label ?? "값"}은(는) ${opts.min} 이상이어야 합니다.`);
-      if (opts.max !== undefined && n > opts.max) return fail(e, p, `${opts.label ?? "값"}은(는) ${opts.max} 이하여야 합니다.`);
+      if (typeof n !== "number" || !Number.isFinite(n)) return fail(e, p, `${josa(opts.label ?? "값", "은")} 숫자여야 합니다.`);
+      if (opts.min !== undefined && n < opts.min) return fail(e, p, `${josa(opts.label ?? "값", "은")} ${opts.min} 이상이어야 합니다.`);
+      if (opts.max !== undefined && n > opts.max) return fail(e, p, `${josa(opts.label ?? "값", "은")} ${opts.max} 이하여야 합니다.`);
       return n;
     };
   },
@@ -53,12 +54,12 @@ export const v = {
     return (x, p, e) => {
       if (typeof x !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(x)) return fail(e, p, `${label} 형식(YYYY-MM-DD)이 올바르지 않습니다.`);
       const d = new Date(x + "T00:00:00Z");
-      if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== x) return fail(e, p, `${label}이(가) 올바르지 않습니다.`);
+      if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== x) return fail(e, p, `${josa(label, "이")} 올바르지 않습니다.`);
       return x;
     };
   },
   oneOf<T extends string>(values: readonly T[], label = "값"): Parser<T> {
-    return (x, p, e) => (typeof x === "string" && (values as readonly string[]).includes(x) ? (x as T) : fail(e, p, `${label}이(가) 올바르지 않습니다.`));
+    return (x, p, e) => (typeof x === "string" && (values as readonly string[]).includes(x) ? (x as T) : fail(e, p, `${josa(label, "이")} 올바르지 않습니다.`));
   },
   id(prefix?: string): Parser<string> {
     return (x, p, e) => {
@@ -70,7 +71,7 @@ export const v = {
     return (x, p, e) => {
       if (!Array.isArray(x)) return fail(e, p, `${opts.label ?? "목록"} 형식이 올바르지 않습니다.`);
       if (x.length < (opts.min ?? 0)) return fail(e, p, `${opts.label ?? "목록"}에 ${opts.min}개 이상 필요합니다.`);
-      if (x.length > (opts.max ?? 500)) return fail(e, p, `${opts.label ?? "목록"}이(가) 너무 많습니다 (${opts.max ?? 500}개 이하).`);
+      if (x.length > (opts.max ?? 500)) return fail(e, p, `${josa(opts.label ?? "목록", "이")} 너무 많습니다 (${opts.max ?? 500}개 이하).`);
       return x.map((it, i) => item(it, `${p}${p ? "." : ""}${i}`, e));
     };
   },

@@ -1,3 +1,5 @@
+import { josa } from "./josa";
+
 /** 서버·클라이언트 공통 오류 (코드 → HTTP 상태) */
 export type ErrorCode =
   | "VALIDATION"
@@ -45,7 +47,7 @@ export class AppError extends Error {
   }
 }
 
-export const notFound = (what = "대상") => new AppError("NOT_FOUND", `${what}을(를) 찾을 수 없습니다.`);
+export const notFound = (what = "대상") => new AppError("NOT_FOUND", `${josa(what, "을")} 찾을 수 없습니다.`);
 export const forbidden = (msg = "이 작업을 할 권한이 없습니다.") => new AppError("FORBIDDEN", msg);
 export const stateError = (msg: string, details?: Record<string, unknown>) => new AppError("STATE", msg, details);
 export const conflict = (details?: Record<string, unknown>) =>
