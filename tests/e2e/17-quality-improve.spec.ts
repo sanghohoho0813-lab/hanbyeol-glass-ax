@@ -97,9 +97,16 @@ test("PC: 거래처 정보를 고친 직후 다시 열면 고친 값이 들어 �
   await expect.poll(async () => (await api<{ customer: { phone: string } }>(page, "customer.detail", { customerId: target.id })).body.data.customer.phone).toBe("010-0000-7777");
   await page.getByRole("button", { name: "정보 수정" }).click();
   await expect(dlg.getByLabel(/^전화/)).toHaveValue("010-0000-7777");
-  // 저장하지 않고 닫은 입력은 실수로 닫은 경우를 위해 남아 있다
+  // 실수로 Esc를 눌러도 적던 내용은 그대로다 — 먼저 묻고, '계속 적기'면 값이 남는다 (D-56)
   await dlg.getByLabel(/^전화/).fill("010-0000-8888");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "정보 수정" }).click();
+  await expect(page.getByTestId("overlay-ask")).toBeVisible();
+  await page.getByTestId("overlay-ask-keep").click();
   await expect(dlg.getByLabel(/^전화/)).toHaveValue("010-0000-8888");
+  // '지우고 닫기'를 고르면 다시 열었을 때 저장된 값이다 (버린 값이 다음 저장에 섞이지 않는다)
+  await page.keyboard.press("Escape");
+  await page.getByTestId("overlay-ask-close").click();
+  await expect(dlg).toBeHidden();
+  await page.getByRole("button", { name: "정보 수정" }).click();
+  await expect(dlg.getByLabel(/^전화/)).toHaveValue("010-0000-7777");
 });

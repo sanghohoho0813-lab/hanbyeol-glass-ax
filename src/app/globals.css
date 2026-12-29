@@ -262,8 +262,8 @@ svg text {
   transform-origin: left;
   animation: hb-grow 700ms var(--ease-out-soft) both;
 }
-/* 창이 열려 있으면 알림을 위로 — 창 아래쪽 저장·닫기 버튼을 가리지 않게 */
-body[data-overlay] .toasts {
+/* 아래쪽에 저장·닫기 버튼이 있는 창이 열려 있으면 알림을 위로 (메뉴·검색·설정은 위쪽에 제목과 입력칸이 있어 그대로 아래) */
+body:has([data-footer]) .toasts {
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   bottom: auto;
 }

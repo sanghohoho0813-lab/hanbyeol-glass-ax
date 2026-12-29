@@ -417,11 +417,17 @@ test.describe("10차 검토 — 입력 창", () => {
     const toast = page.getByTestId("toasts").getByRole("status").first();
     await expect(toast).toBeVisible();
     await expect(toast).toBeInViewport();
+    const inner = page.viewportSize()!.height;
     const save = (await box.getByRole("button", { name: "저장" }).boundingBox())!;
     const t = (await toast.boundingBox())!;
     expect(t.y + t.height, "알림이 저장 버튼보다 위").toBeLessThan(save.y);
     await box.getByRole("button", { name: "닫기", exact: true }).last().click({ timeout: 1500 });
     await expect(box).toHaveCount(0);
+    // 아래쪽 버튼이 없는 메뉴에서는 알림이 제목·닫기를 가리지 않게 아래에 그대로
+    if (await toast.isVisible()) {
+      const down = await toast.boundingBox();
+      if (down) expect(down.y).toBeGreaterThan(inner / 2);
+    }
     const after = await stock();
     const moved = after.filter((s) => s.onHand !== before.find((x) => x.id === s.id)!.onHand);
     expect(moved.map((s) => s.onHand - before.find((x) => x.id === s.id)!.onHand)).toEqual([-1]);
@@ -461,6 +467,7 @@ test("화면 파일을 못 받으면 빈 화면 대신 이유와 '다시 불러�
   const alert = page.locator("#load-fail");
   await expect(alert).toBeVisible();
   await expect(alert).toContainText("화면을 다 불러오지 못했습니다");
+  await expect(alert.getByRole("button", { name: "닫기" }), "시작하지 못한 화면에는 닫기를 주지 않는다").toHaveCount(0);
   const btn = alert.getByRole("button", { name: "다시 불러오기" });
   expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await noHorizontalOverflow(page);
@@ -477,5 +484,16 @@ test("화면 파일을 못 받으면 빈 화면 대신 이유와 '다시 불러�
   await alert.getByRole("button", { name: "닫기" }).click();
   await expect(alert).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // 스타일 파일만 실패해도 알린다
+  await page.unrouteAll();
+  await page.route("**/_next/static/**/*.css", (r) => r.fulfill({ status: 403, body: "Forbidden" }));
+  await page.goto("/ax/production");
+  await expect(alert).toBeVisible();
+  // 공개 첫 화면: 서버가 보낸 내용이 보여도 앱이 시작되지 못했으면 '다시 불러오기'만
+  await page.unrouteAll();
+  await page.route("**/_next/static/**/*.js", (r) => r.fulfill({ status: 403, body: "Forbidden" }));
+  await page.goto("/");
+  await expect(alert).toBeVisible();
+  await expect(alert.getByRole("button")).toHaveCount(1);
   await ctx.close();
 });
