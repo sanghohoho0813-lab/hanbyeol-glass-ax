@@ -1,5 +1,6 @@
 "use client";
 /** 거래처: 견적 요청 상세 — 견적 확인 → 수락·발주 / 변경 요청 / 거절 · 요청 철회. 내부 원가·마진·생산 정보는 서버 응답에 없다. */
+import { dayText } from "@/lib/shared/dateText";
 import { useFreshOpen } from "@/lib/client/freshOpen";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -209,7 +210,7 @@ function NewShipDateButton({ quoteId, version, shipDate }: { quoteId: string; ve
   const toast = useToast();
   const [open, setOpen] = useState(false);
   async function go() {
-    const r = await cmd.run("quote.requestChange", { quoteId, expectedVersion: version, message: `출하 가능일(${shipDate})이 지났습니다. 같은 품목·수량으로 새 출하일을 알려주세요.` });
+    const r = await cmd.run("quote.requestChange", { quoteId, expectedVersion: version, message: `출하 가능일 ${dayText(shipDate)}이 지났습니다. 같은 품목·수량으로 새 출하일을 알려주세요.` });
     if (r) {
       setOpen(false);
       toast("ok", "새 출하일을 요청했습니다. 담당자가 다시 계산해 새 견적을 보내드립니다.");

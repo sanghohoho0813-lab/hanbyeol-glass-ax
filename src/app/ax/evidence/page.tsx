@@ -491,7 +491,7 @@ function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
       </Section>
 
       <Disclose label="AX 코치 추천 추적 · 12주 실증 단계 보기" hint={`노출 ${f.shown} → 채택 ${f.adopted} → 실행 ${f.executed} · 단계별 수치와 결과 판정`} testid="summary-more">
-      <Section title="AX 코치 추천 추적" sub={`최근 ${f.from} ~ ${f.to} · 같은 추천을 노출 → 채택 → 실행 → 결과로 이어서 셉니다 (단계끼리 더하지 않음)`} testid="summary-funnel">
+      <Section title="AX 코치 추천 추적" sub={`최근 ${day(f.from)} ~ ${day(f.to)} · 같은 추천을 노출 → 채택 → 실행 → 결과로 이어서 셉니다 (단계끼리 더하지 않음)`} testid="summary-funnel">
         <ol className="grid grid-cols-2 gap-2 @3xl/main:grid-cols-4">
           {[
             ["노출", f.shown, "오늘 할 일로 보여준 수"],

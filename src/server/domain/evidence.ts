@@ -440,14 +440,14 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         if (q.status !== "SENT") continue;
         const days = calendarDaysBetween(todaySeoul(new Date(q.sent_at)), today);
         if (days < follow) continue;
-        out.push({ kind: "QUOTE_FOLLOWUP", targetType: "customer", targetId: q.customer_id, caseNo: q.case_no, title: `${q.customer} 견적 회신 확인 (${q.case_no})`, reason: `발송 ${days}일째 미회신 · ${q.supply.toLocaleString()}원 · 유효 ${q.valid_until}`, expectedEffect: "미회신 견적 회수 → 수주 전환율(KPI-2) 개선", route: `/ax/customers/${q.customer_id}`, verifyEvent: "CRM_ACTIVITY_LOGGED|QUOTE_ACCEPTED|ORDER_CONFIRMED|QUOTE_REJECTED", score: q.supply / 1500 + days * 30 });
+        out.push({ kind: "QUOTE_FOLLOWUP", targetType: "customer", targetId: q.customer_id, caseNo: q.case_no, title: `${q.customer} 견적 회신 확인 (${q.case_no})`, reason: `발송 ${days}일째 미회신 · ${q.supply.toLocaleString()}원 · 유효 ${dayText(q.valid_until)}`, expectedEffect: "미회신 견적 회수 → 수주 전환율(KPI-2) 개선", route: `/ax/customers/${q.customer_id}`, verifyEvent: "CRM_ACTIVITY_LOGGED|QUOTE_ACCEPTED|ORDER_CONFIRMED|QUOTE_REJECTED", score: q.supply / 1500 + days * 30 });
       }
       const ship = await tx.query<{ order_id: string; case_no: string; customer: string; total: number }>(
         `select distinct o.id as order_id, o.case_no, c.name as customer, o.supply_amount as total from shipments s join orders o on o.id = s.order_id join customers c on c.id = o.customer_id where s.status in ('DISPATCHED','DELIVERED') and not ${billedShipment()} order by o.supply_amount desc, o.id limit 10`,
       );
       for (const s of ship) out.push({ kind: "INVOICE_MISSING", targetType: "order", targetId: s.order_id, caseNo: s.case_no, title: `${s.case_no} 출하분 청구서 발행`, reason: `${s.customer} 출하 완료 · 청구 미발행`, expectedEffect: "매출채권 확정 → 현금흐름", route: `/ax/finance?order=${s.order_id}`, verifyEvent: "INVOICE_ISSUED", score: s.total / 1200 });
       const reorders = await reorderSignals(tx, today);
-      for (const r of reorders.filter((x) => x.due)) out.push({ kind: "REORDER_DUE", targetType: "customer", targetId: r.customerId, caseNo: null, title: `${r.name} 재주문 제안 연락`, reason: `평균 주문 간격 ${r.avgDays}일 · 마지막 주문 ${r.lastDate} · 예상 시점 ${r.nextDate}`, expectedEffect: "반복 주문 확보 (매출 성장)", route: `/ax/customers/${r.customerId}`, verifyEvent: "CRM_ACTIVITY_LOGGED|RFQ_SUBMITTED", score: r.avgAmount / 2000 });
+      for (const r of reorders.filter((x) => x.due)) out.push({ kind: "REORDER_DUE", targetType: "customer", targetId: r.customerId, caseNo: null, title: `${r.name} 재주문 제안 연락`, reason: `평균 주문 간격 ${r.avgDays}일 · 마지막 주문 ${dayText(r.lastDate)} · 예상 시점 ${dayText(r.nextDate)}`, expectedEffect: "반복 주문 확보 (매출 성장)", route: `/ax/customers/${r.customerId}`, verifyEvent: "CRM_ACTIVITY_LOGGED|RFQ_SUBMITTED", score: r.avgAmount / 2000 });
     }
     const overdue = await tx.query<{ invoice_id: string; customer_id: string; customer: string; outstanding: number; due_on: string; case_no: string }>(
       `select i.id as invoice_id, i.customer_id, c.name as customer, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding, i.due_on, o.case_no

@@ -1,5 +1,6 @@
 "use client";
 /** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
+import { dayText } from "@/lib/shared/dateText";
 import Link from "next/link";
 import type { FeeChange } from "@/lib/engine/lateFee";
 import { useGlass } from "@/lib/client/glass";
@@ -349,7 +350,7 @@ function ReQuoteButton({ d }: { d: Detail }) {
   const [open, setOpen] = useState(false);
   async function go() {
     // 실패하면 창을 닫지 않고 아래 오류 상자에 이유를 보여준다
-    const r = await change.run("quote.requestChange", { quoteId: latest.id, expectedVersion: latest.version, message: `출하 가능일(${latest.ship_date})이 지나 새 출하일로 다시 견적` });
+    const r = await change.run("quote.requestChange", { quoteId: latest.id, expectedVersion: latest.version, message: `출하 가능일 ${dayText(latest.ship_date)}이 지나 새 출하일로 다시 견적` });
     if (!r) return;
     const c = await compute.run("quote.compute", { rfqId: d.rfq.id });
     if (!c) return toast("warn", "변경 요청으로 기록했습니다. 다시 계산은 실패했습니다 — 아래 이유를 확인하고 '다시 계산'을 눌러주세요.");

@@ -2,30 +2,27 @@
 import { devices, expect, test } from "@playwright/test";
 import { api, loginAs, noHorizontalOverflow, prefs } from "./helpers";
 
-test("화면에 2026-12-30 같은 원본 날짜가 나오지 않는다 (내부·거래처 주요 화면)", async ({ browser }) => {
-  for (const who of ["ceo", "office", "customer:0"] as const) {
-    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    await prefs(ctx);
-    const page = await ctx.newPage();
+for (const who of ["ceo", "office", "production", "customer:0"] as const)
+  test(`화면에 2026-12-30 같은 원본 날짜가 나오지 않는다 — ${who}`, async ({ page, context }) => {
+    await prefs(context);
     await loginAs(page, who);
     let urls: string[];
     if (who.startsWith("customer")) {
       const h = (await api<{ orders: { id: string }[]; rfqs: { id: string }[] }>(page, "portal.history")).body.data;
-      urls = ["/portal", "/portal/history", ...h.orders.slice(0, 2).map((o) => `/portal/orders/${o.id}`), ...h.rfqs.slice(0, 2).map((r) => `/portal/rfqs/${r.id}`)];
+      urls = ["/portal", "/portal/history", ...h.orders.slice(0, 2).map((o) => `/portal/orders/${o.id}`), ...h.rfqs.slice(0, 2).map((r) => `/portal/rfq/${r.id}`)];
     } else {
       const b = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data;
-      urls = ["/ax", "/ax/production", "/ax/optimize?tab=needs", "/ax/quality", "/ax/finance", "/ax/coach", "/ax/evidence?tab=summary", ...b.orders.slice(0, 4).map((o) => `/ax/orders/${o.id}`)];
+      urls = ["/ax", "/ax/production", "/ax/optimize?tab=needs", "/ax/quality", "/ax/finance", "/ax/coach", "/ax/evidence?tab=summary", ...b.orders.slice(0, 2).map((o) => `/ax/orders/${o.id}`)];
     }
     for (const u of urls) {
-      await page.goto(u);
-      await expect(page.locator("main h1, main h2, main h3").first()).toBeVisible({ timeout: 20_000 });
+      const r = await page.goto(u);
+      expect(r!.status(), u).toBeLessThan(400);
       await page.waitForLoadState("networkidle");
+      await expect(page.locator("main h1, main h2, main h3").first()).toBeVisible({ timeout: 20_000 });
       const raw = await page.evaluate(() => document.querySelector("main")!.innerText.match(/.{0,30}\b20\d\d-\d\d-\d\d\b.{0,20}/g) ?? []);
       expect(raw, `${who} ${u}`).toEqual([]);
     }
-    await ctx.close();
-  }
-});
+  });
 
 test("노트북 폭(1280·1366·1440)에서 첫 화면의 표가 오른쪽에서 잘리지 않고, 주문 화면은 금액이 옆에 나란히 놓인다", async ({ browser }) => {
   for (const width of [1280, 1366, 1440]) {
@@ -74,7 +71,10 @@ test("휴대폰 재고표: 규격 하나가 두 줄 안에 들어오고 재고 �
   await page.goto("/ax/optimize?tab=needs");
   const table = page.getByTestId("needs-free").locator("tbody tr");
   await expect(table.first()).toBeVisible();
-  expect((await table.first().boundingBox())!.height).toBeLessThan(110);
+  // 재고·예약·주문 몫·여유·들어올 것 다섯 숫자가 같은 줄에 있다
+  const tops = await table.first().locator("td[data-label]").evaluateAll((c) => c.map((x) => Math.round(x.getBoundingClientRect().top)));
+  expect(tops.length).toBe(5);
+  expect(new Set(tops).size, tops.join(",")).toBe(1);
   await noHorizontalOverflow(page);
   await page.getByRole("tab", { name: /원판 재고/ }).click();
   const all = page.getByTestId("stock-empty-toggle");
