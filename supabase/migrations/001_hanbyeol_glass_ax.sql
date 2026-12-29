@@ -1012,6 +1012,79 @@ create table if not exists notification_reads (
 
 create index if not exists notification_reads_ntf on notification_reads(notification_id);
 
+-- 012_list_indexes
+create index if not exists crm_activities_customer_fk on crm_activities(customer_id);
+
+create index if not exists customer_contacts_customer_fk on customer_contacts(customer_id);
+
+create index if not exists cut_plan_items_order_line_fk on cut_plan_items(order_line_id);
+
+create index if not exists equipment_events_equipment_fk on equipment_events(equipment_id);
+
+create index if not exists files_customer_fk on files(customer_id);
+
+create index if not exists furnace_load_items_order_line_fk on furnace_load_items(order_line_id);
+
+create index if not exists furnace_loads_cut_plan_fk on furnace_loads(cut_plan_id);
+
+create index if not exists inquiries_customer_fk on inquiries(customer_id);
+
+create index if not exists inquiry_messages_customer_fk on inquiry_messages(customer_id);
+
+create index if not exists inquiry_messages_inquiry_fk on inquiry_messages(inquiry_id);
+
+create index if not exists inspections_corrects_fk on inspections(corrects_id);
+
+create index if not exists inspections_order_fk on inspections(order_id);
+
+create index if not exists inventory_moves_lot_fk on inventory_moves(lot_id);
+
+create index if not exists inventory_moves_ref_fk on inventory_moves(ref_id);
+
+create index if not exists invoices_customer_fk on invoices(customer_id);
+
+create index if not exists invoices_order_fk on invoices(order_id);
+
+create index if not exists invoices_shipment_fk on invoices(shipment_id);
+
+create index if not exists members_customer_fk on members(customer_id);
+
+create index if not exists order_lines_customer_fk on order_lines(customer_id);
+
+create index if not exists order_lines_quote_line_fk on order_lines(quote_line_id);
+
+create index if not exists order_lines_rfq_line_fk on order_lines(rfq_line_id);
+
+create index if not exists orders_rfq_fk on orders(rfq_id);
+
+create index if not exists payments_customer_fk on payments(customer_id);
+
+create index if not exists payments_invoice_fk on payments(invoice_id);
+
+create index if not exists production_results_corrects_fk on production_results(corrects_id);
+
+create index if not exists proof_events_recent on proof_events(company_id, created_at desc);
+
+create index if not exists quote_lines_customer_fk on quote_lines(customer_id);
+
+create index if not exists quote_lines_quote_fk on quote_lines(quote_id);
+
+create index if not exists quote_lines_rfq_line_fk on quote_lines(rfq_line_id);
+
+create index if not exists rework_orders_inspection_fk on rework_orders(inspection_id);
+
+create index if not exists rework_orders_order_fk on rework_orders(order_id);
+
+create index if not exists rework_orders_order_line_fk on rework_orders(order_line_id);
+
+create index if not exists rfq_lines_customer_fk on rfq_lines(customer_id);
+
+create index if not exists rfqs_recent on rfqs(company_id, created_at desc);
+
+create index if not exists shipments_customer_fk on shipments(customer_id);
+
+create index if not exists shipments_order_fk on shipments(order_id);
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;

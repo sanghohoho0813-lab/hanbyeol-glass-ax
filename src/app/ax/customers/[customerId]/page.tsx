@@ -16,6 +16,7 @@ import { CreateMemberButton, ResetPasswordButton } from "@/components/forms/Acco
 import { InquiryStatus, InquiryThread } from "@/components/inquiry/Inquiry";
 import { Drawer } from "@/components/ui/overlay";
 import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
+import { MoreRow } from "@/components/lists";
 import { usePageCrumb } from "@/components/shell/crumb";
 
 interface CD {
@@ -27,6 +28,9 @@ interface CD {
   inquiries: { id: string; subject: string; status: string; case_no: string | null; updated_at: string }[];
   accounts: { id: string; email: string; name: string; title: string; active: boolean; last_login_at: string | null; version: number; must_change_password: boolean }[];
   invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; outstanding: number }[];
+  /** 전체 기록 기준 합계 — 아래 목록은 최근 50~100건 */
+  totals: { rfqs: number; sent: number; won: number; orders: number; activeOrders: number; revenue: number; activities: number; openActivities: number; inquiries: number; openInquiries: number; invoices: number; receivable: number };
+  settled: { n: number; revenue: number; cost: number } | null;
   reorder: { orders: number; avgDays: number; lastDate: string; nextDate: string; avgAmount: number; due: boolean; hasOpen: boolean } | null;
 }
 
@@ -41,13 +45,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
     <Q q={q} rows={8}>
       {(d) => {
         const c = d.customer;
-        const revenue = d.orders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + o.supply_amount, 0);
-        const closed = d.orders.filter((o) => o.actual_cost != null);
-        const cRev = closed.reduce((s, o) => s + o.supply_amount, 0);
-        const cCost = closed.reduce((s, o) => s + (o.actual_cost ?? 0), 0);
-        const receivable = d.invoices.filter((i) => ["ISSUED", "PARTIALLY_PAID"].includes(i.status)).reduce((s, i) => s + i.outstanding, 0);
-        const sent = d.rfqs.filter((r) => r.quote_status && r.quote_status !== "DRAFT").length;
-        const wonN = d.rfqs.filter((r) => r.status === "CONVERTED").length;
+        const t = d.totals;
         const fixed = { customerId: c.id, expectedVersion: c.version };
         return (
           <div>
@@ -101,12 +99,12 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
               </Notice>
             )}
             <div className="mt-4 grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
-              <Stat label="발주 매출" value={man(revenue)} sub={`주문 ${d.orders.length}건`} />
-              <Stat label="견적 전환" value={`${wonN}/${sent}`} sub={sent ? pct(wonN / sent, 0) : "발송 견적 없음"} />
-              {d.canCost ? <Stat label="실제 마진 (정산 주문)" value={cRev ? pct((cRev - cCost) / cRev) : "—"} sub={`정산 ${closed.length}건`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}
-              <Stat label="미수금" value={receivable ? won(receivable) : "없음"} tone={receivable ? "warn" : undefined} />
+              <Stat label="발주 매출" value={man(t.revenue)} sub={`주문 ${t.activeOrders.toLocaleString()}건`} />
+              <Stat label="견적 전환" value={`${t.won}/${t.sent}`} sub={t.sent ? pct(t.won / t.sent, 0) : "발송 견적 없음"} />
+              {d.settled ? <Stat label="실제 마진 (정산 주문)" value={d.settled.revenue ? pct((d.settled.revenue - d.settled.cost) / d.settled.revenue) : "—"} sub={`정산 ${d.settled.n.toLocaleString()}건`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}
+              <Stat label="미수금" value={t.receivable ? won(t.receivable) : "없음"} tone={t.receivable ? "warn" : undefined} />
             </div>
-            <Tabs className="mt-5" value={tab} onChange={setTab} items={[{ id: "deals", label: "견적·주문·청구" }, { id: "crm", label: "영업 활동·문의", count: d.activities.filter((a) => !a.done_at).length + d.inquiries.filter((i) => i.status === "OPEN").length }, { id: "accounts", label: "포털 계정", count: d.accounts.length }]} />
+            <Tabs className="mt-5" value={tab} onChange={setTab} items={[{ id: "deals", label: "견적·주문·청구" }, { id: "crm", label: "영업 활동·문의", count: t.openActivities + t.openInquiries }, { id: "accounts", label: "포털 계정", count: d.accounts.length }]} />
             <div className="mt-4 space-y-5">
               {tab === "deals" && (
                 <>
@@ -126,6 +124,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                         </li>
                       ))}
                     </ul>
+                    <MoreRow shown={d.rfqs.length} total={t.rfqs} hint="전체는 견적·수주에서 거래처 이름으로 찾기" className="-mx-5 mt-2" />
                   </Section>
                   <Section primary title="주문">
                     <ul className="divide-y divide-line">
@@ -148,11 +147,13 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                         </li>
                       ))}
                     </ul>
+                    <MoreRow shown={d.orders.length} total={t.orders} hint="더 오래된 주문은 통합 검색에서" className="-mx-5 mt-2" />
                   </Section>
                   <Section title="청구·미수">
                     {d.invoices.length === 0 ? (
                       <p className="text-[0.84rem] text-ink-3">청구 기록이 없습니다.</p>
                     ) : (
+                    <>
                       <ul className="divide-y divide-line">
                         {d.invoices.map((i) => (
                           <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]">
@@ -168,6 +169,8 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           </li>
                         ))}
                       </ul>
+                      <MoreRow shown={d.invoices.length} total={t.invoices} hint="전체는 출하·매출 › 청구·입금에서 거래처 이름으로 찾기" className="-mx-5 mt-2" />
+                    </>
                     )}
                   </Section>
                 </>
@@ -178,6 +181,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                     {d.activities.length === 0 ? (
                       <p className="text-[0.84rem] text-ink-3">기록이 없습니다.</p>
                     ) : (
+                    <>
                       <ul className="divide-y divide-line">
                         {d.activities.map((a) => (
                           <li key={a.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-[0.84rem]">
@@ -199,6 +203,8 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           </li>
                         ))}
                       </ul>
+                      <MoreRow shown={d.activities.length} total={t.activities} hint="할 일이 남은 활동부터 최근 순" className="-mx-5 mt-2" />
+                    </>
                     )}
                   </Section>
                   <Section
@@ -221,6 +227,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                     {d.inquiries.length === 0 ? (
                       <p className="text-[0.84rem] text-ink-3">문의가 없습니다.</p>
                     ) : (
+                    <>
                       <ul className="divide-y divide-line">
                         {d.inquiries.map((i) => (
                           <li key={i.id}>
@@ -231,6 +238,8 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           </li>
                         ))}
                       </ul>
+                      <MoreRow shown={d.inquiries.length} total={t.inquiries} hint="오래된 문의는 위 통합 검색에서" className="-mx-5 mt-2" />
+                    </>
                     )}
                   </Section>
                   <Section title="거래처 정보">

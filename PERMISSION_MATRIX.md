@@ -103,7 +103,7 @@
 거래처 포털 조회(`portal.*`)는 거래처 전용이며, 내부 직원의 "고객 화면 미리보기"는 별도 경로(읽기 전용 · 같은 거래처 권한)로만 본다.
 
 <!-- GEN:queries -->
-조회 47개
+조회 50개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -122,8 +122,10 @@
 | `doc.quote` | ✓ | ✓ | · | · |  |
 | `doc.statement` | ✓ | ✓ | ✓ | · |  |
 | `doc.worksheet` | ✓ | ✓ | ✓ | · |  |
+| `evidence.export` | ✓ | ✓ | ✓ | · |  |
 | `evidence.kpis` | ✓ | ✓ | ✓ | · |  |
 | `evidence.overview` | ✓ | ✓ | ✓ | · |  |
+| `export.rows` | ✓ | ✓ | ✓ | · |  |
 | `file.forOrder` | ✓ | ✓ | ✓ | · |  |
 | `file.link` | ✓ | ✓ | ✓ | ✓ |  |
 | `finance.overview` | ✓ | ✓ | ✓ | · |  |
@@ -152,6 +154,7 @@
 | `quality.overview` | ✓ | ✓ | ✓ | · |  |
 | `rfq.detail` | ✓ | ✓ | ✓ | · |  |
 | `rfq.list` | ✓ | ✓ | ✓ | · |  |
+| `rfq.page` | ✓ | ✓ | ✓ | · |  |
 | `schedule.rushPreview` | ✓ | ✓ | ✓ | · |  |
 | `settings.get` | ✓ | ✓ | ✓ | · |  |
 <!-- /GEN:queries -->

@@ -18,7 +18,9 @@ url.pathname = `/${db}`;
 // 지난 결과를 비운다 — 실패했을 때 옛 숫자가 이번 결과처럼 보이지 않게
 rmSync("test-results/perf/latest.json", { force: true });
 const r = spawnSync("npx", ["vitest", "run", "--config", "vitest.perf.config.ts"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: { ...process.env, TEST_DATABASE_URL: url.toString() } });
-for (let i = 0; i < 10; i++) {
+// PERF_KEEP=1 이면 실행 계획을 볼 수 있게 남겨 둔다 (끝나면 직접 지운다)
+if (process.env.PERF_KEEP) console.log(`남긴 DB: ${url.toString()}`);
+else for (let i = 0; i < 10; i++) {
   try {
     await sql.unsafe(`drop database if exists ${db}`);
     break;
@@ -33,6 +35,7 @@ try {
   console.log("느린 조회 15개 (중앙값)");
   for (const q of (j.queries ?? []).slice(0, 15)) console.log(`  ${String(q.ms).padStart(6)}ms ${String(q.kb).padStart(6)}KB  ${q.q} · ${q.role}${q.err ? ` · 오류 ${q.err}` : ""}`);
   console.log("큰 응답", [...(j.queries ?? [])].sort((a, b) => b.kb - a.kb).slice(0, 6).map((q) => `${q.q} ${q.kb}KB`).join(" · "));
+  console.log("통째로 읽은 표", (j.seqScans ?? []).map((x) => `${x.t} ${x.scans}회/${Math.round(x.rows_read / 1000)}천줄(보유 ${x.live})`).join(" · "));
   console.log("명령", (j.commands ?? []).map((c) => `${c.cmd} ${c.ms}ms`).join(" · "));
   console.log("동시", JSON.stringify(j.parallel ?? null));
 } catch (e) {

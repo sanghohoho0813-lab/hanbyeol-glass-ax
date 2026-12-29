@@ -16,7 +16,9 @@ import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { PROOF_STATUS } from "@/lib/client/labels";
 import { day, dt } from "@/lib/client/format";
-import { downloadCsv } from "@/lib/client/csv";
+import { downloadCsv, fetchAllRows } from "@/lib/client/csv";
+import { MoreRow, PAGE } from "@/components/lists";
+import { useToast } from "@/components/ui/overlay";
 import { KpiCard, Q, SB, Section } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { CmdForm } from "@/components/forms/CmdForm";
@@ -63,6 +65,8 @@ interface Funnel {
 interface ED {
   sampleClass: string;
   proofs: Proof[];
+  /** 조건에 맞는 전체 건수 (목록은 최근 것부터 나눠서) */
+  proofTotal: number;
   byClass: { evidence_class: string; status: string; n: number }[];
   byType: { event_type: string; n: number }[];
   baselines: { kpi_key: string; scope?: string; period_from: string; period_to: string; value: number; sample_n: number; method: string; source: string; data_class: string; created_at: string }[];
@@ -100,7 +104,10 @@ function Evidence() {
   }, [urlTab]);
   const [cls, setCls] = useState("");
   const [type, setType] = useState("");
-  const q = useQuery<ED>("evidence.overview", { cls: cls || undefined, type: type || undefined });
+  const [limit, setLimit] = useState(PAGE);
+  const [exporting, setExporting] = useState(false);
+  const toast = useToast();
+  const q = useQuery<ED>("evidence.overview", { cls: cls || undefined, type: type || undefined, limit }, { keep: true });
   const { me } = useSession();
   return (
     <div>
@@ -263,7 +270,7 @@ function Evidence() {
 
             {tab === "basis" && (
             <Section
-              title={`Proof Event ${d.proofs.length}건`}
+              title={`Proof Event ${d.proofTotal.toLocaleString()}건`}
               sub="Trigger → Decision → Why → Human Approval → Action → Result · 사건번호로 원 기록 추적"
               tour="evidence-proofs"
               testid="proof-list"
@@ -289,8 +296,12 @@ function Evidence() {
                     size="sm"
                     variant="secondary"
                     icon={<Download size={15} />}
-                    onClick={() =>
-                      downloadCsv(`${d.sampleClass === "DEMO" ? "DEMO-가상데이터-" : ""}proof-events-${new Date().toISOString().slice(0, 10)}`, d.proofs.map((x) => ({ ...x, comparison: (x.kpi as { comparisonClass?: string })?.comparisonClass === "SIMULATION" ? "계산값(시뮬레이션) — 실측 아님" : "", sample_note: d.sampleClass === "DEMO" ? "데모 가상 데이터 — 실증 성과 아님" : "" })) as unknown as Record<string, unknown>[], [
+                    busy={exporting}
+                    onClick={async () => {
+                      setExporting(true);
+                      try {
+                        const all = (await fetchAllRows("proofs", { ...(cls ? { cls } : {}), ...(type ? { type } : {}) })) as unknown as Proof[];
+                        downloadCsv(`${d.sampleClass === "DEMO" ? "DEMO-가상데이터-" : ""}proof-events-${new Date().toISOString().slice(0, 10)}`, all.map((x) => ({ ...x, comparison: (x.kpi as { comparisonClass?: string })?.comparisonClass === "SIMULATION" ? "계산값(시뮬레이션) — 실측 아님" : "", sample_note: d.sampleClass === "DEMO" ? "데모 가상 데이터 — 실증 성과 아님" : "" })) as unknown as Record<string, unknown>[], [
                         ["sample_note", "데이터 성격"],
                         ["id", "ID"],
                         ["event_type", "유형"],
@@ -316,8 +327,13 @@ function Evidence() {
                         ["data_source", "데이터 원천"],
                         ["created_at", "기록 시각"],
                         ["result_confirmed_at", "결과 확인 시각"],
-                      ])
-                    }
+                        ]);
+                      } catch (e) {
+                        toast("bad", (e as Error).message);
+                      } finally {
+                        setExporting(false);
+                      }
+                    }}
                     data-testid="proof-export"
                   >
                     CSV
@@ -328,8 +344,9 @@ function Evidence() {
               {d.proofs.length === 0 ? (
                 <Empty title="증거가 없습니다." />
               ) : (
+                <>
                 <ul className="space-y-3">
-                  {d.proofs.slice(0, 60).map((p) => (
+                  {d.proofs.map((p) => (
                     <li key={p.id}>
                       <Card className="p-4">
                         <div className="flex flex-wrap items-center gap-2">
@@ -374,6 +391,8 @@ function Evidence() {
                     </li>
                   ))}
                 </ul>
+                <MoreRow shown={d.proofs.length} total={d.proofTotal} onMore={() => setLimit((n) => Math.min(1000, n + 100))} busy={q.refreshing} className="-mx-5 mt-3" />
+                </>
               )}
             </Section>
             )}

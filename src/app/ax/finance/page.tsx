@@ -8,8 +8,9 @@ import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, PAY_METHOD, SHIP_STATUS } from "@/lib/client/labels";
 import { day, dt, man, todayStr, won } from "@/lib/client/format";
-import { downloadCsv } from "@/lib/client/csv";
+import { downloadCsv, fetchAllRows } from "@/lib/client/csv";
 import { CaseNo, Q, SB, Section, VBars } from "@/components/common";
+import { ListSearch, MoreRow, useListArgs, type ListArgs } from "@/components/lists";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -18,6 +19,8 @@ import { Badge, Button, Empty, ErrorBox, Field, Input, LinkButton, PageHead, Sta
 interface FD {
   ready: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; customer_name: string; lines: { id: string; lineNo: number; description: string; qty: number; passed: number; shipped: number }[] | null }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; delivered_at: string | null; lines: { orderLineId: string; qty: number }[]; vehicle: string; driver: string; delivery_cost?: number | null; version: number; case_no: string; order_id: string; customer_name: string; invoiced: boolean }[];
+  unbilled: FD["shipments"];
+  counts: { shipments: number; moving: number; unbilled: number; invoices: number; payments: number };
   invoices: { id: string; invoice_no: string; order_id: string; shipment_id: string | null; issued_on: string; due_on: string; supply_amount: number; vat: number; total: number; status: string; version: number; case_no: string; customer_name: string; outstanding: number }[];
   payments: { id: string; invoice_no: string; customer_name: string; amount: number; paid_on: string; method: string; status: string; note: string }[];
   aging: { notDue: number; d1_30: number; d31_60: number; d61: number; total: number } | null;
@@ -37,26 +40,27 @@ function Finance() {
   const { me } = useSession();
   const priceOk = me?.role !== "production";
   const [tab, setTab] = useState<"ready" | "ship" | "bill" | "rev" | "close">(sp.get("tab") === "bill" ? "bill" : "ready");
-  const q = useQuery<FD>("finance.overview", {});
+  const list = useListArgs();
+  const q = useQuery<FD>("finance.overview", list.args, { keep: true });
   return (
     <div>
       <PageHead title="출하·매출" sub="출하(물건이 나감) · 인수(현장 수령) · 청구(세금계산서) · 입금은 서로 다른 단계입니다. 출하했지만 청구하지 않은 건과 기한 지난 미수금을 따로 봅니다." />
       <Q q={q} rows={8}>
         {(d) => {
-          const unbilled = d.shipments.filter((s) => ["DISPATCHED", "DELIVERED"].includes(s.status) && !s.invoiced);
+          const unbilledN = d.counts.unbilled;
           const readyN = d.ready.filter((o) => (o.lines ?? []).some((l) => l.passed > l.shipped)).length;
           return (
             <div className="space-y-5" data-tour="finance-flow">
               <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
                 <Stat label="출하 가능 주문" value={readyN} sub="검사 합격 · 미출하 수량 있음" onClick={() => setTab("ready")} />
-                <Stat label="출하 예정·운송 중" value={d.shipments.filter((s) => ["PLANNED", "DISPATCHED"].includes(s.status)).length} onClick={() => setTab("ship")} />
-                {priceOk && <Stat label="출하 후 미청구" value={unbilled.length} tone={unbilled.length ? "warn" : undefined} onClick={() => setTab("bill")} testid="unbilled" />}
+                <Stat label="출하 예정·운송 중" value={d.counts.moving} onClick={() => setTab("ship")} />
+                {priceOk && <Stat label="출하 후 미청구" value={unbilledN} tone={unbilledN ? "warn" : undefined} onClick={() => setTab("bill")} testid="unbilled" />}
                 {priceOk && d.aging && <Stat label="미수금" value={man(d.aging.total)} sub={`기한 경과 ${man(d.aging.d1_30 + d.aging.d31_60 + d.aging.d61)}`} tone={d.aging.d31_60 + d.aging.d61 > 0 ? "bad" : undefined} onClick={() => setTab("bill")} />}
               </div>
-              <Tabs value={tab} onChange={setTab} items={[{ id: "ready", label: "출하 대기", count: readyN }, { id: "ship", label: "출하" }, ...(priceOk ? [{ id: "bill" as const, label: "청구·입금", count: unbilled.length }, { id: "rev" as const, label: "월별 매출" }, { id: "close" as const, label: "월 마감 점검" }] : [])]} />
+              <Tabs value={tab} onChange={setTab} items={[{ id: "ready", label: "출하 대기", count: readyN }, { id: "ship", label: "출하" }, ...(priceOk ? [{ id: "bill" as const, label: "청구·입금", count: unbilledN }, { id: "rev" as const, label: "월별 매출" }, { id: "close" as const, label: "월 마감 점검" }] : [])]} />
               {tab === "ready" && <Ready d={d} preselect={sp.get("order")} />}
-              {tab === "ship" && <Shipments d={d} priceOk={priceOk} />}
-              {tab === "bill" && priceOk && <Billing d={d} unbilled={unbilled} />}
+              {tab === "ship" && <Shipments d={d} priceOk={priceOk} list={list} busy={q.refreshing} />}
+              {tab === "bill" && priceOk && <Billing d={d} list={list} busy={q.refreshing} />}
               {tab === "close" && priceOk && <MonthClose />}
               {tab === "rev" && priceOk && (
                 <Section title="월별 출하 매출" sub="출하 기준 (청구·입금과 별도)">
@@ -152,12 +156,13 @@ function ShipmentModal({ order, onClose }: { order: FD["ready"][number]; onClose
   );
 }
 
-function Shipments({ d, priceOk }: { d: FD; priceOk: boolean }) {
+function Shipments({ d, priceOk, list, busy }: { d: FD; priceOk: boolean; list: ListArgs; busy: boolean }) {
   return (
-    <Section primary title="출하 기록" sub="출하 시 실제 운송비를 기록하면 원가 정산에 반영됩니다 (미기록이면 추정·표시)">
+    <Section primary title="출하 기록" sub="아직 끝나지 않은 출하부터 보여 줍니다 · 출하 시 실제 운송비를 기록하면 원가 정산에 반영됩니다 (미기록이면 추정·표시)" right={<ListSearch list={list} placeholder="출하 번호·사건번호·거래처" busy={busy} />}>
       {d.shipments.length === 0 ? (
-        <Empty title="출하 기록이 없습니다." />
+        <Empty title={list.q ? `‘${list.q}’에 맞는 출하가 없습니다.` : "출하 기록이 없습니다."} />
       ) : (
+      <>
         <ul className="space-y-2">
           {d.shipments.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line px-3 py-2.5">
@@ -208,17 +213,43 @@ function Shipments({ d, priceOk }: { d: FD; priceOk: boolean }) {
             </li>
           ))}
         </ul>
+        <MoreRow shown={d.shipments.length} total={d.counts.shipments} onMore={list.more} busy={busy} className="-mx-5 mt-3" />
+      </>
       )}
     </Section>
   );
 }
 
-function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
+function Billing({ d, list, busy }: { d: FD; list: ListArgs; busy: boolean }) {
   const a = d.aging;
+  const unbilled = d.unbilled;
+  const toast = useToast();
+  const [exporting, setExporting] = useState(false);
+  async function exportInvoices() {
+    setExporting(true);
+    try {
+      downloadCsv(`invoices-${todayStr()}`, await fetchAllRows("invoices"), [
+        ["invoice_no", "청구 번호"],
+        ["case_no", "사건번호"],
+        ["customer_name", "거래처"],
+        ["issued_on", "발행일"],
+        ["due_on", "결제 기한"],
+        ["supply_amount", "공급가"],
+        ["vat", "부가세"],
+        ["total", "합계"],
+        ["outstanding", "미수"],
+        ["status", "상태"],
+      ]);
+    } catch (e) {
+      toast("bad", (e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <div className="space-y-5">
       {unbilled.length > 0 && (
-        <Section primary title={`출하 후 미청구 ${unbilled.length}건`} sub="물건은 나갔지만 청구서를 발행하지 않았습니다">
+        <Section primary title={`출하 후 미청구 ${d.counts.unbilled}건`} sub="물건은 나갔지만 청구서를 발행하지 않았습니다">
           <ul className="divide-y divide-line">
             {unbilled.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.84rem]">
@@ -242,6 +273,7 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
               </li>
             ))}
           </ul>
+          <MoreRow shown={unbilled.length} total={d.counts.unbilled} hint="위에서부터 처리하면 다음 건이 올라옵니다" />
         </Section>
       )}
       {a && (
@@ -255,33 +287,20 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
       )}
       <Section
         title="청구서"
+        sub="받을 돈이 남은 청구서를 기한이 빠른 순으로 먼저 보여 줍니다"
         right={
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<Download size={15} />}
-            onClick={() =>
-              downloadCsv(`invoices-${todayStr()}`, d.invoices as unknown as Record<string, unknown>[], [
-                ["invoice_no", "청구 번호"],
-                ["case_no", "사건번호"],
-                ["customer_name", "거래처"],
-                ["issued_on", "발행일"],
-                ["due_on", "결제 기한"],
-                ["supply_amount", "공급가"],
-                ["vat", "부가세"],
-                ["total", "합계"],
-                ["outstanding", "미수"],
-                ["status", "상태"],
-              ])
-            }
-          >
-            CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ListSearch list={list} placeholder="청구 번호·사건번호·거래처" busy={busy} />
+            <Button size="sm" variant="secondary" icon={<Download size={15} />} busy={exporting} onClick={exportInvoices} data-testid="invoice-csv">
+              전체 CSV
+            </Button>
+          </div>
         }
       >
         {d.invoices.length === 0 ? (
-          <Empty title="청구서가 없습니다." />
+          <Empty title={list.q ? `‘${list.q}’에 맞는 청구서가 없습니다.` : "청구서가 없습니다."} />
         ) : (
+        <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
             <table className="tbl min-w-[760px]">
               <thead>
@@ -342,12 +361,15 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
               </tbody>
             </table>
           </div>
+          <MoreRow shown={d.invoices.length} total={d.counts.invoices} onMore={list.more} busy={busy} className="-mx-5" flush />
+        </>
         )}
       </Section>
       <Section title="입금 기록">
         {d.payments.length === 0 ? (
-          <Empty title="입금 기록이 없습니다." />
+          <Empty title={list.q ? `‘${list.q}’에 맞는 입금 기록이 없습니다.` : "입금 기록이 없습니다."} />
         ) : (
+        <>
           <ul className="divide-y divide-line">
             {d.payments.map((p) => (
               <li key={p.id} className={cx("flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]", p.status !== "ACTIVE" && "opacity-50")}>
@@ -368,6 +390,8 @@ function Billing({ d, unbilled }: { d: FD; unbilled: FD["shipments"] }) {
               </li>
             ))}
           </ul>
+          <MoreRow shown={d.payments.length} total={d.counts.payments} onMore={list.more} busy={busy} className="-mx-5" />
+        </>
         )}
       </Section>
     </div>

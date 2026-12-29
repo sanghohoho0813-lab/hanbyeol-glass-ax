@@ -1,9 +1,9 @@
 "use client";
 /** 견적·수주 목록 — 모든 접수 경로(포털·전화·이메일…)의 요청이 같은 사건번호 체계로 모인다 */
 import Link from "next/link";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { useView } from "@/lib/client/view";
@@ -11,7 +11,8 @@ import type { MarginGrade } from "@/lib/engine/salesView";
 import { CHANNEL_LABEL, ORDER_STATUS_LABEL, ORDER_TONE, RFQ_STATUS, VERDICT } from "@/lib/client/labels";
 import { ago, day, pct, won } from "@/lib/client/format";
 import { CaseNo, GradeBadge, Q, SB } from "@/components/common";
-import { Badge, Card, Empty, Input, LinkButton, PageHead, Tabs, cx } from "@/components/ui/ui";
+import { ListSearch, MoreRow, useListArgs } from "@/components/lists";
+import { Badge, Card, Empty, LinkButton, PageHead, Tabs, cx } from "@/components/ui/ui";
 
 interface Row {
   id: string;
@@ -40,13 +41,20 @@ interface Row {
 }
 
 const TABS = [
-  { id: "open", label: "판단 대기", match: ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"] },
-  { id: "QUOTED", label: "회신 대기", match: ["QUOTED"] },
-  { id: "CONVERTED", label: "수주", match: ["CONVERTED"] },
-  { id: "closed", label: "종료", match: ["DECLINED", "WITHDRAWN", "EXPIRED"] },
-  { id: "all", label: "전체", match: [] as string[] },
+  { id: "open", label: "판단 대기" },
+  { id: "QUOTED", label: "회신 대기" },
+  { id: "CONVERTED", label: "수주" },
+  { id: "closed", label: "종료" },
+  { id: "all", label: "전체" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
+/** 건수는 전체 기록 기준(서버) · 줄은 최근 것부터 나눠서 */
+interface PageD {
+  rows: Row[];
+  counts: Record<TabId, number>;
+  total: number;
+  limit: number;
+}
 
 export default function QuotesPage() {
   return (
@@ -61,8 +69,8 @@ function Quotes() {
   const sp = useSearchParams();
   const router = useRouter();
   const [tab, setTab] = useState<TabId>(() => (TABS.some((t) => t.id === sp.get("status")) ? (sp.get("status") as TabId) : "open"));
-  const [text, setText] = useState("");
-  const q = useQuery<Row[]>("rfq.list", {});
+  const list = useListArgs();
+  const q = useQuery<PageD>("rfq.page", { tab, ...list.args }, { keep: true });
   const { simple } = useView();
   const canPrice = me?.role !== "production";
   const isCeo = me?.role === "ceo";
@@ -71,16 +79,16 @@ function Quotes() {
   // 시연 모드: 첫 판단 대기 건을 바로 연다
   useEffect(() => {
     if (sp.get("open") !== "first" || !q.data) return;
-    const first = q.data.find((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status) && r.verdict !== "BLOCKED");
+    const first = q.data.rows.find((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status) && r.verdict !== "BLOCKED");
     if (first) router.replace(`/ax/quotes/${first.id}`);
   }, [sp, q.data, router]);
 
-  const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.id, (q.data ?? []).filter((r) => !t.match.length || (t.match as readonly string[]).includes(r.status)).length])), [q.data]);
-  const rows = useMemo(() => {
-    const t = TABS.find((x) => x.id === tab)!;
-    const s = text.trim();
-    return (q.data ?? []).filter((r) => (!t.match.length || (t.match as readonly string[]).includes(r.status)) && (!s || r.case_no.includes(s) || r.customer_name.includes(s) || (r.site_name ?? "").includes(s)));
-  }, [q.data, tab, text]);
+  const counts = q.data?.counts;
+  const rows = q.data?.rows ?? [];
+  const change = (t: TabId) => {
+    setTab(t);
+    list.reset();
+  };
 
   return (
     <div>
@@ -90,17 +98,14 @@ function Quotes() {
         right={canCreate && <LinkButton href="/ax/quotes/new" variant="primary" icon={<Plus size={17} />}>전화·이메일 요청 입력</LinkButton>}
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Tabs value={tab} onChange={setTab} items={TABS.map((t) => ({ id: t.id, label: t.label, count: counts[t.id] }))} />
-        <div className="relative ml-auto w-full max-w-xs">
-          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden />
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="사건번호·거래처·현장" className="pl-9" aria-label="검색" />
-        </div>
+        <Tabs value={tab} onChange={change} items={TABS.map((t) => ({ id: t.id, label: t.label, count: counts?.[t.id] }))} />
+        <ListSearch list={list} placeholder="사건번호·거래처·현장" busy={q.refreshing} className="ml-auto" />
       </div>
       <Card data-tour="quote-list">
         <Q q={q} rows={6}>
-          {() =>
+          {(d) =>
             rows.length === 0 ? (
-              <Empty title="해당하는 요청이 없습니다." />
+              <Empty title={list.q ? `‘${list.q}’에 맞는 요청이 없습니다.` : "해당하는 요청이 없습니다."} sub={list.q && tab !== "all" ? "다른 탭에 있을 수 있습니다 — ‘전체’를 눌러 보세요." : undefined} />
             ) : (
               <>
                 <div className={cx("hidden overflow-x-auto", !simple && "@4xl/main:block")}>
@@ -181,6 +186,7 @@ function Quotes() {
                     </li>
                   ))}
                 </ul>
+                <MoreRow shown={rows.length} total={d.total} onMore={list.more} busy={q.refreshing} />
               </>
             )
           }

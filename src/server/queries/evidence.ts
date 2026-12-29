@@ -193,18 +193,36 @@ export const kpis = query({ name: "evidence.kpis", roles: ["ceo", "office", "pro
   return { from, to, contracts: KPI_CONTRACTS, values: redactKpis(q.actor.role, await computeKpis(q.tx, from, to)) };
 });
 
-export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo", "office", "production"], args: v.obj({ cls: v.opt(v.str({ max: 20 })), type: v.opt(v.str({ max: 30 })) }) }).run(async (q, a) => {
+export const evidenceOverview = query({ name: "evidence.overview", roles: ["ceo", "office", "production"], args: v.obj({ cls: v.opt(v.str({ max: 20 })), type: v.opt(v.str({ max: 30 })), limit: v.dflt(v.int({ min: 1, max: 1000 }), 60) }) }).run(async (q, a) => {
   const tx = q.tx;
   // 실증 기록·기준값·원가 정산 수·원가 설정 출처는 대표 전용 표 → 서버가 읽고 역할별로 줄인다
   return elevated(tx, () => evidenceOverviewInner(q, a));
 });
 
-async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) {
+/**
+ * 실증 기록 목록 (화면·내보내기 공용) — 호출하는 쪽이 elevated 안에서 부른다 (대표 전용 표).
+ * 영업·생산에게는 금액 중심 증거(견적 판단·원가 정산)를 SQL에서 뺀다 — 최근 기록이 그 유형뿐일 때도 목록이 비지 않게
+ */
+async function proofRows(q: Qx, a: { cls?: string; type?: string; limit: number; offset?: number }) {
+  const hidden = costOk(q.actor.role) ? [] : [...PRICE_PROOF_TYPES];
+  const where = `($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) and not (event_type = any($3::text[]))`;
+  const p = [a.cls ?? null, a.type ?? null, hidden];
+  const rows = await q.tx.query<{ event_type: string }>(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, outcome, entity_type, entity_id, command_id, correlation_id, source_event_seq, result_event_seq, created_at, result_confirmed_at, user_id from proof_events where company_id = $6 and ${where} order by created_at desc, id desc limit $4 offset $5`, [...p, a.limit, a.offset ?? 0, q.actor.companyId]);
+  const total = Number((await q.tx.query<{ n: number }>(`select count(*)::int as n from proof_events where company_id = $4 and ${where}`, [...p, q.actor.companyId]))[0].n);
+  return { rows: redactProofs(q.actor.role, rows), total };
+}
+
+/** 실증 기록 내보내기 — 목록과 같은 권한·가림 규칙, 나눠서 전부 */
+export const evidenceExport = query({ name: "evidence.export", roles: ["ceo", "office", "production"], args: v.obj({ cls: v.opt(v.str({ max: 20 })), type: v.opt(v.str({ max: 30 })), offset: v.dflt(v.int({ min: 0, max: 1_000_000 }), 0) }) }).run(async (q, a) => {
+  const r = await elevated(q.tx, () => proofRows(q, { ...a, limit: 1000 }));
+  const next = a.offset + r.rows.length;
+  return { rows: r.rows, total: r.total, next: r.rows.length && next < r.total ? next : null };
+});
+
+async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; limit: number }) {
   const tx = q.tx;
   const cls = await sampleClass(tx);
-  // 영업·생산에게는 금액 중심 증거(견적 판단·원가 정산)를 빼고 보낸다 — 거르는 것을 SQL에서 해야 최근 200건이 그 유형뿐일 때도 목록이 비지 않는다
-  const hidden = costOk(q.actor.role) ? [] : [...PRICE_PROOF_TYPES];
-  const proofs = await tx.query(`select id, event_type, case_no, trigger, decision, decision_method, why, human_approval, action, result, kpi, data_source, evidence_class, status, outcome, entity_type, entity_id, command_id, correlation_id, source_event_seq, result_event_seq, created_at, result_confirmed_at, user_id from proof_events where ($1::text is null or evidence_class = $1) and ($2::text is null or event_type = $2) and not (event_type = any($3::text[])) order by created_at desc limit 200`, [a.cls ?? null, a.type ?? null, hidden]);
+  const proofs = await proofRows(q, a);
   const byClass = await tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events group by 1,2`);
   const byType = await tx.query<{ event_type: string; n: number }>(`select event_type, count(*)::int as n from proof_events group by 1`);
   const baselines = await tx.query(`select kpi_key, scope, period_from, period_to, value, sample_n, method, source, data_class, created_at from kpi_baselines order by created_at desc`);
@@ -236,7 +254,8 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string }) 
   const kpisOut = redactKpis(q.actor.role, kp);
   return {
     sampleClass: cls,
-    proofs: redactProofs(q.actor.role, proofs as { event_type: string }[]),
+    proofs: proofs.rows,
+    proofTotal: proofs.total,
     byClass,
     byType,
     // 원판 사용원가 기준값은 원가 정보 → 대표만 값 표시

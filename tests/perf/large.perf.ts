@@ -63,6 +63,8 @@ it("모든 조회: 시간·응답 크기", async () => {
     "portal.rfq": { rfqId: await one(`select id from rfqs where customer_id = '${cust}' and status = 'CONVERTED' limit 1`) },
     "portal.order": { orderId: await one(`select id from orders where customer_id = '${cust}' limit 1`) },
     "close.check": { month },
+    "rfq.page": { tab: "all", limit: 50 },
+    "export.rows": { kind: "invoices" },
     "inquiry.thread": { inquiryId: await one(`select id from inquiries limit 1`) },
     "doc.quote": { quoteId: await one(`select id from quotes where status = 'ORDERED' limit 1`) },
     "portal.docQuote": { quoteId: await one(`select id from quotes where customer_id = '${cust}' and status = 'ORDERED' limit 1`) },
@@ -92,9 +94,14 @@ it("모든 조회: 시간·응답 크기", async () => {
   }
   out.sort((a, b) => b.ms - a.ms);
   report.queries = out;
+  // 색인이 없어 통째로 읽은 표 (색인을 어디에 둘지 추측하지 않고 이것으로 정한다)
+  await new Promise((r) => setTimeout(r, 1200));
+  report.seqScans = await rows(`select relname as t, seq_scan::int as scans, seq_tup_read::float as rows_read, n_live_tup::int as live from pg_stat_user_tables where seq_scan > 0 order by seq_tup_read desc limit 14`).catch(() => []);
   save();
   expect(out.filter((x) => x.err), "오류가 난 조회").toEqual([]);
-  expect(out.filter((x) => x.ms > TARGET_MS || x.kb > TARGET_KB), `목표 초과 (${TARGET_MS}ms · ${TARGET_KB}KB)`).toEqual([]);
+  // 내보내기는 화면이 아니라 1,000건씩 받는 파일용 → 크기 기준이 다르다 (배포 서버 응답 한도 4.5MB 안)
+  const maxKb = (q: string) => (q.endsWith(".export") || q === "export.rows" ? 4000 : TARGET_KB);
+  expect(out.filter((x) => x.ms > TARGET_MS || x.kb > maxKb(x.q)), `목표 초과 (${TARGET_MS}ms · ${TARGET_KB}KB)`).toEqual([]);
 });
 
 const run = async <T = Record<string, unknown>>(who: Actor, name: string, args: unknown) => (await K.executeCommand(R.commandByName(name)!, who, args, { idemKey: `perf-${++seq}-aaaaaaaaaa`, requestId: "perf", isDemo: true, now: new Date() })).result as T;

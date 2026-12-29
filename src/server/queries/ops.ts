@@ -10,6 +10,8 @@ import { activeConfig, activeCost, availableRemnants } from "../domain/common";
 import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
 import { costOk, marginGradeSql, redactKpis } from "./redact";
+import { invoiceRows, PAGE_ARGS, paymentRows, shipmentRows } from "./lists";
+import { billedShipment, outstandingOf } from "../domain/billing";
 import { elevated } from "../context";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
@@ -53,7 +55,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
     loadsPlanned: await n(tx, `select count(*)::int as n from furnace_loads f join cut_plans p on p.id = f.cut_plan_id where f.status = 'PLANNED' and p.status = 'CUT'`),
     reworkOpen: await n(tx, `select count(*)::int as n from rework_orders where status in ('OPEN','IN_PROGRESS')`),
     readyToShip: await n(tx, `select count(*)::int as n from orders where status = 'READY_TO_SHIP'`),
-    unbilled: await n(tx, `select count(*)::int as n from shipments s where s.status in ('DISPATCHED','DELIVERED') and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID')`),
+    unbilled: await n(tx, `select count(*)::int as n from shipments s where s.status in ('DISPATCHED','DELIVERED') and not ${billedShipment()}`),
     overdue: await n(tx, `select count(*)::int as n from invoices where status in ('ISSUED','PARTIALLY_PAID') and due_on < $1`, [today]),
     inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
   };
@@ -121,27 +123,32 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "STATISTICAL: 검사 기록 합계" });
   // 지금 먼저 할 일 (최대 3): AX 코치와 같은 후보 계산 — 화면마다 따로 우선순위를 만들지 않는다
   const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
-  const overdueReplies = inbox.filter((i) => i.dueState === "OVERDUE").length;
+  // 접수함은 30건까지만 보내므로 기한 지난 건수는 따로 센다
+  const overdueReplies = role === "production" ? 0 : await n(tx, `select ((select count(*) from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') and reply_due_at < $1) + (select count(*) from inquiries where status = 'OPEN' and reply_due_at < $1))::int as n`, [qx.now.toISOString()]);
   if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "RULE: 회신 기한(업무시간) < 현재 · 회신 전 상태" });
   return { today, role, queue: { ...queue, overdueReplies }, inbox, topActions, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, margin_grade: null, floor_price: null })), lateRisk, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
 });
 
-export const financeOverview = query({ name: "finance.overview", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
+export const financeOverview = query({ name: "finance.overview", roles: ["ceo", "office", "production"], args: v.obj({ ...PAGE_ARGS }) }).run(async (qx, a) => {
   const tx = qx.tx;
   const priceOk = qx.actor.role !== "production";
   const ready = await tx.query(`select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.site_name, o.ship_to, o.version, c.name as customer_name, (select json_agg(json_build_object('id', ol.id, 'lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'passed', ol.passed_qty, 'shipped', ol.shipped_qty) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o join customers c on c.id = o.customer_id where o.status in ('READY_TO_SHIP','PARTIALLY_SHIPPED','IN_PRODUCTION') order by o.promised_date nulls last`);
-  const shipments = await tx.query(`select s.id, s.shipment_no, s.status, s.planned_date, s.dispatched_at, s.delivered_at, s.lines, s.vehicle, s.driver, ${priceOk ? "s.delivery_cost," : ""} s.version, o.case_no, o.id as order_id, c.name as customer_name, exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') as invoiced from shipments s join orders o on o.id = s.order_id join customers c on c.id = s.customer_id order by s.created_at desc limit 200`);
-  if (!priceOk) return { ready, shipments, invoices: [], payments: [], aging: null, revenue: [] };
-  const invoices = await tx.query(`select i.*, o.case_no, c.name as customer_name, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding from invoices i join orders o on o.id = i.order_id join customers c on c.id = i.customer_id order by i.issued_on desc limit 300`);
-  const payments = await tx.query(`select p.*, i.invoice_no, c.name as customer_name from payments p join invoices i on i.id = p.invoice_id join customers c on c.id = p.customer_id order by p.paid_on desc limit 200`);
-  const open = (invoices as { status: string; outstanding: number; due_on: string }[]).filter((i) => ["ISSUED", "PARTIALLY_PAID"].includes(i.status));
-  const bucket = (lo: number, hi: number) => open.filter((i) => {
-    const d = calendarDaysBetween(i.due_on, qx.today);
-    return d >= lo && d <= hi;
-  }).reduce((s, i) => s + i.outstanding, 0);
-  const aging = { notDue: open.filter((i) => i.due_on >= qx.today).reduce((s, i) => s + i.outstanding, 0), d1_30: bucket(1, 30), d31_60: bucket(31, 60), d61: bucket(61, 100000), total: open.reduce((s, i) => s + i.outstanding, 0) };
+  const ships = await shipmentRows(qx, a);
+  const moving = await n(tx, `select count(*)::int as n from shipments where status in ('PLANNED','DISPATCHED')`);
+  if (!priceOk) return { ready, shipments: ships.rows, unbilled: [], invoices: [], payments: [], aging: null, revenue: [], counts: { shipments: ships.total, moving, unbilled: 0, invoices: 0, payments: 0 } };
+  const unbilled = await shipmentRows(qx, { limit: 200 }, "UNBILLED");
+  const invoices = await invoiceRows(qx, a);
+  const payments = await paymentRows(qx, a);
+  // 미수 나이표는 목록이 아니라 모든 청구서로 계산한다 (오래된 미수가 빠지지 않게)
+  const aging = (
+    await tx.query<{ notDue: number; d1_30: number; d31_60: number; d61: number; total: number }>(
+      `select coalesce(sum(o) filter (where d <= 0),0)::float as "notDue", coalesce(sum(o) filter (where d between 1 and 30),0)::float as d1_30, coalesce(sum(o) filter (where d between 31 and 60),0)::float as d31_60, coalesce(sum(o) filter (where d > 60),0)::float as d61, coalesce(sum(o),0)::float as total
+       from (select ${outstandingOf()} as o, ($1::date - i.due_on::date) as d from invoices i where i.status in ('ISSUED','PARTIALLY_PAID')) x`,
+      [qx.today],
+    )
+  )[0];
   const revenue = await tx.query(`select to_char(s.dispatched_at at time zone 'Asia/Seoul', 'YYYY-MM') as month, sum((x->>'qty')::int * ol.unit_price)::float as revenue, count(distinct s.id)::int as shipments from shipments s, jsonb_array_elements(s.lines) x join order_lines ol on ol.id = x->>'orderLineId' where s.status in ('DISPATCHED','DELIVERED') group by 1 order by 1`);
-  return { ready, shipments, invoices, payments, aging, revenue };
+  return { ready, shipments: ships.rows, unbilled: unbilled.rows, invoices: invoices.rows, payments: payments.rows, aging, revenue, counts: { shipments: ships.total, moving, unbilled: unbilled.total, invoices: invoices.total, payments: payments.total } };
 });
 
 export const adminOverview = query({ name: "admin.overview", roles: ["ceo", "office"], args: v.obj({}) }).run(async (qx) => {

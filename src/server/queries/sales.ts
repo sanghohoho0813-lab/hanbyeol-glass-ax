@@ -1,9 +1,11 @@
 /** 내부: 견적·수주 · 거래처 · 수익성 조회 (생산 담당에게는 판매가·마진 제외) */
 import { v } from "@/lib/shared/v";
-import { daysBetween, shipDatePassed } from "@/lib/shared/quoteDates";
 import { AppError } from "@/lib/shared/errors";
 import { query } from "../kernel";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
+import { closeoutRows, PAGE_ARGS, rfqRows } from "./lists";
+import { outstandingOf } from "../domain/billing";
+import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { MARGIN_GRADE_LABEL, toSalesView } from "@/lib/engine/salesView";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
@@ -14,35 +16,8 @@ import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatu
 const INTERNAL = ["ceo", "office", "production"] as const;
 
 export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.obj({ status: v.opt(v.str({ max: 30 })), q: v.opt(v.str({ max: 60 })) }) }).run(async (qx, a) => {
-  const priceOk = qx.actor.role !== "production";
-  const rows = await qx.tx.query<Record<string, unknown>>(
-    `select r.id, r.case_no, r.status, r.channel, r.site_name, r.requested_date, r.created_at, r.updated_at, r.version, c.name as customer_name, c.id as customer_id,
-       (select count(*)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as lines,
-       (select coalesce(sum(l.qty),0)::int from rfq_lines l where l.rfq_id = r.id and l.line_no < 1000) as pieces,
-       lq.id as quote_id, lq.status as quote_status, lq.revision, lq.supply_amount, lq.ship_date, lq.valid_until, lq.sent_at, qc.verdict, ${marginGradeSql("lq.supply_amount", "qc")} as margin_grade,
-       o.id as order_id, o.status as order_status
-     from rfqs r join customers c on c.id = r.customer_id
-     left join lateral (select * from quotes q where q.rfq_id = r.id order by q.revision desc limit 1) lq on true
-     left join quote_costings qc on qc.quote_id = lq.id
-     left join orders o on o.rfq_id = r.id and o.status <> 'CANCELLED'
-     where ($1::text is null or r.status = $1) and ($2::text is null or r.case_no ilike '%' || $2 || '%' or c.name ilike '%' || $2 || '%' or r.site_name ilike '%' || $2 || '%')
-     order by r.created_at desc limit 300`,
-    [a.status ?? null, a.q ?? null],
-  );
-  // 발송했지만 출하 가능일이 이미 지난 견적 — 그대로는 발주할 수 없음 (새 출하일로 다시 보내야 함)
-  for (const r of rows) {
-    // 작성 중·승인된 견적도 포함 — 계산 후 오래 두어 출하일이 지난 초안은 승인·발송이 막힌다 (다시 계산 필요)
-    r.ship_passed = !r.order_id && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(r.quote_status as string) && shipDatePassed(r.ship_date as string | null, qx.today);
-    // 발송한 견적의 유효기간 남은 날 (회신 확인 연락 우선순위) — 서버의 한국 날짜 기준
-    r.valid_left = r.quote_status === "SENT" && r.valid_until ? daysBetween(qx.today, r.valid_until as string) : null;
-  }
-  // 마진율(원가 필요)은 대표만 — 서버 계산으로 덧붙인다. 영업은 판매가 기준 '마진 등급'만
-  if (costOk(qx.actor.role)) {
-    const ids = rows.map((r) => r.quote_id).filter(Boolean) as string[];
-    const m = new Map((await qx.tx.query<{ quote_id: string; est_margin_rate: number }>(`select quote_id, est_margin_rate from quote_costings where quote_id = any($1)`, [ids])).map((x) => [x.quote_id, x.est_margin_rate]));
-    return rows.map((r) => ({ ...r, est_margin_rate: m.get(r.quote_id as string) ?? null }));
-  }
-  return rows.map((r) => (priceOk ? r : { ...r, supply_amount: null, margin_grade: null }));
+  // 최근 300건 배열 (외부 연동·시험용) — 화면은 건수·더 보기가 있는 rfq.page
+  return rfqRows(qx, { statuses: a.status ? [a.status] : null, q: a.q, limit: 300 });
 });
 
 export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
@@ -126,11 +101,30 @@ export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "o
   const [rfqs, orders, activities, inquiries, accounts, invoices] = await Promise.all([
     qx.tx.query(`select r.id, r.case_no, r.status, r.site_name, r.created_at, lq.status as quote_status, lq.supply_amount, qc.verdict, ${marginGradeSql("lq.supply_amount", "qc")} as margin_grade from rfqs r left join lateral (select * from quotes q where q.rfq_id = r.id order by revision desc limit 1) lq on true left join quote_costings qc on qc.quote_id = lq.id where r.customer_id = $1 order by r.created_at desc limit 100`, [a.customerId]),
     qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.supply_amount, o.promised_date, o.planned_ship_date, o.confirmed_at, ${marginGradeSql("o.supply_amount", "qc")} as margin_grade from orders o join quote_costings qc on qc.quote_id = o.quote_id where o.customer_id = $1 order by o.confirmed_at desc limit 100`, [a.customerId]),
-    qx.tx.query(`select a.id, a.kind, a.summary, a.due_on, a.done_at, a.case_no, a.created_at, a.version, m.name as owner_name from crm_activities a left join members m on m.id = a.owner_member_id where a.customer_id = $1 order by a.created_at desc limit 100`, [a.customerId]),
-    qx.tx.query(`select id, subject, status, case_no, created_at, updated_at from inquiries where customer_id = $1 order by updated_at desc limit 50`, [a.customerId]),
+    qx.tx.query(`select a.id, a.kind, a.summary, a.due_on, a.done_at, a.case_no, a.created_at, a.version, m.name as owner_name from crm_activities a left join members m on m.id = a.owner_member_id where a.customer_id = $1 order by (a.done_at is null) desc, a.created_at desc limit 100`, [a.customerId]),
+    qx.tx.query(`select id, subject, status, case_no, created_at, updated_at from inquiries where customer_id = $1 order by (status = 'OPEN') desc, updated_at desc limit 50`, [a.customerId]),
     qx.tx.query(`select id, email, name, title, active, last_login_at, version, must_change_password from members where customer_id = $1 order by created_at`, [a.customerId]),
-    qx.tx.query(`select i.id, i.invoice_no, i.issued_on, i.due_on, i.total, i.status, (i.total - coalesce((select sum(p.amount) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE'),0))::int as outstanding from invoices i where i.customer_id = $1 order by i.issued_on desc limit 50`, [a.customerId]),
+    qx.tx.query(`select i.id, i.invoice_no, i.issued_on, i.due_on, i.total, i.status, ${outstandingOf()} as outstanding from invoices i where i.customer_id = $1 order by (case when i.status in ('ISSUED','PARTIALLY_PAID') then 0 else 1 end), i.issued_on desc limit 50`, [a.customerId]),
   ]);
+  // 합계·건수는 목록(최근 50~100건)이 아니라 전체 기록으로
+  const totals = (
+    await qx.tx.query<Record<string, number>>(
+      `select (select count(*)::int from rfqs where customer_id = $1) as rfqs,
+         (select count(*)::int from rfqs r where r.customer_id = $1 and exists (select 1 from quotes q where q.rfq_id = r.id and q.sent_at is not null)) as sent,
+         (select count(*)::int from rfqs where customer_id = $1 and status = 'CONVERTED') as won,
+         (select count(*)::int from orders where customer_id = $1) as orders,
+         (select count(*)::int from orders where customer_id = $1 and status <> 'CANCELLED') as "activeOrders",
+         (select coalesce(sum(supply_amount),0)::float from orders where customer_id = $1 and status <> 'CANCELLED') as revenue,
+         (select count(*)::int from crm_activities where customer_id = $1) as activities,
+         (select count(*)::int from crm_activities where customer_id = $1 and done_at is null) as "openActivities",
+         (select count(*)::int from inquiries where customer_id = $1) as inquiries,
+         (select count(*)::int from inquiries where customer_id = $1 and status = 'OPEN') as "openInquiries",
+         (select count(*)::int from invoices where customer_id = $1) as invoices,
+         (select coalesce(sum(${outstandingOf()}),0)::float from invoices i where i.customer_id = $1 and i.status in ('ISSUED','PARTIALLY_PAID')) as receivable`,
+      [a.customerId],
+    )
+  )[0];
+  const settled = costOk(qx.actor.role) ? (await qx.tx.query<{ n: number; revenue: number; cost: number }>(`select count(*)::int as n, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(oc.actual_cost),0)::float as cost from orders o join order_closeouts oc on oc.order_id = o.id where o.customer_id = $1`, [a.customerId]))[0] : null;
   const reorder = (await reorderSignals(qx.tx, qx.today)).find((s) => s.customerId === a.customerId) ?? null;
   // 주문별 예상·실제 원가(마진)는 대표만
   let ordersOut = orders as Record<string, unknown>[];
@@ -138,17 +132,27 @@ export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "o
     const m = new Map((await qx.tx.query<{ id: string; est_cost: number; est_margin_rate: number; actual_cost: number | null }>(`select o.id, qc.est_cost, qc.est_margin_rate, oc.actual_cost from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.customer_id = $1`, [a.customerId])).map((x) => [x.id, x]));
     ordersOut = ordersOut.map((o) => ({ ...o, est_cost: m.get(o.id as string)?.est_cost ?? null, est_margin_rate: m.get(o.id as string)?.est_margin_rate ?? null, actual_cost: m.get(o.id as string)?.actual_cost ?? null }));
   }
-  return { customer: c, rfqs, orders: ordersOut, activities, inquiries, accounts, invoices, reorder, canCost: costOk(qx.actor.role), gradeLabels: MARGIN_GRADE_LABEL };
+  return { customer: c, rfqs, orders: ordersOut, activities, inquiries, accounts, invoices, totals, settled, reorder, canCost: costOk(qx.actor.role), gradeLabels: MARGIN_GRADE_LABEL };
 });
 
 // 원가·수익성은 대표 전용 (원가 정산·보정·원가 설정 버전)
-export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], args: v.obj({}) }).run(async (qx) => {
-  const orders = await qx.tx.query(
-    `select o.id, o.case_no, o.status, o.supply_amount, o.confirmed_at, o.data_class, c.name as customer_name, c.segment, qc.est_cost, qc.est_margin_rate, qc.verdict, q.basis, oc.actual_cost, oc.est as est_detail, oc.actual as actual_detail, oc.variance
-     from orders o join customers c on c.id = o.customer_id join quotes q on q.id = o.quote_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' order by o.confirmed_at desc limit 300`,
+export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], args: v.obj({ ...PAGE_ARGS }) }).run(async (qx, a) => {
+  const list = await closeoutRows(qx, a);
+  // 요약·업종별은 목록에 보이는 주문이 아니라 전체 주문으로
+  const summary = (
+    await qx.tx.query<{ closed: number; open: number; revenue: number; est: number; actual: number; ratio: number | null }>(
+      `select count(oc.order_id)::int as closed, count(*) filter (where oc.order_id is null)::int as open,
+         coalesce(sum(o.supply_amount) filter (where oc.order_id is not null),0)::float as revenue, coalesce(sum(qc.est_cost) filter (where oc.order_id is not null),0)::float as est, coalesce(sum(oc.actual_cost),0)::float as actual,
+         avg(oc.actual_cost::float / greatest(1, qc.est_cost)) as ratio
+       from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED'`,
+    )
+  )[0];
+  const segments = await qx.tx.query<{ segment: string; revenue: number; cost: number }>(
+    `select c.segment, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(coalesce(oc.actual_cost, qc.est_cost)),0)::float as cost
+     from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' group by c.segment order by min(o.confirmed_at)`,
   );
   const proposals = await qx.tx.query(`select * from calibration_proposals order by created_at desc limit 20`);
   const costVersions = await qx.tx.query(`select version_no, source, active, note, created_at from cost_params order by version_no desc`);
   const configVersions = await qx.tx.query(`select version_no, status, active, note, created_at from factory_configs order by version_no desc`);
-  return { orders, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
+  return { orders: list.rows, total: list.total, summary: { ...summary, ratio: summary.ratio == null ? null : Number(summary.ratio) }, segments, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
 });

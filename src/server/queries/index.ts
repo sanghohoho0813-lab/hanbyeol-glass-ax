@@ -12,13 +12,14 @@ import * as ai from "./ai";
 import * as docs from "./docs";
 import * as search from "./search";
 import * as notify from "./notify";
+import * as lists from "./lists";
 
 function isQuery(x: unknown): x is QueryDef {
   return !!x && typeof x === "object" && "name" in x && "roles" in x && "run" in x && "args" in x;
 }
 
 export const QUERIES: Record<string, QueryDef> = {};
-for (const m of [sales, production, ops, evidence, portal, importer, files, close, ai, docs, search, notify])
+for (const m of [sales, production, ops, evidence, portal, importer, files, close, ai, docs, search, notify, lists])
   for (const q of Object.values(m)) {
     if (!isQuery(q)) continue;
     if (QUERIES[q.name]) throw new Error(`중복 조회 이름: ${q.name}`);

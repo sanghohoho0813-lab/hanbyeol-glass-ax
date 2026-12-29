@@ -2,6 +2,7 @@
 /** 원가·수익성 — 주문별 예상 vs 실제 원가 정산 · 업종별 마진 · 원가 보정 제안(대표 승인) · 설정 버전 이력 */
 import Link from "next/link";
 import { useMemo } from "react";
+import { ListSearch, MoreRow, useListArgs, type ListArgs } from "@/components/lists";
 import { RefreshCw } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
@@ -12,7 +13,11 @@ import { CmdButton, ReasonButton } from "@/components/actions";
 import { Badge, Empty, Notice, PageHead, Stat, cx } from "@/components/ui/ui";
 
 interface PD {
-  orders: { id: string; case_no: string; status: string; supply_amount: number; confirmed_at: string; data_class: string; customer_name: string; segment: string; est_cost: number; est_margin_rate: number; verdict: string; basis: string; actual_cost: number | null; est_detail: Record<string, number> | null; actual_detail: (Record<string, number> & { missing?: string[] }) | null; variance: Record<string, number> | null }[];
+  orders: { id: string; case_no: string; status: string; supply_amount: number; confirmed_at: string; data_class: string; customer_name: string; segment: string; est_cost: number; est_margin_rate: number; verdict: string; basis: string; actual_cost: number | null; missing: number }[];
+  /** 전체 주문 기준 (목록에 보이는 주문이 아니라) */
+  total: number;
+  summary: { closed: number; open: number; revenue: number; est: number; actual: number; ratio: number | null };
+  segments: { segment: string; revenue: number; cost: number }[];
   proposals: { id: string; factor: string; sample_n: number; ratio_mean: number; ratio_sd: number; current_value: number; proposed_value: number; status: string; applied_version: number | null; created_at: string; decided_at: string | null }[];
   costVersions: { version_no: number; source: string; active: boolean; note: string; created_at: string }[];
   configVersions: { version_no: number; status: string; active: boolean; note: string; created_at: string }[];
@@ -22,51 +27,40 @@ const SEG: Record<string, string> = { WINDOW: "창호업체", CONSTRUCTION: "건
 const FACTOR: Record<string, string> = { materialContingencyRate: "원판 예비율 (재료 예상 대비 실제)", breakageRate: "파손 예비율" };
 
 export default function ProfitPage() {
-  const q = useQuery<PD>("profit.overview", {});
+  const list = useListArgs();
+  const q = useQuery<PD>("profit.overview", list.args, { keep: true });
   const { me } = useSession();
   return (
     <div>
       <PageHead title="원가·수익성" sub="견적 때 예상한 원가와 실제 사용한 원판·공정·재작업·운송비를 주문별로 비교합니다. 차이가 쌓이면 원가 설정 보정을 제안하고, 대표가 승인해야 적용됩니다." />
       <Q q={q} rows={8}>
-        {(d) => <Body d={d} isCeo={me?.role === "ceo"} />}
+        {(d) => <Body d={d} isCeo={me?.role === "ceo"} list={list} busy={q.refreshing} />}
       </Q>
     </div>
   );
 }
 
-function Body({ d, isCeo }: { d: PD; isCeo: boolean }) {
-  const closed = d.orders.filter((o) => o.actual_cost !== null);
+function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs; busy: boolean }) {
   const s = useMemo(() => {
-    const rev = closed.reduce((t, o) => t + o.supply_amount, 0);
-    const est = closed.reduce((t, o) => t + o.est_cost, 0);
-    const act = closed.reduce((t, o) => t + (o.actual_cost ?? 0), 0);
-    const ratios = closed.map((o) => (o.actual_cost ?? 0) / Math.max(1, o.est_cost));
-    return { rev, est, act, estMargin: rev ? (rev - est) / rev : null, actMargin: rev ? (rev - act) / rev : null, mean: ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length - 1 : null };
-  }, [closed]);
-  const bySeg = useMemo(() => {
-    const m = new Map<string, { rev: number; cost: number }>();
-    for (const o of d.orders) {
-      const g = m.get(o.segment) ?? { rev: 0, cost: 0 };
-      g.rev += o.supply_amount;
-      g.cost += o.actual_cost ?? o.est_cost;
-      m.set(o.segment, g);
-    }
-    return [...m.entries()].map(([k, g]) => ({ label: SEG[k] ?? k, value: Math.round((g.rev ? (g.rev - g.cost) / g.rev : 0) * 1000) / 10, sub: man(g.rev) }));
-  }, [d.orders]);
+    const { revenue: rev, est, actual: act, ratio } = d.summary;
+    return { rev, estMargin: rev ? (rev - est) / rev : null, actMargin: rev ? (rev - act) / rev : null, mean: ratio === null ? null : ratio - 1 };
+  }, [d.summary]);
+  const bySeg = useMemo(() => d.segments.map((g) => ({ label: SEG[g.segment] ?? g.segment, value: Math.round((g.revenue ? (g.revenue - g.cost) / g.revenue : 0) * 1000) / 10, sub: man(g.revenue) })), [d.segments]);
   const cls = d.orders[0]?.data_class;
   return (
     <div className="space-y-5">
       {cls === "DEMO" && <Notice tone="warn" title="데모 데이터">아래 원가·마진은 가상 시나리오 결과입니다. 실제 한별강화의 원가가 아닙니다.</Notice>}
       <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
-        <Stat label="원가 정산 완료 주문" value={closed.length} sub={`진행 중 ${d.orders.length - closed.length}건`} />
+        <Stat label="원가 정산 완료 주문" value={d.summary.closed.toLocaleString()} sub={`진행 중 ${d.summary.open.toLocaleString()}건`} />
         <Stat label="정산 주문 매출" value={man(s.rev)} />
         <Stat label="예상 마진 → 실제 마진" value={`${pct(s.estMargin)} → ${pct(s.actMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
         <Stat label="실제−예상 원가 차이율 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
       </div>
-      <Section primary title="주문별 원가 정산" sub="실제 = 소비된 원판 LOT 단가 · 실제 실적 수량 · 완료된 강화로 · 재작업 비용 · 기록된 운송비" tour="profit-closeout" testid="closeout-table">
+      <Section primary title="주문별 원가 정산" sub="실제 = 소비된 원판 LOT 단가 · 실제 실적 수량 · 완료된 강화로 · 재작업 비용 · 기록된 운송비" tour="profit-closeout" testid="closeout-table" right={<ListSearch list={list} placeholder="사건번호·거래처" busy={busy} />}>
         {d.orders.length === 0 ? (
-          <Empty title="주문이 없습니다." />
+          <Empty title={list.q ? `‘${list.q}’에 맞는 주문이 없습니다.` : "주문이 없습니다."} />
         ) : (
+          <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
             <table className="tbl min-w-[860px]">
               <thead>
@@ -105,13 +99,15 @@ function Body({ d, isCeo }: { d: PD; isCeo: boolean }) {
                       <td className="num text-right">
                         {pct(o.est_margin_rate)} → <b className={cx(am !== null && am < 0.08 && "text-bad")}>{pct(am)}</b>
                       </td>
-                      <td className="text-[0.74rem] text-warn">{o.actual_detail?.missing?.length ? `${o.actual_detail.missing.length}건` : ""}</td>
+                      <td className="text-[0.74rem] text-warn">{o.missing ? `${o.missing}건` : ""}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          <MoreRow shown={d.orders.length} total={d.total} onMore={list.more} busy={busy} className="-mx-5" flush />
+          </>
         )}
       </Section>
       <div className="grid gap-5 @4xl/main:grid-cols-2">

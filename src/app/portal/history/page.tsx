@@ -6,7 +6,7 @@
  * - 완료 주문은 '같은 품목 다시 요청'(확인 후 새 견적 요청 · 서버 재주문 명령)
  * 원가·마진·다른 거래처 정보는 서버 응답에 없다 (거래처 DB 역할·행 보안).
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
@@ -17,6 +17,7 @@ import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
+import { MoreRow, PAGE } from "@/components/lists";
 import { Badge, Card, Empty, Tabs } from "@/components/ui/ui";
 
 interface Order {
@@ -49,6 +50,8 @@ interface Rfq {
   expired: boolean;
 }
 interface H {
+  /** 전체 건수 — 완료된 거래는 최근 것부터 나눠서 온다 */
+  counts: { open: number; done: number };
   orders: Order[];
   rfqs: Rfq[];
   today: string;
@@ -60,7 +63,8 @@ type Tab = "open" | "done" | "all";
 const orderDone = (o: Order) => o.status === "CLOSED" || o.status === "SHIPPED";
 
 export default function PortalHistoryPage() {
-  const q = useQuery<H>("portal.history", {});
+  const [limit, setLimit] = useState(PAGE);
+  const q = useQuery<H>("portal.history", { limit }, { keep: true });
   // 탭은 주소에 (?tab=done) — 상세에서 '돌아가기'로 와도 보던 탭 그대로
   const sp = useSearchParams();
   const router = useRouter();
@@ -79,13 +83,13 @@ export default function PortalHistoryPage() {
       <h1 className="mb-1 text-[1.5rem] font-extrabold tracking-tight">거래 내역</h1>
       <p className="mb-4 text-[0.84rem] text-ink-3">보낸 견적 요청과 발주한 주문을 한곳에서 봅니다. 견적이 도착한 요청이 맨 위에 있습니다.</p>
       <Q q={q} rows={6}>
-        {(d) => <HistoryBody d={d} tab={tab} setTab={setTab} />}
+        {(d) => <HistoryBody d={d} tab={tab} setTab={setTab} limit={limit} more={() => setLimit((n) => Math.min(1000, n + PAGE * 2))} busy={q.refreshing} />}
       </Q>
     </div>
   );
 }
 
-function HistoryBody({ d, tab, setTab }: { d: H; tab: Tab; setTab: (t: Tab) => void }) {
+function HistoryBody({ d, tab, setTab, limit, more, busy }: { d: H; tab: Tab; setTab: (t: Tab) => void; limit: number; more: () => void; busy: boolean }) {
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [
       ...d.rfqs.map((r): Row => ({ kind: "rfq", at: r.created_at, done: !r.open, rank: r.toDecide ? 0 : r.open ? 1 : 3, r })),
@@ -95,17 +99,18 @@ function HistoryBody({ d, tab, setTab }: { d: H; tab: Tab; setTab: (t: Tab) => v
     return out.sort((a, b) => a.rank - b.rank || (a.at < b.at ? 1 : -1));
   }, [d]);
   const open = rows.filter((r) => !r.done);
-  const done = rows.filter((r) => r.done);
-  const list = tab === "open" ? open : tab === "done" ? done : rows;
+  // 요청·주문을 각각 최근 limit건씩 받으므로, 합친 목록도 limit건까지만 (그 뒤는 한쪽이 빠져 있을 수 있다)
+  const done = rows.filter((r) => r.done).slice(0, limit);
+  const list = tab === "open" ? open : tab === "done" ? done : [...open, ...done];
   return (
     <>
       <Tabs
         value={tab}
         onChange={setTab}
         items={[
-          { id: "open", label: "진행 중", count: open.length },
-          { id: "done", label: "완료", count: done.length },
-          { id: "all", label: "전체", count: rows.length },
+          { id: "open", label: "진행 중", count: d.counts.open },
+          { id: "done", label: "완료", count: d.counts.done },
+          { id: "all", label: "전체", count: d.counts.open + d.counts.done },
         ]}
         className="mb-4"
       />
@@ -118,6 +123,7 @@ function HistoryBody({ d, tab, setTab }: { d: H; tab: Tab; setTab: (t: Tab) => v
           {list.map((row) => (row.kind === "rfq" ? <RfqRow key={`r-${row.r.id}`} r={row.r} today={d.today} /> : <OrderRow key={`o-${row.o.id}`} o={row.o} />))}
         </ul>
       )}
+      {tab !== "open" && <MoreRow shown={list.length} total={tab === "done" ? d.counts.done : d.counts.open + d.counts.done} onMore={more} busy={busy} flush className="mt-2" />}
     </>
   );
 }

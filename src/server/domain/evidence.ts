@@ -17,6 +17,7 @@ import { CALIBRATION_FACTOR_LABEL } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
+import { billedShipment } from "./billing";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
 
@@ -438,7 +439,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         out.push({ kind: "QUOTE_FOLLOWUP", targetType: "customer", targetId: q.customer_id, caseNo: q.case_no, title: `${q.customer} 견적 회신 확인 (${q.case_no})`, reason: `발송 ${days}일째 미회신 · ${q.supply.toLocaleString()}원 · 유효 ${q.valid_until}`, expectedEffect: "미회신 견적 회수 → 수주 전환율(KPI-2) 개선", route: `/ax/customers/${q.customer_id}`, verifyEvent: "CRM_ACTIVITY_LOGGED|QUOTE_ACCEPTED|ORDER_CONFIRMED|QUOTE_REJECTED", score: q.supply / 1500 + days * 30 });
       }
       const ship = await tx.query<{ order_id: string; case_no: string; customer: string; total: number }>(
-        `select distinct o.id as order_id, o.case_no, c.name as customer, o.supply_amount as total from shipments s join orders o on o.id = s.order_id join customers c on c.id = o.customer_id where s.status in ('DISPATCHED','DELIVERED') and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') limit 10`,
+        `select distinct o.id as order_id, o.case_no, c.name as customer, o.supply_amount as total from shipments s join orders o on o.id = s.order_id join customers c on c.id = o.customer_id where s.status in ('DISPATCHED','DELIVERED') and not ${billedShipment()} order by o.supply_amount desc, o.id limit 10`,
       );
       for (const s of ship) out.push({ kind: "INVOICE_MISSING", targetType: "order", targetId: s.order_id, caseNo: s.case_no, title: `${s.case_no} 출하분 청구서 발행`, reason: `${s.customer} 출하 완료 · 청구 미발행`, expectedEffect: "매출채권 확정 → 현금흐름", route: `/ax/finance?order=${s.order_id}`, verifyEvent: "INVOICE_ISSUED", score: s.total / 1200 });
       const reorders = await reorderSignals(tx, today);
@@ -462,7 +463,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
     if (role === "production")
       for (const o of unplanned) out.push({ kind: "PLAN_NEEDED", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 생산계획 수립`, reason: `약속 출하일 ${o.promised_date ?? "-"} · ${o.customer}`, expectedEffect: "원판 배치·통합 생산으로 원가 절감 (KPI-1)", route: `/ax/production?select=${o.id}`, verifyEvent: "PLAN_BUILT", score: 1500 - (o.promised_date ? calendarDaysBetween(today, o.promised_date) * 40 : 0) });
     const late = await tx.query<{ id: string; case_no: string; customer: string; promised_date: string; planned_ship_date: string; supply: number }>(
-      `select o.id, o.case_no, c.name as customer, o.promised_date, o.planned_ship_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') and o.planned_ship_date is not null and o.promised_date is not null and o.planned_ship_date > o.promised_date limit 10`,
+      `select o.id, o.case_no, c.name as customer, o.promised_date, o.planned_ship_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') and o.planned_ship_date is not null and o.promised_date is not null and o.planned_ship_date > o.promised_date order by o.promised_date, o.id limit 10`,
     );
     for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 계획 출하 ${o.planned_ship_date} · ${o.customer}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
     if (role === "production") {

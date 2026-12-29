@@ -65,7 +65,8 @@ async function fetchQuery(key: string, name: string, args: unknown) {
   return p;
 }
 
-export function useQuery<T>(name: string | null, args: unknown = {}, opts: { poll?: number } = {}) {
+/** keep: 검색어·'더 보기'처럼 조건만 바뀔 때, 새 결과가 올 때까지 앞 결과를 그대로 보여 준다 (빈 화면으로 깜빡이지 않게 · 미리보기 거래처가 바뀌면 버린다) */
+export function useQuery<T>(name: string | null, args: unknown = {}, opts: { poll?: number; keep?: boolean } = {}) {
   channel();
   // 미리보기 대상도 구독한다 — 대상이 바뀐 순간 조회 결과가 아직 없으면(값이 그대로 '없음') 다시 그려지지 않아 옛 주소로 계속 기다리던 결함 방지
   const target = useSyncExternalStore(
@@ -106,7 +107,11 @@ export function useQuery<T>(name: string | null, args: unknown = {}, opts: { pol
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const refetch = useCallback(() => (name ? fetchQuery(key, name, args) : Promise.resolve()), [key, name, args]);
-  return { data: entry?.data as T | undefined, error: entry?.error, loading: !entry || (entry.loading && entry.data === undefined), refreshing: !!entry?.loading, at: entry?.at ?? 0, refetch };
+  const scope = `${target ?? ""}|${name ?? ""}`;
+  const [last, setLast] = useState<{ scope: string; data: unknown } | null>(null);
+  if (opts.keep && entry?.data !== undefined && last?.data !== entry.data) setLast({ scope, data: entry.data });
+  const kept = opts.keep && entry?.data === undefined && !entry?.error && last?.scope === scope ? last.data : undefined;
+  return { data: (entry?.data ?? kept) as T | undefined, error: entry?.error, loading: kept === undefined && (!entry || (entry.loading && entry.data === undefined)), refreshing: !!entry?.loading || kept !== undefined, at: entry?.at ?? 0, refetch };
 }
 
 export interface CommandOpts {

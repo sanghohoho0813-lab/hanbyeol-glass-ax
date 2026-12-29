@@ -14,6 +14,7 @@ import { lineViolations } from "@/lib/engine/lineQty";
 import { query } from "../kernel";
 import { elevated } from "../context";
 import { lineQtyOf, type OrderLineRow } from "../domain/common";
+import { billedShipment } from "../domain/billing";
 import { costOk } from "./redact";
 
 export interface CloseCheck {
@@ -69,8 +70,8 @@ export const closeCheck = query({ name: "close.check", roles: ["ceo", "office"],
   const overpaid = await n(`select count(*)::int as n from invoices i where i.status <> 'VOID' and (select coalesce(sum(p.amount),0) from payments p where p.invoice_id = i.id and p.status = 'ACTIVE') > i.total`);
   checks.push({ key: "OVERPAID", label: "청구액보다 많이 입금된 청구서 없음", ok: overpaid === 0, count: overpaid, detail: overpaid ? `${overpaid}건 — 입금 정정 필요` : "없음", route: "/ax/finance" });
   const unbilled = await tx.query<{ shipment_no: string; case_no: string }>(
-    // 주문 단위로 청구한 경우(출하 지정 없는 청구서)는 그 주문의 출하를 모두 청구한 것으로 본다
-    `select s.shipment_no, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('DISPATCHED','DELIVERED') and s.dispatched_at < $1 and not exists (select 1 from invoices i where i.shipment_id = s.id and i.status <> 'VOID') and not exists (select 1 from invoices i2 where i2.order_id = s.order_id and i2.shipment_id is null and i2.status <> 'VOID') order by s.dispatched_at`,
+    // 주문 단위 청구(출하 지정 없는 청구서)도 금액이 출하분을 덮으면 청구된 것으로 본다 (domain/billing)
+    `select s.shipment_no, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('DISPATCHED','DELIVERED') and s.dispatched_at < $1 and not ${billedShipment()} order by s.dispatched_at`,
     [at(next)],
   );
   checks.push({ key: "UNBILLED", label: "출하했는데 청구하지 않은 건 없음", ok: unbilled.length === 0, count: unbilled.length, detail: unbilled.length ? unbilled.slice(0, 6).map((u) => `${u.shipment_no}(${u.case_no})`).join(", ") : "없음", route: "/ax/finance" });
@@ -93,11 +94,19 @@ export const closeCheck = query({ name: "close.check", roles: ["ceo", "office"],
     const results = await tx.query<{ order_id: string; stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select order_id, stage, lines from production_results where order_id = any($1) and status = 'ACTIVE'`, [ids]);
     // 검사 기록은 영업 역할 DB 권한 밖 → 수량 대조만 서버가
     const insps = await elevated(tx, () => tx.query<{ order_id: string; lines: { orderLineId: string; passed: number; failed: number }[] }>(`select order_id, lines from inspections where order_id = any($1) and status = 'ACTIVE'`, [ids]));
+    const group = <T extends { order_id: string }>(rows: T[]) => {
+      const m = new Map<string, T[]>();
+      for (const r of rows) m.set(r.order_id, [...(m.get(r.order_id) ?? []), r]);
+      return m;
+    };
+    const byRes = group(results);
+    const byInsp = group(insps);
+    const caseOf = new Map(orders.map((o) => [o.id, o.case_no]));
     for (const l of lines) {
-      const q = lineQtyOf(l, results.filter((r) => r.order_id === l.order_id), insps.filter((r) => r.order_id === l.order_id), l.shipped_qty);
+      const q = lineQtyOf(l, byRes.get(l.order_id) ?? [], byInsp.get(l.order_id) ?? [], l.shipped_qty);
       const v = lineViolations(q);
       const stored = l.cut_qty === q.cutUnits && l.passed_qty === q.passed;
-      if (v.length || !stored) bad.push(`${orders.find((o) => o.id === l.order_id)?.case_no} ${l.line_no}번: ${v[0] ?? "저장 수량과 기록 불일치"}`);
+      if (v.length || !stored) bad.push(`${caseOf.get(l.order_id)} ${l.line_no}번: ${v[0] ?? "저장 수량과 기록 불일치"}`);
     }
   }
   checks.push({ key: "LINE_QTY", label: "주문 수량 정합성 (재단·강화·접합·검사·출하)", ok: bad.length === 0, count: bad.length, detail: bad.length ? bad.slice(0, 5).join(" · ") : `${orders.length}건 확인`, route: "/ax/production" });

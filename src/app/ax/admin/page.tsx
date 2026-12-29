@@ -7,7 +7,7 @@ import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { ROLE_LABEL, type Role } from "@/lib/shared/roles";
 import { dt, todayStr } from "@/lib/client/format";
-import { downloadCsv } from "@/lib/client/csv";
+import { downloadCsv, fetchAllRows, type ExportKind } from "@/lib/client/csv";
 import { Q, Section } from "@/components/common";
 import { CmdButton } from "@/components/actions";
 import { CreateMemberButton, ResetPasswordButton } from "@/components/forms/AccountForms";
@@ -254,12 +254,17 @@ function Exports() {
   const biz = me?.role === "ceo" || me?.role === "office";
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<Error | null>(null);
-  async function exp(name: string, query: string, cols: [string, string][], pick?: (d: unknown) => Record<string, unknown>[]) {
+  const ceo = me?.role === "ceo";
+  async function exp(name: string, query: string | { all: ExportKind }, cols: [string, string][], pick?: (d: unknown) => Record<string, unknown>[]) {
     setErr(null);
     setBusy(name);
     try {
-      const r = await call<{ data: unknown }>("/api/query", { json: { name: query, args: {} } });
-      const rows = pick ? pick(r.data) : (r.data as Record<string, unknown>[]);
+      let rows: Record<string, unknown>[];
+      if (typeof query === "object") rows = await fetchAllRows(query.all);
+      else {
+        const r = await call<{ data: unknown }>("/api/query", { json: { name: query, args: {} } });
+        rows = pick ? pick(r.data) : (r.data as Record<string, unknown>[]);
+      }
       downloadCsv(`${name}-${todayStr()}`, rows, cols);
     } catch (e) {
       setErr(e as Error);
@@ -268,9 +273,9 @@ function Exports() {
     }
   }
   return (
-    <Section title="데이터 내보내기 (CSV)" sub="엑셀에서 바로 열 수 있습니다 (한글 깨짐 방지). 역할 권한으로 서버가 내려준 값만 담깁니다.">
+    <Section title="데이터 내보내기 (CSV)" sub="엑셀에서 바로 열 수 있습니다 (한글 깨짐 방지). 화면에 보이는 만큼이 아니라 전체를 담고, 역할 권한으로 서버가 내려준 값만 들어갑니다.">
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "quotes"} onClick={() => exp("quotes", "rfq.list", [["case_no", "사건번호"], ["customer_name", "거래처"], ["site_name", "현장"], ["channel", "접수 경로"], ["created_at", "접수 시각"], ["status", "요청 상태"], ["quote_status", "견적 상태"], ["verdict", "판정"], ["supply_amount", "공급가"], ["est_margin_rate", "예상 마진율"], ["ship_date", "출하 가능일"], ["order_status", "주문 상태"]])}>
+        <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "quotes"} onClick={() => exp("quotes", { all: "quotes" }, [["case_no", "사건번호"], ["customer_name", "거래처"], ["site_name", "현장"], ["channel", "접수 경로"], ["created_at", "접수 시각"], ["status", "요청 상태"], ["quote_status", "견적 상태"], ["verdict", "판정"], ["supply_amount", "공급가"], ["est_margin_rate", "예상 마진율"], ["ship_date", "출하 가능일"], ["order_status", "주문 상태"]])}>
           견적·수주 목록
         </Button>
         {biz && (
@@ -278,12 +283,22 @@ function Exports() {
             거래처 목록
           </Button>
         )}
-        {biz && (
-          <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "closeouts"} onClick={() => exp("closeouts", "profit.overview", [["case_no", "사건번호"], ["customer_name", "거래처"], ["status", "상태"], ["supply_amount", "공급가"], ["est_cost", "예상 원가"], ["actual_cost", "실제 원가"], ["est_margin_rate", "예상 마진율"], ["basis", "원가 기준"], ["data_class", "데이터 분류"]], (d) => (d as { orders: Record<string, unknown>[] }).orders)}>
+        {ceo && (
+          <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "closeouts"} onClick={() => exp("closeouts", { all: "closeouts" }, [["case_no", "사건번호"], ["customer_name", "거래처"], ["status", "상태"], ["supply_amount", "공급가"], ["est_cost", "예상 원가"], ["actual_cost", "실제 원가"], ["est_margin_rate", "예상 마진율"], ["basis", "원가 기준"], ["data_class", "데이터 분류"]])}>
             원가 정산
           </Button>
         )}
-        <Button variant="secondary" icon={<Download size={16} />} busy={busy === "proofs"} onClick={() => exp("proof-events", "evidence.overview", [["event_type", "유형"], ["case_no", "사건번호"], ["evidence_class", "증거 분류"], ["status", "상태"], ["trigger", "Trigger"], ["decision", "Decision"], ["why", "Why"], ["human_approval", "Approval"], ["action", "Action"], ["result", "Result"], ["created_at", "기록 시각"]], (d) => (d as { proofs: Record<string, unknown>[] }).proofs)}>
+        {biz && (
+          <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "invoices"} onClick={() => exp("invoices", { all: "invoices" }, [["invoice_no", "청구 번호"], ["case_no", "사건번호"], ["customer_name", "거래처"], ["issued_on", "발행일"], ["due_on", "결제 기한"], ["supply_amount", "공급가"], ["vat", "부가세"], ["total", "합계"], ["outstanding", "미수"], ["status", "상태"]])}>
+            청구서
+          </Button>
+        )}
+        {biz && (
+          <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === "payments"} onClick={() => exp("payments", { all: "payments" }, [["paid_on", "입금일"], ["customer_name", "거래처"], ["invoice_no", "청구 번호"], ["amount", "입금액"], ["method", "결제 수단"], ["status", "상태"], ["note", "메모"]])}>
+            입금 기록
+          </Button>
+        )}
+        <Button variant="secondary" icon={<Download size={16} />} busy={busy === "proof-events"} onClick={() => exp("proof-events", { all: "proofs" }, [["event_type", "유형"], ["case_no", "사건번호"], ["evidence_class", "증거 분류"], ["status", "상태"], ["trigger", "Trigger"], ["decision", "Decision"], ["why", "Why"], ["human_approval", "Approval"], ["action", "Action"], ["result", "Result"], ["created_at", "기록 시각"]])}>
           Proof Event
         </Button>
       </div>

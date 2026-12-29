@@ -25,8 +25,9 @@ export const dbRoleOf = (role: string) => (role === "customer" ? "hb_customer" :
 
 export async function bindActor(tx: Tx, a: Pick<Actor, "companyId" | "role" | "customerId" | "memberId">) {
   await tx.query(`set local role ${dbRoleOf(a.role)}`);
+  // jit: 짧은 조회가 대부분인 업무 화면에서는 즉석 컴파일이 실행보다 오래 걸린다 (3년 치 측정: 출하·매출 1.4초 → 0.1초). 이 요청 안에서만 끈다
   await tx.query(
-    `select set_config('app.company_id', $1, true), set_config('app.role', $2, true), set_config('app.customer_id', $3, true), set_config('app.member_id', $4, true)`,
+    `select set_config('jit', 'off', true), set_config('app.company_id', $1, true), set_config('app.role', $2, true), set_config('app.customer_id', $3, true), set_config('app.member_id', $4, true)`,
     [a.companyId, a.role, a.customerId ?? "", a.memberId],
   );
 }
