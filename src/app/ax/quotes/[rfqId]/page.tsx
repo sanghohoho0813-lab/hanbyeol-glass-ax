@@ -2,6 +2,7 @@
 /** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
 import Link from "next/link";
 import type { FeeChange } from "@/lib/engine/lateFee";
+import { useGlass } from "@/lib/client/glass";
 import { useFreshOpen } from "@/lib/client/freshOpen";
 import { use, useMemo, useState } from "react";
 import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } from "lucide-react";
@@ -63,6 +64,7 @@ function LineNote({ note, processed }: { note: string; processed: boolean }) {
 }
 
 export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: string }> }) {
+  const glass = useGlass();
   const { rfqId } = use(params);
   const q = useQuery<Detail>("rfq.detail", { rfqId });
   const cfg = useQuery<Cfg>("settings.get", {});
@@ -186,7 +188,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                           {l.line_no}. {l.label || PRODUCT_LABEL[l.kind]} <span className="num font-normal text-ink-3">× {l.qty}장</span>
                         </p>
                         <p className="num text-ink-2">
-                          {l.width_mm}×{l.height_mm}mm · {l.plies.map((p) => p.materialId).join(" + ")} · {PRODUCT_LABEL[l.kind]}
+                          {l.width_mm}×{l.height_mm}mm · {l.plies.map((p) => glass.name(p.materialId)).join(" + ")} · {PRODUCT_LABEL[l.kind]}
                           {l.kind === "LAMINATED" && ` (${PROCESS_LABEL[l.plies[0]?.process]} · ${INTERLAYER_LABEL[l.interlayer ?? ""] ?? ""})`}
                         </p>
                         <p className="text-[0.76rem] text-ink-3">
@@ -443,6 +445,7 @@ function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?:
 }
 
 function AdjustButton({ d }: { d: Detail }) {
+  const glass = useGlass();
   const latest = d.quotes[0];
   const cmd = useCommand();
   const toast = useToast();
@@ -507,7 +510,7 @@ function AdjustButton({ d }: { d: Detail }) {
               <tbody>
                 {d.quoteLines.map((l) => (
                   <tr key={l.line_no}>
-                    <td className="max-w-[240px] truncate text-[0.84rem]" data-c="sub">{l.description}</td>
+                    <td className="max-w-[240px] truncate text-[0.84rem]" data-c="sub">{glass.text(l.description)}</td>
                     <td className="num text-right" data-label="수량">{l.qty}</td>
                     <td className="num text-right text-ink-3" data-label="추천 단가">{won(l.unit_price)}</td>
                     <td className="text-right" data-label="조정 단가">

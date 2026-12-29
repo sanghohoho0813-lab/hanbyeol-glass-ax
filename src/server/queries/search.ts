@@ -8,6 +8,7 @@
 import { v } from "@/lib/shared/v";
 import { choseong, isChoseong, likeOf, searchTokens } from "@/lib/shared/searchText";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, ORDER_STATUS_LABEL, PLAN_STATUS, RFQ_STATUS, SHIP_STATUS } from "@/lib/client/labels";
+import { glassNames } from "../domain/common";
 import { query, type Qx } from "../kernel";
 
 export type HitKind = "case" | "order" | "customer" | "plan" | "load" | "shipment" | "invoice" | "inquiry";
@@ -71,6 +72,7 @@ export const axSearch = query({ name: "ax.search", roles: ["ceo", "office", "pro
       where ${all(hay("o.case_no", "o.po_no", "c.name", "o.site_name"))} order by o.confirmed_at desc limit ${LIMIT}`,
     [pats],
   );
+  const glass = await glassNames(tx);
   const plans = await tx.query<{ id: string; plan_no: string; material_id: string; status: string }>(`select p.id, p.plan_no, p.material_id, p.status from cut_plans p where ${all(hay("p.plan_no", "p.material_id"))} order by p.created_at desc limit ${LIMIT}`, [pats]);
   const loads = await tx.query<{ id: string; load_no: string; cut_plan_id: string | null; status: string; thickness_mm: number }>(`select f.id, f.load_no, f.cut_plan_id, f.status, f.thickness_mm from furnace_loads f where f.cut_plan_id is not null and ${all(hay("f.load_no"))} order by f.created_at desc limit ${LIMIT}`, [pats]);
   const ships = await tx.query<{ id: string; shipment_no: string; status: string; case_no: string; order_id: string; customer: string }>(
@@ -91,7 +93,7 @@ export const axSearch = query({ name: "ax.search", roles: ["ceo", "office", "pro
     ...customers,
     ...rank(orders.map((o): SearchHit => ({ kind: "order", id: o.id, title: o.case_no, sub: join(o.customer, o.site_name, o.po_no && `발주 ${o.po_no}`), status: lab(ORDER_STATUS_LABEL, o.status), href: `/ax/orders/${o.id}` })), a.q),
     ...rank(cases.map((r): SearchHit => ({ kind: "case", id: r.id, title: r.case_no, sub: join(r.customer, r.site_name), status: lab(RFQ_STATUS, r.status), href: `/ax/quotes/${r.id}` })), a.q),
-    ...rank(plans.map((p): SearchHit => ({ kind: "plan", id: p.id, title: p.plan_no, sub: p.material_id, status: lab(PLAN_STATUS, p.status), href: `/ax/production/plans/${p.id}` })), a.q),
+    ...rank(plans.map((p): SearchHit => ({ kind: "plan", id: p.id, title: p.plan_no, sub: glass.get(p.material_id) ?? p.material_id, status: lab(PLAN_STATUS, p.status), href: `/ax/production/plans/${p.id}` })), a.q),
     ...rank(loads.map((l): SearchHit => ({ kind: "load", id: l.id, title: l.load_no, sub: `${l.thickness_mm}mm`, status: l.status === "DONE" ? "완료" : l.status === "CANCELLED" ? "취소" : "예정", href: `/ax/production/plans/${l.cut_plan_id}` })), a.q),
     ...rank(ships.map((s): SearchHit => ({ kind: "shipment", id: s.id, title: s.shipment_no, sub: join(s.customer, s.case_no), status: lab(SHIP_STATUS, s.status), href: `/ax/orders/${s.order_id}` })), a.q),
     ...rank(invoices.map((i): SearchHit => ({ kind: "invoice", id: i.id, title: i.invoice_no, sub: join(i.customer, i.case_no), status: lab(INVOICE_STATUS, i.status), href: `/ax/orders/${i.order_id}` })), a.q),

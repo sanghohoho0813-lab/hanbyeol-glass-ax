@@ -1,6 +1,7 @@
 "use client";
 /** 생산계획 — 계획 전 주문 묶기(통합 생산) · 원판·잔재 배치 계획 · 작업 지시 · 강화로 대기 · 공정 부하 · 긴급 주문 영향 미리보기 */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { SheetWait } from "@/components/inventory/SheetWait";
 import { LateFeeChange } from "@/components/LateFee";
 import type { FeeChange } from "@/lib/engine/lateFee";
@@ -113,6 +114,7 @@ function SheetNotice({ orders }: { orders: Board["orders"] }) {
 }
 
 function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
+  const glass = useGlass();
   const cmd = useCommand();
   const toast = useToast();
   const router = useRouter();
@@ -123,11 +125,11 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
     const r = await cmd.run<{ plans: { planId: string; planNo: string; materialId: string; sheets: number; baselineSheets: number; remnantsUsed: number; utilization: number; baselineUtilization: number; shortage: number }[] }>("plan.build", { orderIds: ids, useRemnants: useRem });
     if (r) {
       setSel([]);
-      toast("ok", `생산계획 ${r.plans.length}건: ${r.plans.map((p) => `${p.materialId} 원판 ${p.sheets}장(일반 방식 ${p.baselineSheets}장)`).join(", ")}`);
+      toast("ok", `생산계획 ${r.plans.length}건: ${r.plans.map((p) => `${glass.name(p.materialId)} 원판 ${p.sheets}장(일반 방식 ${p.baselineSheets}장)`).join(", ")}`);
       if (r.plans.length === 1) router.push(`/ax/production/plans/${r.plans[0].planId}`);
     }
   }
-  const matsOf = (o: Board["orders"][number]) => [...new Set(o.lines.flatMap((l) => l.spec.plies.map((p) => p.materialId)))];
+  const matsOf = (o: Board["orders"][number]) => [...new Set(o.lines.flatMap((l) => l.spec.plies.map((p) => glass.name(p.materialId))))];
   return (
     <Section primary title="계획 전 주문" sub={`재단할 조각이 남은 주문 ${pending.length}건 · 같은 재질을 함께 선택하면 한 번에 배치합니다`} tour="prod-merge" testid="plan-builder">
       {d.mergeGroups.length > 0 && (
@@ -137,7 +139,7 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
               <div className="min-w-0">
                 <p className="text-[0.88rem] font-bold">
                   <Layers size={15} className="mr-1 inline" aria-hidden />
-                  {g.materialId} 통합 생산 후보 · 주문 {g.orderIds.length}건 · {g.pieces}조각
+                  {glass.name(g.materialId)} 통합 생산 후보 · 주문 {g.orderIds.length}건 · {g.pieces}조각
                 </p>
                 <p className="truncate text-[0.74rem] text-ink-3">{g.orderIds.map((id) => d.orders.find((o) => o.id === id)?.case_no).join(", ")}</p>
               </div>
@@ -197,6 +199,7 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
 }
 
 function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
+  const glass = useGlass();
   const [tab, setTab] = useState<"open" | "cut">("open");
   const list = d.plans.filter((p) => (tab === "open" ? ["PLANNED", "RELEASED"].includes(p.status) : p.status === "CUT"));
   return (
@@ -209,7 +212,7 @@ function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
             <li key={p.id} className="rounded-2xl border border-line p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Link href={`/ax/production/plans/${p.id}`} className="font-bold hover:underline" data-testid="plan-link">
-                  {p.plan_no} <span className="font-normal text-ink-3">· {p.material_id}</span>
+                  {p.plan_no} <span className="font-normal text-ink-3">· {glass.name(p.material_id)}</span>
                 </Link>
                 <SB map={PLAN_STATUS} v={p.status} />
               </div>

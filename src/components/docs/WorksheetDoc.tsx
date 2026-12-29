@@ -3,6 +3,7 @@
  * 작업지시서 — 현장에 붙이는 종이 (재단도 + 조각표 + 공정·강화로 적재 + 완료 기록 칸)
  * 원가·판매가는 서버가 보내지 않는다. 제조조건이 가설이면 종이에도 그렇게 적는다.
  */
+import { useGlass } from "@/lib/client/glass";
 import { useMemo } from "react";
 import { useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, PROCESS_LABEL } from "@/lib/client/labels";
@@ -78,6 +79,7 @@ export function WorksheetDocView({ planId }: { planId: string }) {
 }
 
 function Sheet({ d }: { d: WD }) {
+  const glass = useGlass();
   const p = d.plan;
   const marks = useMemo(() => new Map(d.items.map((it, i) => [it.order_line_id, markOf(i)])), [d.items]);
   const colors = useRefColors(p.layout);
@@ -100,7 +102,7 @@ function Sheet({ d }: { d: WD }) {
             <th style={{ width: 70 }}>계획번호</th>
             <td className="num text-[15px] font-bold">{p.plan_no}</td>
             <th style={{ width: 56 }}>재질</th>
-            <td className="text-[15px] font-bold">{p.material_id}</td>
+            <td className="text-[15px] font-bold">{glass.name(p.material_id)}</td>
             <th style={{ width: 70 }}>원판</th>
             <td className="num">
               새 원판 <b>{p.metrics.newSheets}</b>장{p.metrics.remnantsUsed > 0 && <> · 잔재 <b>{p.metrics.remnantsUsed}</b>장</>}
@@ -139,7 +141,7 @@ function Sheet({ d }: { d: WD }) {
                   <b className="num">{it.case_no}</b> {it.customer_name}
                   {it.site_name && ` · ${it.site_name}`}
                   <span className="block text-[11px] text-[#555d66]">
-                    {it.line_no}. {it.description}
+                    {it.line_no}. {glass.text(it.description)}
                   </span>
                   {it.note && <b className="block text-[11px]">메모: {it.note}</b>}
                 </td>

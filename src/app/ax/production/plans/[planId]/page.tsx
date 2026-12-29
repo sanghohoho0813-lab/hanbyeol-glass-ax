@@ -1,6 +1,7 @@
 "use client";
 /** 재단 계획 상세 — 배치도 · 일반 방식 대비 · 포함 조각 · 강화로 적재 · 원판 재고 이동 · 재단 완료(실제 사용 원판·잔재 기록) */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { use, useState } from "react";
 import { Plus, Printer, X } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
@@ -34,6 +35,7 @@ interface PlanD {
 }
 
 export default function PlanPage({ params }: { params: Promise<{ planId: string }> }) {
+  const glass = useGlass();
   const { planId } = use(params);
   const q = useQuery<PlanD>("plan.detail", { planId });
   usePageCrumb((q.data ? `계획 ${q.data.plan.plan_no}` : null));
@@ -49,7 +51,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
         const bed = cfg.data?.config.furnace;
         // it.pieces는 완제품 장수 — 접합은 한 장에 여러 판을 자르므로 조각 수는 배치도에서 센다
         const cutOf = (ref: string) => p.layout.reduce((t, s) => t + s.placements.filter((x) => x.ref === ref).length, 0);
-        const names = new Map(d.items.map((it) => [it.order_line_id, `${it.case_no} · ${it.line_no}. ${it.description}`]));
+        const names = new Map(d.items.map((it) => [it.order_line_id, `${it.case_no} · ${it.line_no}. ${glass.text(it.description)}`]));
         const marks = new Map(d.items.map((it, i) => [it.order_line_id, markOf(i)]));
         return (
           <div>
@@ -62,7 +64,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                   <span aria-hidden>›</span> <SB map={PLAN_STATUS} v={p.status} />
                 </span>
               }
-              title={`${p.plan_no} · ${p.material_id}`}
+              title={`${p.plan_no} · ${glass.name(p.material_id)}`}
               sub={`작성 ${dt(p.created_at)}${p.released_at ? ` · 지시 ${dt(p.released_at)}` : ""}${p.cut_at ? ` · 재단 ${dt(p.cut_at)}` : ""}`}
               right={
                 <>
@@ -109,7 +111,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                       <li key={it.order_line_id} className="flex items-center justify-between gap-2 py-2">
                         <span className="min-w-0 truncate">
                           <b className="num mr-1 text-ink-2">{marks.get(it.order_line_id)}</b>
-                          <CaseNo v={it.case_no} href={`/ax/orders/${it.order_id}`} /> {it.customer_name} · {it.line_no}. {it.description}
+                          <CaseNo v={it.case_no} href={`/ax/orders/${it.order_id}`} /> {it.customer_name} · {it.line_no}. {glass.text(it.description)}
                         </span>
                         <span className="num shrink-0 text-right font-semibold">
                           {cutOf(it.order_line_id)}조각
@@ -127,7 +129,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                       {d.moves.map((mv, i) => (
                         <li key={i} className="flex justify-between gap-2">
                           <span>
-                            <Badge tone={mv.kind === "CONSUME" ? "warn" : mv.kind === "RESERVE" ? "info" : "neutral"}>{mv.kind === "CONSUME" ? "소비" : mv.kind === "RESERVE" ? "예약" : mv.kind === "RELEASE" ? "예약 해제" : mv.kind}</Badge> {mv.sku_id} {mv.lot_no && <span className="text-ink-3">LOT {mv.lot_no}</span>}
+                            <Badge tone={mv.kind === "CONSUME" ? "warn" : mv.kind === "RESERVE" ? "info" : "neutral"}>{mv.kind === "CONSUME" ? "소비" : mv.kind === "RESERVE" ? "예약" : mv.kind === "RELEASE" ? "예약 해제" : mv.kind}</Badge> {glass.sku(mv.sku_id)} {mv.lot_no && <span className="text-ink-3">LOT {mv.lot_no}</span>}
                           </span>
                           <span className="num">{mv.kind === "CONSUME" ? mv.d_on_hand : mv.d_reserved}장</span>
                         </li>
@@ -172,6 +174,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
 
 
 function CutDoneForm({ d }: { d: PlanD }) {
+  const glass = useGlass();
   const p = d.plan;
   const cmd = useCommand();
   const toast = useToast();
@@ -216,7 +219,7 @@ function CutDoneForm({ d }: { d: PlanD }) {
                 <Select className="h-10" value={x.skuId} onChange={(e) => setExtra(extra.map((y, k) => (k === i ? { ...y, skuId: e.target.value } : y)))} aria-label="원판 규격">
                   {skus.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {glass.sku(s)}
                     </option>
                   ))}
                 </Select>

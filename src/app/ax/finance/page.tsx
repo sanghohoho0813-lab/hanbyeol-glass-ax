@@ -1,6 +1,7 @@
 "use client";
 /** 출하·매출 — 출하 대기 → 출하(운송비) → 인수 → 청구 → 입금. 출하·청구·입금은 서로 다른 상태로 관리한다. */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Download, Printer, Truck } from "lucide-react";
@@ -108,6 +109,7 @@ function Ready({ d, preselect }: { d: FD; preselect: string | null }) {
 }
 
 function ShipmentModal({ order, onClose }: { order: FD["ready"][number]; onClose: () => void }) {
+  const glass = useGlass();
   const cmd = useCommand();
   const toast = useToast();
   const lines = (order.lines ?? []).filter((l) => l.passed > l.shipped);
@@ -128,7 +130,7 @@ function ShipmentModal({ order, onClose }: { order: FD["ready"][number]; onClose
         {lines.map((l) => (
           <div key={l.id} className="flex items-end justify-between gap-2 rounded-xl border border-line p-3">
             <p className="min-w-0 flex-1 text-[0.84rem] font-semibold">
-              {l.lineNo}. {l.description}
+              {l.lineNo}. {glass.text(l.description)}
               <span className="block text-[0.72rem] font-normal text-ink-3">
                 출하 가능 {l.passed - l.shipped}장 (합격 {l.passed} · 출하 {l.shipped} / 주문 {l.qty})
               </span>

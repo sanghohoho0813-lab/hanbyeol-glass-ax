@@ -1,6 +1,7 @@
 "use client";
 /** 품질·재작업 — 검사 대기 · 재작업 처리 · 불량 유형/원인 · 개선 조치 전후 비교 · 최근 검사 (정정은 주문 화면에서) */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { useFreshOpen } from "@/lib/client/freshOpen";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useState } from "react";
@@ -37,6 +38,7 @@ export default function QualityPage() {
 }
 
 function Quality() {
+  const glass = useGlass();
   const router = useRouter();
   const path = usePathname();
   const improve = useSearchParams().get("improve");
@@ -82,7 +84,7 @@ function Quality() {
                           </p>
                           <p className="text-[0.76rem] text-ink-3">{ls.map((l) => `${l.lineNo}번 ${l.ready}장`).join(" · ")}</p>
                         </div>
-                        {canAct && <InspectionButton orderId={orderId} lines={ls.map((l) => ({ id: l.orderLineId, lineNo: l.lineNo, description: l.description, hint: l.ready }))} />}
+                        {canAct && <InspectionButton orderId={orderId} lines={ls.map((l) => ({ id: l.orderLineId, lineNo: l.lineNo, description: glass.text(l.description), hint: l.ready }))} />}
                       </li>
                     ))}
                   </ul>
@@ -97,7 +99,7 @@ function Quality() {
                       <li key={r.id} className={cx("flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-2.5", ["OPEN", "IN_PROGRESS"].includes(r.status) ? "border-bad/25 bg-bad-soft/40" : "border-line")}>
                         <div className="min-w-0 text-[0.84rem]">
                           <p className="font-semibold">
-                            <CaseNo v={r.case_no} href={`/ax/orders/${r.order_id}`} /> {r.line_no}. {r.description}
+                            <CaseNo v={r.case_no} href={`/ax/orders/${r.order_id}`} /> {r.line_no}. {glass.text(r.description)}
                           </p>
                           <p className="text-[0.76rem] text-ink-2">
                             {r.qty}장 · {DEFECT_TYPE[r.defect_type] ?? r.defect_type} / 원인 {DEFECT_CAUSE[r.cause] ?? r.cause} · {REWORK_DECISION[r.decision]}

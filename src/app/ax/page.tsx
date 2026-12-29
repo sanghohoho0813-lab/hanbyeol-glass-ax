@@ -1,6 +1,7 @@
 "use client";
 /** 오늘의 업무 — 처리할 일 · 근거가 붙은 제안 · 견적 판단 대기 · 납기 위험 · 공정 부하 · 매출·기회 · KPI */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { useState } from "react";
 import { AlertTriangle, ArrowRight, Inbox, Info, Siren, Target } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
@@ -55,6 +56,7 @@ interface Dash {
 }
 
 export default function TodayPage() {
+  const glass = useGlass();
   const { me } = useSession();
   const q = useQuery<Dash>("ax.dashboard", {});
   const priceOk = me?.role !== "production";
@@ -215,7 +217,7 @@ export default function TodayPage() {
                 />
               </Section>
               <Section title="재사용 잔재" sub="재고에 있는 잔재 (재질별)">
-                <HBars items={d.remnants.map((r) => ({ label: r.materialId, value: Math.round(r.area * 10) / 10, sub: `${r.n}장` }))} unit="㎡" tone="ok" />
+                <HBars items={d.remnants.map((r) => ({ label: glass.name(r.materialId), value: Math.round(r.area * 10) / 10, sub: `${r.n}장` }))} unit="㎡" tone="ok" />
               </Section>
               <Section title="최근 30일 검사" sub="합격 / 불합격 수량">
                 <div className="flex items-end gap-6">

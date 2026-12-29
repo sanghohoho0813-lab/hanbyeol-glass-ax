@@ -15,7 +15,7 @@ import { elevated } from "../context";
 import { MARGIN_GRADE_LABEL, toSalesView } from "@/lib/engine/salesView";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { reorderSignals } from "../domain/evidence";
-import { activeConfig, activeCost, feeTerms, materials } from "../domain/common";
+import { activeConfig, activeCost, feeTerms, glassNames, materials } from "../domain/common";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -76,6 +76,13 @@ export const formOptions = query({ name: "form.options", roles: ["ceo", "office"
     customers,
     limits: cfg ? { thickness: cfg.thickness, sizeLimits: cfg.sizeLimits, holes: cfg.holes, status: cfg.status, version: cfg.version } : null,
   };
+});
+
+/** 내부 화면 공통: 재질·원판 코드 → 이름 (단가 없음) */
+export const glassNamesQuery = query({ name: "glass.names", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
+  const names = await glassNames(qx.tx);
+  const skus = await qx.tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number }>(`select id, material_id, width_mm, height_mm from sheet_skus`);
+  return { materials: Object.fromEntries(names), skus: Object.fromEntries(skus.map((s) => [s.id, `${names.get(s.material_id) ?? s.material_id} ${s.width_mm}×${s.height_mm}`])) };
 });
 
 export const customerList = query({ name: "customer.list", roles: ["ceo", "office"], args: v.obj({ q: v.opt(v.str({ max: 60 })) }) }).run(async (qx, a) => {

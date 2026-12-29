@@ -1,5 +1,6 @@
 "use client";
 /** 원판·잔재 최적화 — 같은 조건 비교 시험(일반 방식 vs 최적화 vs +잔재) · 원판 재고(LOT) · 잔재 재고 · 입출고 기록 */
+import { useGlass } from "@/lib/client/glass";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { FlaskConical, PackagePlus, Plus, Trash2, X } from "lucide-react";
@@ -247,6 +248,7 @@ function Sheets({ d }: { d: Inv }) {
   const { me } = useSession();
   const canEdit = me?.role === "ceo" || me?.role === "production" || me?.role === "office";
   const isCeo = me?.role === "ceo";
+  const glass = useGlass();
   const mat = useMemo(() => new Map(d.materials.map((m) => [m.id, m.name])), [d.materials]);
   return (
     <div className="space-y-5">
@@ -333,7 +335,7 @@ function Sheets({ d }: { d: Inv }) {
               {d.lots.map((l) => (
                 <tr key={l.id}>
                   <td className="font-semibold" data-c="title">{l.lot_no}</td>
-                  <td className="num text-[0.82rem]" data-c="sub">{l.sku_id}</td>
+                  <td className="num text-[0.82rem]" data-c="sub">{glass.sku(l.sku_id)}</td>
                   <td className="text-[0.82rem]" data-c="wide" data-label="공급사">{l.supplier || "—"}</td>
                   <td className="num" data-label="입고일">{day(l.received_on)}</td>
                   <td className="num text-right" data-label="입고 수량">{l.qty_received}</td>
@@ -350,6 +352,7 @@ function Sheets({ d }: { d: Inv }) {
 }
 
 function Remnants({ d }: { d: Inv }) {
+  const glass = useGlass();
   const { me } = useSession();
   const canEdit = me?.role === "ceo" || me?.role === "production";
   const [mat, setMat] = useState("all");
@@ -365,7 +368,7 @@ function Remnants({ d }: { d: Inv }) {
             <option value="all">전체 재질</option>
             {mats.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {glass.name(m)}
               </option>
             ))}
           </Select>
@@ -394,7 +397,7 @@ function Remnants({ d }: { d: Inv }) {
             <li key={r.id} className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-[0.82rem]">
               <div className="min-w-0">
                 <p className="num font-semibold">
-                  {r.material_id} · {r.width_mm}×{r.height_mm} <span className="font-normal text-ink-3">({((r.width_mm * r.height_mm) / 1e6).toFixed(2)}㎡)</span>
+                  {glass.name(r.material_id)} · {r.width_mm}×{r.height_mm} <span className="font-normal text-ink-3">({((r.width_mm * r.height_mm) / 1e6).toFixed(2)}㎡)</span>
                 </p>
                 <p className="truncate text-[0.72rem] text-ink-3">
                   {r.location || "위치 미기재"} · {r.source_plan ? `${r.source_plan}에서 발생` : "수동 등록"} · {dt(r.created_at, false)}
@@ -418,6 +421,7 @@ function Remnants({ d }: { d: Inv }) {
 
 const MOVE: Record<string, string> = { RECEIPT: "입고", RESERVE: "예약", RELEASE: "예약 해제", CONSUME: "소비", ADJUST: "조정" };
 function Moves({ d }: { d: Inv }) {
+  const glass = useGlass();
   return (
     <Section title="최근 원판 입출고 (원장)" sub="재고 수량은 이 기록의 합으로만 바뀝니다 (직접 수정 없음)">
       <div className="-mx-5 overflow-x-auto border-t border-line">
@@ -439,7 +443,7 @@ function Moves({ d }: { d: Inv }) {
                 <td data-c="tag">
                   <Badge tone={m.kind === "CONSUME" ? "warn" : m.kind === "RECEIPT" ? "ok" : m.kind === "ADJUST" ? "bad" : "neutral"}>{MOVE[m.kind] ?? m.kind}</Badge>
                 </td>
-                <td className="num text-[0.8rem]" data-c="sub">{m.sku_id}</td>
+                <td className="num text-[0.8rem]" data-c="sub">{glass.sku(m.sku_id)}</td>
                 <td className="num text-right" data-label="재고 변화">{m.d_on_hand > 0 ? `+${m.d_on_hand}` : m.d_on_hand || ""}</td>
                 <td className="num text-right text-ink-3" data-label="예약 변화">{m.d_reserved > 0 ? `+${m.d_reserved}` : m.d_reserved || ""}</td>
                 <td className="max-w-[240px] truncate text-[0.8rem] text-ink-3" data-c="full">{[m.plan_no, m.lot_no && `LOT ${m.lot_no}`, m.note].filter(Boolean).join(" · ")}</td>

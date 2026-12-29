@@ -1,6 +1,7 @@
 "use client";
 /** 주문 진행 — 줄별 수량(재단·강화·접합·검사·출하) · 공정 일정 · 실적/검사(정정) · 재작업 · 출하·청구 · 예상 vs 실제 원가 · 사건 이력 */
 import Link from "next/link";
+import { useGlass } from "@/lib/client/glass";
 import { use } from "react";
 import { Ban, Pause, Play, Printer, RotateCcw, Zap } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
@@ -70,6 +71,7 @@ const COMP: [string, string][] = [
 ];
 
 export default function OrderPage({ params }: { params: Promise<{ orderId: string }> }) {
+  const glass = useGlass();
   const { orderId } = use(params);
   const q = useQuery<Detail>("order.detail", { orderId });
   const { me } = useSession();
@@ -81,10 +83,10 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
       {(d) => {
         const o = d.order;
         const lineDesc = (id: string) => d.lines.find((l) => l.id === id);
-        const fl: FormLine[] = d.lines.map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description }));
-        const inspLines: FormLine[] = d.lines.filter((l) => l.inspectWaiting > 0).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: l.inspectWaiting }));
+        const fl: FormLine[] = d.lines.map((l) => ({ id: l.id, lineNo: l.line_no, description: glass.text(l.description) }));
+        const inspLines: FormLine[] = d.lines.filter((l) => l.inspectWaiting > 0).map((l) => ({ id: l.id, lineNo: l.line_no, description: glass.text(l.description), hint: l.inspectWaiting }));
         // 그 공정을 거치는 줄만, 그 공정에 남은 수량과 함께
-        const stageLines = (use: (l: Line) => boolean, left: (l: Line) => number): FormLine[] => d.lines.filter(use).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: left(l) }));
+        const stageLines = (use: (l: Line) => boolean, left: (l: Line) => number): FormLine[] => d.lines.filter(use).map((l) => ({ id: l.id, lineNo: l.line_no, description: glass.text(l.description), hint: left(l) }));
         const active = !["CANCELLED", "CLOSED", "SHIPPED"].includes(o.status);
         const late = !!d.forecast && d.forecast.lateDays > 0;
         return (
@@ -196,7 +198,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                       <div key={l.id}>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <p className="text-[0.88rem] font-semibold">
-                            {l.line_no}. {l.description}
+                            {l.line_no}. {glass.text(l.description)}
                           </p>
                           <p className="num text-[0.78rem] text-ink-3">
                             {l.qty}장{d.canPrice && l.amount !== null && ` · ${won(l.amount)}`}
@@ -324,7 +326,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                         <li key={p.id}>
                           <Link href={`/ax/production/plans/${p.id}`} className="hov hov-row flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[0.82rem]">
                             <span className="font-semibold">
-                              {p.plan_no} <span className="font-normal text-ink-3">{p.material_id} · 원판 {p.sheets}장</span>
+                              {p.plan_no} <span className="font-normal text-ink-3">{glass.name(p.material_id)} · 원판 {p.sheets}장</span>
                             </span>
                             <SB map={PLAN_STATUS} v={p.status} />
                           </Link>

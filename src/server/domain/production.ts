@@ -14,7 +14,7 @@ import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, type Cx } from "../kernel";
 import { lineViolations } from "@/lib/engine/lineQty";
-import { activeConfig, activeCost, availableRemnants, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, remainingWork, shipDates, shipForecast, skus as loadSkus, TO_SHIP_STATUSES, type OrderLineRow } from "./common";
+import { activeConfig, activeCost, availableRemnants, glassNames, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, remainingWork, shipDates, shipForecast, skus as loadSkus, TO_SHIP_STATUSES, type OrderLineRow } from "./common";
 import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
 import { rescheduleAll } from "./reschedule";
 import type { Tx } from "../sql";
@@ -313,7 +313,7 @@ export const loadDone = command({
         .filter((l) => l.good > 0);
     }
     // 강화로 적재에는 그 계획의 재질 판만 들어 있다 → 다른 재질로 기록할 수 없다
-    if (planMat && a.lines?.some((l) => l.materialId && l.materialId !== planMat)) throw new AppError("VALIDATION", `이 적재는 ${planMat} 판입니다. 다른 재질로 기록할 수 없습니다.`);
+    if (planMat && a.lines?.some((l) => l.materialId && l.materialId !== planMat)) throw new AppError("VALIDATION", `이 적재는 ${(await glassNames(cx.tx)).get(planMat) ?? planMat} 판입니다. 다른 재질로 기록할 수 없습니다.`);
     const lines = (a.lines ?? defaults).map((l) => ({ orderLineId: l.orderLineId, good: l.good, defect: l.defect, materialId: planMat ?? l.materialId, plies: true }));
     const byOrder = new Map<string, typeof lines>();
     for (const l of lines) {
@@ -346,6 +346,7 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [orderId]);
   const results = await tx.query<{ stage: string; lines: { orderLineId: string; good: number; defect: number; materialId?: string | null; plies?: boolean }[] }>(`select stage, lines from production_results where order_id = $1 and status = 'ACTIVE'`, [orderId]);
   const insps = await tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [orderId]);
+  const glass = await glassNames(tx);
   // 같은 요청 안에서 같은 줄·재질이 여러 번 오면 합쳐서 본다
   const pending: typeof results = [];
   for (const l of ls) {
@@ -355,10 +356,10 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
     const n = l.good + l.defect;
     const pick = (cands: string[], what: string) => {
       if (l.materialId) {
-        if (!cands.includes(l.materialId)) throw new AppError("VALIDATION", `${ol.line_no}번 줄에 ${what} 재질 ${l.materialId}이(가) 없습니다.`);
+        if (!cands.includes(l.materialId)) throw new AppError("VALIDATION", `${ol.line_no}번 줄에 ${what} 재질 ${glass.get(l.materialId) ?? l.materialId}이(가) 없습니다.`);
         return l.materialId;
       }
-      if (cands.length > 1) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 판 재질이 여러 개입니다 (${cands.join("·")}). ${what} 재질을 지정해주세요.`);
+      if (cands.length > 1) throw new AppError("VALIDATION", `${ol.line_no}번 줄은 판 재질이 여러 개입니다 (${cands.map((x) => glass.get(x) ?? x).join(" · ")}). ${what} 재질을 지정해주세요.`);
       return cands[0];
     };
     let cap: number;
