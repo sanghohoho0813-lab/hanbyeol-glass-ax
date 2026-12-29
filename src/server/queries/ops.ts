@@ -90,7 +90,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const lateAll = lateIds.length ? await tx.query<{ id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string; supply_amount: number; late_fee_pct: number | null }>(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, c.name as customer_name, o.supply_amount, c.late_fee_pct from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id`, [lateIds]) : [];
   const lateRows = lateAll.map(({ supply_amount, late_fee_pct, ...o }) => {
     const f = forecast.get(o.id)!;
-    return { ...o, forecast_ship: f.ship, late_days: f.lateDays, ...(priceOk ? { supply_amount, late_fee: lateFee({ amount: Number(supply_amount), pctPerDay: late_fee_pct }, f.lateDays) } : {}) };
+    return { ...o, forecast_ship: f.ship!, late_days: f.lateDays, ...(priceOk ? { supply_amount, late_fee: lateFee({ amount: Number(supply_amount), pctPerDay: late_fee_pct }, f.lateDays) } : {}) };
   });
   const lateRisk = lateRows.slice(0, 8);
   const lateSum = { count: lateRows.length, ...(priceOk ? { fee: lateRows.reduce((s, o) => s + (o.late_fee ?? 0), 0), feeUnknown: lateRows.filter((o) => o.late_fee === null).length } : {}) };
@@ -125,7 +125,8 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
   const insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[] = [];
   const glass = await glassNames(tx);
-  const sheetsToOrder = material.toOrder.reduce((s, x) => s + x.separate, 0);
+  const sheetsToOrder = material.toOrder.reduce((s, x) => s + x.sheets, 0);
+  if (material.noSheet.length) insights.push({ level: "risk", title: `맞는 원판 규격이 없는 주문 ${new Set(material.noSheet.map((x) => x.orderId)).size}건`, detail: "사용 중인 원판 규격 어디에도 들어가지 않는 조각이 있습니다. 규격을 다시 켜거나 새로 등록해야 계획을 세울 수 있습니다.", route: "/ax/optimize?tab=needs", basis: "최적화 계산: 조각 치수 > 사용 중인 원판 규격" });
   if (sheetsToOrder) {
     const short = [...material.orders.values()].filter((o) => o.toOrder > 0);
     const late = short.filter((o) => (forecast.get(o.orderId)?.lateDays ?? 0) > 0).length;
@@ -144,7 +145,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   }
   if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "통계 집계: 검사 기록 합계" });
   // 지금 먼저 할 일 (최대 3): AX 코치와 같은 후보 계산 — 화면마다 따로 우선순위를 만들지 않는다
-  const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
+  const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now, forecast)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
   // 접수함은 30건까지만 보내므로 기한 지난 건수는 따로 센다
   const overdueReplies = role === "production" ? 0 : await n(tx, `select ((select count(*) from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') and reply_due_at < $1) + (select count(*) from inquiries where status = 'OPEN' and reply_due_at < $1))::int as n`, [qx.now.toISOString()]);
   if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "규칙: 회신 기한(업무시간) < 현재 · 회신 전 상태" });

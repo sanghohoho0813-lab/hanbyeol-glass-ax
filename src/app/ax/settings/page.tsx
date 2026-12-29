@@ -13,6 +13,7 @@ import { costConfirmed, costSourceLabel, EDGE_LABEL, INTERLAYER_LABEL, type Cost
 import { won } from "@/lib/client/format";
 import { COMPANY_INFO_FIELDS, type CompanyInfo } from "@/lib/shared/companyInfo";
 import { Q, Section } from "@/components/common";
+import { movedText } from "@/lib/client/moved";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { useToast } from "@/components/ui/overlay";
 import { Badge, Button, ErrorBox, Field, Input, Notice, PageHead, Select, Tabs, Toggle, cx } from "@/components/ui/ui";
@@ -88,7 +89,7 @@ function Company({ d, isCeo }: { d: SD; isCeo: boolean }) {
         <Field label="회사명" htmlFor="s-name">
           <Input id="s-name" value={f.companyName} disabled={!isCeo} onChange={(e) => setF({ ...f, companyName: e.target.value })} />
         </Field>
-        <Field label="AX Owner (실증 책임자)" hint="주간 점검·실증 기록 책임자 이름" htmlFor="s-owner">
+        <Field label="AX 책임자 (실증 기록 담당)" hint="주간 점검·실증 기록 책임자 이름" htmlFor="s-owner">
           <Input id="s-owner" value={f.axOwner} disabled={!isCeo} onChange={(e) => setF({ ...f, axOwner: e.target.value })} />
         </Field>
         <Field label="견적 유효기간 (일)" htmlFor="s-valid">
@@ -350,7 +351,7 @@ function Skus() {
                   { k: "priceConfirmed", label: "실제 매입 단가(거래명세서·견적서)로 확인함", type: "toggle", initial: false },
                   { k: "active", label: "사용", type: "toggle", initial: true },
                 ]}
-                done="저장했습니다."
+                done={(r) => movedText("원판 규격을 저장했습니다.", r)}
               />
             )
           }

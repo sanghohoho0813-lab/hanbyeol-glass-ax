@@ -5,6 +5,7 @@
  *   → 영업·생산·거래처에게 원가·마진이 화면에서 오지 않는 것과 똑같이 AI 결과에도 들어갈 수 없다.
  * 기록: 실행할 때마다 ai_action_log에 (누가·무엇을·결과 유무) 한 줄 — 내용(결과 본문)은 남기지 않는다.
  */
+import { dayText } from "@/lib/shared/dateText";
 import { shipOutlook } from "@/lib/shared/quoteDates";
 import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { AppError } from "@/lib/shared/errors";
@@ -92,22 +93,22 @@ async function quoteAnalysis(qx: Qx, rfqId: string): Promise<AiResult> {
   let action: { label: string; route: string };
   if (stage === "ORDERED") {
     topTitle = "수주 완료 — 생산·출하 진행을 확인하세요";
-    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 발주 확인했습니다.${order?.promised_date ? ` 약속 출하일은 ${order.promised_date}입니다.` : ""} 진행 상황은 포털에서 단계별로 확인하실 수 있습니다.`;
+    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 발주 확인했습니다.${order?.promised_date ? ` 약속 출하일은 ${dayText(order.promised_date)}입니다.` : ""} 진행 상황은 포털에서 단계별로 확인하실 수 있습니다.`;
     action = { label: "주문 진행 보기", route: `/ax/quotes/${rfqId}` };
   } else if (stage === "SENT") {
     topTitle = "발송한 견적 — 거래처 결정 대기 (유효기간 안에 후속 연락)";
-    draft = `${rfq.customer_name} 담당자님, 보내드린 ${rfq.case_no} 견적(공급가 ${won(price)} 부가세 별도, 출하 가능일 ${ship}${latest?.valid_until ? `, 유효 ${latest.valid_until}까지` : ""}) 검토 부탁드립니다. 조정이 필요한 부분이 있으면 말씀해 주세요.`;
+    draft = `${rfq.customer_name} 담당자님, 보내드린 ${rfq.case_no} 견적(공급가 ${won(price)} 부가세 별도, 출하 가능일 ${dayText(ship)}${latest?.valid_until ? `, 유효 ${dayText(latest.valid_until)}까지` : ""}) 검토 부탁드립니다. 조정이 필요한 부분이 있으면 말씀해 주세요.`;
     action = { label: "견적 화면", route: `/ax/quotes/${rfqId}` };
   } else if (stage === "DECLINED" || v === "BLOCKED") {
     topTitle = stage === "DECLINED" ? "제작 불가로 회신한 요청입니다" : "제작 불가로 회신하세요";
     draft = `${rfq.customer_name} 담당자님, 요청하신 ${rfq.case_no} 건은 현재 저희 가공 조건으로 제작이 어렵습니다. 사유: ${r.decision.reasons.filter((x) => x.level === "BLOCK").map((x) => x.text).join(" / ") || "가공 범위 초과"}. 규격 조정이 가능하시면 다시 검토하겠습니다.`;
     action = { label: "제작 불가 회신", route: `/ax/quotes/${rfqId}` };
   } else {
-    topTitle = v === "RECOMMEND" ? `${adjusted ? "조정한 견적가" : "추천가"} ${won(price)} · 출하 ${ship}로 승인·발송` : v === "CONDITIONAL" ? "조건을 확인한 뒤 승인 (대안 참고)" : "근거를 검토한 뒤 결정";
-    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 견적을 보내드립니다. 공급가 ${won(price)}(부가세 별도), 출하 가능일 ${ship}입니다.${late ? ` 희망하신 ${r.schedule.requestedDate}보다 늦어지는 점 양해 부탁드립니다.` : ""} 확인 후 포털에서 수락해 주시면 생산 일정에 반영합니다.`;
+    topTitle = v === "RECOMMEND" ? `${adjusted ? "조정한 견적가" : "추천가"} ${won(price)} · ${dayText(ship)} 출하로 승인·발송` : v === "CONDITIONAL" ? "조건을 확인한 뒤 승인 (대안 참고)" : "근거를 검토한 뒤 결정";
+    draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 견적을 보내드립니다. 공급가 ${won(price)}(부가세 별도), 출하 가능일 ${dayText(ship)}입니다.${late ? ` 희망하신 ${dayText(r.schedule.requestedDate)}보다 늦어지는 점 양해 부탁드립니다.` : ""} 확인 후 포털에서 수락해 주시면 생산 일정에 반영합니다.`;
     action = { label: "승인·발송 버튼으로", route: `/ax/quotes/${rfqId}` };
   }
-  if (late && !risks.some((x) => x.includes("희망일"))) risks.push(`출하 가능일 ${ship}이 거래처 희망일 ${r.schedule.requestedDate}보다 늦습니다`);
+  if (late && !risks.some((x) => x.includes("희망일"))) risks.push(`출하 가능일 ${dayText(ship)}이 거래처 희망일 ${dayText(r.schedule.requestedDate)}보다 늦습니다`);
   return {
     ...base(id, qx),
     status: "OK",
@@ -142,7 +143,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
   const lateOrders = b.orders.filter((o) => o.late);
   const id = "PRODUCTION_MERGE_ANALYSIS" as const;
   if (!groups.length)
-    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 지금 기준 예상 출하 ${o.forecast_ship ?? "미정(보류)"} > 약속 ${o.promised_date}`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
+    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
   const [mat, g] = groups[0];
   const loadsWaiting = (b.loads as { status: string }[]).filter((l) => l.status === "PLANNED").length;
   return {
@@ -153,7 +154,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
       ...groups.slice(0, 4).map(([m, x]) => ({ text: `${m}: 주문 ${x.orders.length}건 · 조각 ${x.pieces}장${x.orders.some((o) => o.late) ? " · 지연 위험 있음" : ""}`, basis: "같은 재질끼리 원판 배치를 함께 계산하면 원판·강화로 횟수를 줄일 여지가 있음 (계산 결과로 확인)" })),
       { text: `강화로 적재 대기 ${loadsWaiting}회`, basis: "계획된 강화로 로드" },
     ],
-    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 지금 기준 예상 출하 ${o.forecast_ship ?? "미정(보류)"} > 약속 ${o.promised_date}`),
+    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`),
     missing: [],
     actions: [{ label: "생산계획 화면에서 이 주문들 선택 → 계획 수립", route: "/ax/production" }, ...lateOrders.slice(0, 1).map((o) => ({ label: `${o.case_no} 긴급 처리 영향 보기`, route: `/ax/production?rush=${o.id}` }))],
     sources: ["계획 전 주문·재질·납기 (생산계획 화면과 같은 데이터)"],
@@ -211,9 +212,9 @@ async function inquiryDraft(qx: Qx, inquiryId: string): Promise<AiResult> {
     // 거래처 화면과 같은 판정: 보류·지난 날짜를 '출하 예정일'이라고 쓰지 않는다
     const look = shipOutlook(order, qx.today);
     const ship = look.kind === "OK" || look.kind === "LATER" ? look.date : null;
-    const when = look.kind === "DONE" ? "출하를 마쳤습니다" : look.kind === "HOLD" ? "일시 보류되어 출하 일정이 정해지지 않았습니다. 담당자가 확인해 연락드리겠습니다" : ship ? `출하 예정일은 ${ship}입니다 (생산 일정에 따라 바뀔 수 있습니다)${look.kind === "LATER" ? ` · 약속드린 ${order.promised_date}보다 늦어질 수 있어 죄송합니다` : ""}` : "출하 일정을 다시 확인하고 있습니다";
+    const when = look.kind === "DONE" ? "출하를 마쳤습니다" : look.kind === "HOLD" ? "일시 보류되어 출하 일정이 정해지지 않았습니다. 담당자가 확인해 연락드리겠습니다" : ship ? `출하 예정일은 ${dayText(ship)}입니다 (생산 일정에 따라 바뀔 수 있습니다)${look.kind === "LATER" ? ` · 약속드린 ${dayText(order.promised_date)}보다 늦어질 수 있어 죄송합니다` : ""}` : "출하 일정을 다시 확인하고 있습니다";
     facts.push({ text: `${inq.case_no} 진행 단계: ${stage}`, basis: "거래처 화면과 같은 진행 단계" });
-    facts.push({ text: ship ? `출하 예정 ${ship}` : when, basis: "거래처 화면과 같은 출하 안내" });
+    facts.push({ text: ship ? `출하 예정 ${dayText(ship)}` : when, basis: "거래처 화면과 같은 출하 안내" });
     body = /납기|언제|출하|일정|배송/.test(text)
       ? `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건은 현재 '${stage}' 단계입니다. ${when}. 변경이 생기면 포털과 담당자를 통해 안내드리겠습니다.`
       : `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건 확인했습니다. 현재 '${stage}' 단계입니다. 말씀하신 내용("${text.slice(0, 40)}${text.length > 40 ? "…" : ""}")은 담당자가 확인 후 상세히 답변드리겠습니다.`;

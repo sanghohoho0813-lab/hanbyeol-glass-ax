@@ -245,7 +245,7 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; li
   const kp = await computeKpis(tx, addDays(q.today, -89), q.today);
   const readiness = [
     { key: "LIVE_DATA", label: "운영(LIVE) 데이터로 기록 중", ok: cls === "LIVE", note: cls === "LIVE" ? "운영 배포" : "데모 배포 — 실증 성과로 쓸 수 없음" },
-    { key: "BASELINE", label: "KPI 3종 Baseline 기록 (운영)", ok: live && KPI_CONTRACTS.filter((c) => c.key !== "KPI3B_ON_TIME").every((c) => kp.find((k) => k.key === c.key)?.baseline), note: `${kp.filter((k) => k.baseline && k.key !== "KPI3B_ON_TIME").length}/3 기록 (납기 준수율은 보조·선택)${live ? "" : ` · ${demoNote}`} · 없으면 개선율을 표시하지 않음` },
+    { key: "BASELINE", label: "KPI 3종 도입 전 기준값 기록 (운영)", ok: live && KPI_CONTRACTS.filter((c) => c.key !== "KPI3B_ON_TIME").every((c) => kp.find((k) => k.key === c.key)?.baseline), note: `${kp.filter((k) => k.baseline && k.key !== "KPI3B_ON_TIME").length}/3 기록 (납기 준수율은 보조·선택)${live ? "" : ` · ${demoNote}`} · 없으면 개선율을 표시하지 않음` },
     { key: "SAMPLE", label: "KPI 최소 표본 확보 (운영)", ok: live && kp.every((k) => k.sufficient), note: kp.map((k) => `${k.key.split("_")[0]} ${k.sample}/${KPI_CONTRACTS.find((c) => c.key === k.key)!.minSample}`).join(" · ") },
     { key: "CONFIG", label: "제조조건 공장 확인", ok: configStatus?.status === "CONFIRMED", note: `제조조건 v${configStatus?.version_no ?? "-"} ${configStatus?.status === "CONFIRMED" ? "확인됨" : "가설(데모 설정값)"}` },
     { key: "SKU_PRICE", label: "원판 매입 단가 확인", ok: skuPrice.total > 0 && skuPrice.confirmed === skuPrice.total, note: `확인 ${skuPrice.confirmed}/${skuPrice.total} 규격 · 미확인 규격의 기준 단가로 들어온 원판은 원판 사용원가 실적에서 뺌` },
@@ -253,7 +253,7 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; li
     { key: "CLOSEOUT", label: `원가 정산 표본 ${CALIBRATION_MIN_N}건 이상 (보정 가능)`, ok: live && closeouts >= CALIBRATION_MIN_N, note: live ? `${closeouts}건` : `${demoNote} (데모 ${closeouts}건)` },
     { key: "DELIVERY_COST", label: "실제 운송비 기록", ok: live && missingDelivery === 0, note: !live ? demoNote : missingDelivery ? `미기록 출하 ${missingDelivery}건` : "모두 기록" },
     { key: "INSPECTION", label: "출하 주문 검사 기록", ok: live && cutWithoutInspect === 0, note: !live ? demoNote : cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
-    { key: "OWNER", label: "AX Owner 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
+    { key: "OWNER", label: "AX 책임자 지정", ok: !!settings.axOwner, note: settings.axOwner ? `담당: ${settings.axOwner}` : "설정에서 지정 필요" },
   ];
   const isCeo = costOk(q.actor.role);
   const pilot = pilotOf(settings.pilot);

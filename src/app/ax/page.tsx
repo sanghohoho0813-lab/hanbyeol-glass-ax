@@ -73,7 +73,7 @@ export default function TodayPage() {
             <SimpleOnly>
               <SimpleToday d={d} priceOk={priceOk} />
             </SimpleOnly>
-            <Disclose label="전체 현황 보기" hint="처리할 일 6종 · 거래처 요청 접수함 · 확인 신호 · 견적 판단 대기 · 납기 · 공정 부하 · 매출 · Money KPI" reveals={["today-queue", "today-insights", "inbox"]} testid="today-more">
+            <Disclose label="전체 현황 보기" hint="처리할 일 6종 · 거래처 요청 접수함 · 확인 신호 · 견적 판단 대기 · 납기 · 공정 부하 · 매출 · 핵심 지표" reveals={["today-queue", "today-insights", "inbox"]} testid="today-more">
             <section data-tour="today-queue" aria-label="처리할 일" data-nav-label="처리할 일" className="rise grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
               {priceOk && <Stat label="견적 판단 대기" value={d.queue.rfqPending} sub={d.queue.blocked ? `제조 불가 ${d.queue.blocked}건 포함` : "접수·검토·변경 요청"} tone={d.queue.rfqPending ? "warn" : undefined} href="/ax/quotes?status=open" testid="q-rfq" />}
               {priceOk && <Stat label="회신 기다리는 견적" value={d.queue.quotesOpen} sub={d.queue.shipPassed ? `출하일 지남 ${d.queue.shipPassed}건 — 새 출하일로 다시 견적` : "발송 후 거래처 결정 대기"} tone={d.queue.shipPassed ? "warn" : undefined} href="/ax/quotes?status=QUOTED" testid="q-quotes-open" />}
@@ -281,7 +281,7 @@ export default function TodayPage() {
             <Card className="p-5">
               <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <h2 className="text-[1.02rem] font-bold">Money KPI (최근 90일)</h2>
+                  <h2 className="text-[1.02rem] font-bold">핵심 지표 (최근 90일)</h2>
                   <p className="text-[0.78rem] text-ink-3">정의·표본·제외 기준은 실증·성과 화면에 있습니다. {d.sampleClass === "DEMO" && "이 배포의 수치는 데모 데이터입니다."}</p>
                 </div>
                 <Link href="/ax/evidence" className="hov text-[0.8rem] font-semibold text-tink hover:underline">

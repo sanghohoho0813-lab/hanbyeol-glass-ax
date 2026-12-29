@@ -129,18 +129,18 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
       {!compact && (
         <div className="mt-auto pt-2.5 text-[0.74rem]">
           {(k as KpiValue & { restricted?: boolean }).restricted ? (
-            <p className="text-ink-3">원가 기반 지표 — 값·Baseline은 대표 화면에서 확인</p>
+            <p className="text-ink-3">원가 기반 지표 — 값과 도입 전 기준값은 대표 화면에서 확인</p>
           ) : k.baseline ? (
             <p className="text-ink-2">
-              Baseline {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건{k.baseline.dataClass !== "LIVE" ? " · 데모 기준값 — 비교에 쓰지 않음" : ""})</span>
+              도입 전 기준값 {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건{k.baseline.dataClass !== "LIVE" ? " · 데모 기준값 — 비교에 쓰지 않음" : ""})</span>
             </p>
           ) : (
-            <p className="text-ink-3">Baseline 미기록 → 개선율 표시 안 함</p>
+            <p className="text-ink-3">도입 전 기준값이 없음 → 개선율 표시 안 함</p>
           )}
           {/* 개선율은 서버가 운영 데이터·운영 Baseline·같은 범위·표본 충족일 때만 보낸다 (데모·가설 기준값으로는 계산하지 않음) */}
           {k.delta !== null && k.dataClass === "LIVE" ? (
             <p className={cx("mt-0.5 font-bold", good ? "text-ok" : "text-bad")}>
-              Baseline 대비 {k.delta > 0 ? "+" : ""}
+              도입 전 대비 {k.delta > 0 ? "+" : ""}
               {pct(k.delta)}
             </p>
           ) : k.deltaNote ? (
@@ -152,7 +152,7 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
                 .filter((b) => b.delta !== null && b.delta !== undefined)
                 .map((b) => (
                   <li key={b.label}>
-                    {b.label}: {fmt(b.value)} · Baseline 대비 {b.delta! > 0 ? "+" : ""}
+                    {b.label}: {fmt(b.value)} · 도입 전 대비 {b.delta! > 0 ? "+" : ""}
                     {pct(b.delta!)}
                   </li>
                 ))}

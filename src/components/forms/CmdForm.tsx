@@ -18,27 +18,30 @@ export interface FieldDef {
   initial?: string | number | boolean;
   /** 숫자 입력 단위 — 있으면 휴대폰 자판에 소수점이 나온다 */
   step?: string;
+  /** 다른 입력값에 따라 필요할 때만 — 안 보이는 칸은 보내지도 않는다 */
+  show?: (v: Record<string, string | boolean>) => boolean;
 }
 
 function initOf(fields: FieldDef[]): Record<string, string | boolean> {
   return Object.fromEntries(fields.map((f) => [f.k, f.initial !== undefined ? (typeof f.initial === "boolean" ? f.initial : String(f.initial)) : f.type === "toggle" ? false : f.today ? todayStr() : f.type === "select" ? (f.options?.[0]?.[0] ?? "") : ""]));
 }
 
-export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string | ((r: unknown) => { tone: "ok" | "warn"; text: string }); onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string }) {
+export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid, map }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string | ((r: unknown) => { tone: "ok" | "warn"; text: string }); onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string; map?: (args: Record<string, unknown>) => Record<string, unknown> }) {
   const cmd = useCommand();
   const toast = useToast();
   const [v, setV] = useState(() => initOf(fields));
+  const shown = fields.filter((f) => !f.show || f.show(v));
   const { open, close, openFresh } = useFreshOpen(initOf(fields), () => setV(initOf(fields)));
   async function go(extra: Record<string, unknown> = {}) {
     const args: Record<string, unknown> = { ...fixed, ...extra };
-    for (const f of fields) {
+    for (const f of shown) {
       const x = v[f.k];
       if (f.type === "toggle") args[f.k] = !!x;
       else if (x === "" || x === undefined) {
         if (!f.optional) args[f.k] = f.type === "number" ? undefined : "";
       } else args[f.k] = f.type === "number" ? Number(x) : x;
     }
-    const r = await cmd.run(name, args);
+    const r = await cmd.run(name, map ? map(args) : args);
     if (r !== null) {
       close();
       setV(initOf(fields));
@@ -67,7 +70,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
       >
         <div className="space-y-3">
           {intro && <div className="text-[0.84rem] text-ink-2">{intro}</div>}
-          {fields.map((f) => {
+          {shown.map((f) => {
             const id = `cf-${name}-${f.k}`;
             const val = v[f.k];
             if (f.type === "toggle") return <Toggle key={f.k} id={id} checked={!!val} onChange={(x) => setV({ ...v, [f.k]: x })} label={f.label} />;

@@ -7,6 +7,7 @@ import { materialMap } from "@/lib/engine/config";
 import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
 import { needCut, readyForInspection } from "@/lib/engine/progress";
+import { planMaterials, type MaterialInput } from "@/lib/engine/material";
 import { compareSchedules, schedule, STAGES, stageWork, type WorkItem } from "@/lib/engine/schedule";
 import { addDays, addWorkdays, isWorkday } from "@/lib/engine/calendar";
 import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
@@ -155,7 +156,7 @@ export const buildPlan = command({
       });
     }
     for (const o of orders) await recomputeOrder(cx.tx, o.id);
-    const sched = await rescheduleAll(cx);
+    const sched = await rescheduleAll(cx, "생산계획 수립");
     return { plans, schedule: sched };
 });
 
@@ -207,7 +208,7 @@ export const cancelPlan = command({
     await cx.tx.query(`update furnace_loads set status = 'CANCELLED', version = version + 1 where cut_plan_id = $1 and status = 'PLANNED'`, [a.planId]);
     await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "CANCELLED", cancelled_at: cx.now }, { touch: false });
     for (const o of p.order_ids) await recomputeOrder(cx.tx, o);
-    await rescheduleAll(cx);
+    await rescheduleAll(cx, "생산계획 취소");
     await cx.audit("cut_plan", a.planId, { status: p.status }, { status: "CANCELLED", reason: a.reason });
     await cx.emit({ type: "PLAN_CANCELLED", entityType: "cut_plan", entityId: a.planId, payload: { planNo: p.plan_no, reason: a.reason } });
     return { status: "CANCELLED" };
@@ -512,7 +513,7 @@ export const recordInspection = command({
     }
     await cx.tx.query(`update production_jobs set status = 'IN_PROGRESS', updated_at = now() where order_id = $1 and stage = 'INSPECT' and status = 'PLANNED'`, [a.orderId]);
     const r = await recomputeOrder(cx.tx, a.orderId);
-    if (reworks) await rescheduleAll(cx);
+    if (reworks) await rescheduleAll(cx, "재제작 발생");
     const passed = a.lines.reduce((s, l) => s + l.passed, 0);
     const failed = a.lines.reduce((s, l) => s + l.failed, 0);
     await cx.audit("inspection", id, null, { passed, failed, lines: a.lines }, o.case_no);
@@ -628,7 +629,7 @@ export const setPriority = command({
     const o = await one<{ case_no: string; priority: number; status: string }>(cx.tx, `select case_no, priority, status from orders where id = $1 for update`, [a.orderId], "주문");
     if (!["CONFIRMED", "SCHEDULED", "IN_PRODUCTION", "PARTIALLY_SHIPPED"].includes(o.status)) throw stateError("생산 전·생산 중 주문만 우선순위를 바꿀 수 있습니다.");
     await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { priority: a.priority });
-    const res = await rescheduleAll(cx);
+    const res = await rescheduleAll(cx, `${o.case_no} 작업 순서 변경`);
     await cx.audit("order", a.orderId, { priority: o.priority }, { priority: a.priority, reason: a.reason }, o.case_no);
     await cx.emit({ type: "PRIORITY_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, payload: { from: o.priority, to: a.priority, reason: a.reason, impacts: res.impacts.length } });
     return res;
@@ -675,7 +676,7 @@ export const changeDue = command({
       await cx.tx.query(`update shipments set planned_date = $2, version = version + 1 where id = any($1)`, [planned.map((s) => s.id), a.newDate]);
       for (const s of planned) await cx.audit("shipment", s.id, { plannedDate: s.planned_date }, { plannedDate: a.newDate, reason: "약속 출하일 변경" }, o.case_no);
     }
-    await rescheduleAll(cx);
+    await rescheduleAll(cx, "약속 출하일 변경");
     await cx.audit("order", a.orderId, { promised: o.promised_date, kpiDue: o.kpi_due_date }, { promised: a.newDate, kpiDue, cause: a.cause, reason: a.reason, note: a.note }, o.case_no);
     await cx.emit({ type: "DUE_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { from: o.promised_date, to: a.newDate, cause: a.cause, reason: a.reason, note: a.note } });
     const f = (await shipForecast(cx.tx, cx.today)).get(a.orderId);
@@ -684,15 +685,17 @@ export const changeDue = command({
     return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0), moved: a.moveShipments ? planned.length : 0, shipmentsLeft: a.moveShipments ? 0 : planned.length, portalAccounts: accounts };
 });
 
-/** 화면용: 계획을 저장하지 않고 미리 계산 (긴급 주문 영향 미리보기) */
-export function previewRush(items: WorkItem[], rushId: string, cfg: Parameters<typeof schedule>[1], today: string) {
-  const before = schedule(items, cfg, today);
-  const after = schedule(
-    items.map((i) => (i.id === rushId ? { ...i, priority: 0 } : i)),
-    cfg,
-    today,
-  );
-  return compareSchedules(before, after, cfg);
+/**
+ * 화면용: 저장하지 않고 미리 계산 (긴급 주문 영향).
+ * 순서를 바꾸면 공정뿐 아니라 원판도 다시 나눈다 — 실제로 바꿨을 때(order.setPriority)와 같은 계산이어야 한다.
+ */
+export function previewRush(items: WorkItem[], rushId: string, input: MaterialInput) {
+  const { cfg, today } = input;
+  const up = <T extends { priority: number }>(x: T, hit: boolean): T => (hit ? { ...x, priority: 0 } : x);
+  const after = planMaterials({ ...input, demands: input.demands.map((d) => up(d, d.orderId === rushId)), planShorts: input.planShorts.map((p) => up(p, p.orderIds.includes(rushId))) });
+  const a = schedule(items, cfg, today);
+  const b = schedule(items.map((i) => ({ ...up(i, i.id === rushId), release: after.orders.get(i.id)?.release ?? "0000-00-00" })), cfg, today);
+  return { before: a.items.find((i) => i.id === rushId), after: b.items.find((i) => i.id === rushId), impacts: compareSchedules(a, b, cfg) };
 }
 
 export async function costParamsForPlan(tx: Tx) {

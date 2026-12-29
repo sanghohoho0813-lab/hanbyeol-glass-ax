@@ -218,16 +218,16 @@ function Evidence() {
             {tab === "setup" && (
             <div className="grid gap-5 @4xl/main:grid-cols-2">
               <Section
-                title="Baseline (도입 전 기준값)"
+                title="도입 전 기준값"
                 sub="현장 기록으로 측정한 값만 입력 — 측정 방법·출처·기간·표본을 함께 남깁니다"
                 right={
                   me?.role === "ceo" && (
                     <CmdForm
                       name="kpi.baseline"
-                      title="Baseline 기록"
-                      button="Baseline 기록"
-                      done="Baseline을 기록했습니다."
-                      intro="도입 전(또는 비교 기간) 실제 기록으로 계산한 값만 넣으세요. 추정·목표값은 Baseline이 아닙니다."
+                      title="도입 전 기준값 기록"
+                      button="기준값 기록"
+                      done="도입 전 기준값을 기록했습니다."
+                      intro="도입 전(또는 비교 기간) 실제 기록으로 계산한 값만 넣으세요. 추정·목표값은 기준값이 아닙니다."
                       fields={[
                         { k: "kpiKey", label: "KPI", type: "select", options: KPI_CONTRACTS.map((c) => [c.key, c.name]) },
                         { k: "scope", label: "비교 범위", type: "text", initial: "ALL", hint: "원판 사용원가는 재질 코드(예: CL8), 견적 처리시간은 접수 경로(PORTAL·PHONE …)별로 기록해야 개선율을 계산합니다. 나머지는 ALL" },
@@ -243,7 +243,7 @@ function Evidence() {
                 }
               >
                 {d.baselines.length === 0 ? (
-                  <p className="text-[0.84rem] text-ink-3">기록된 Baseline이 없습니다 → 개선율을 표시하지 않습니다.</p>
+                  <p className="text-[0.84rem] text-ink-3">기록된 기준값이 없습니다 → 개선율을 표시하지 않습니다.</p>
                 ) : (
                   <ul className="space-y-2">
                     {d.baselines.map((b, i) => (
@@ -273,7 +273,7 @@ function Evidence() {
             {tab === "basis" && (
             <Section
               title={`증거 기록 ${d.proofTotal.toLocaleString()}건`}
-              sub="Proof Event — 계기 → 판단 → 이유 → 사람 승인 → 실행 → 결과를 사건번호로 추적합니다"
+              sub="실행 증거 — 계기 → 판단 → 이유 → 사람 승인 → 실행 → 결과를 사건번호로 추적합니다"
               tour="evidence-proofs"
               testid="proof-list"
               right={
@@ -462,7 +462,7 @@ function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
               <Badge tone={NATURE_TONE[c.nature]} className="mt-1 self-start">
                 {NATURE_LABEL[c.nature]}
               </Badge>
-              <p className={cx("mt-2 text-[0.76rem]", c.delta !== null ? "font-bold text-ink" : "text-ink-3")}>{c.delta !== null ? `Baseline 대비 ${c.delta > 0 ? "+" : ""}${(c.delta * 100).toFixed(1)}%` : c.why}</p>
+              <p className={cx("mt-2 text-[0.76rem]", c.delta !== null ? "font-bold text-ink" : "text-ink-3")}>{c.delta !== null ? `도입 전 대비 ${c.delta > 0 ? "+" : ""}${(c.delta * 100).toFixed(1)}%` : c.why}</p>
             </li>
           ))}
         </ul>

@@ -9,6 +9,7 @@
  * 추적 필드(v5.0 §7): 대상(entity) · 명령 요청 번호(commandId) · 연결 ID(correlationId = 사건번호/계획번호) · 결과 판정(outcome)
  * 거래처 역할은 실증·코치 표에 접근할 수 없으므로, 거래처가 만든 이벤트는 내부 사용자의 다음 명령(또는 동기화 명령)에서 처리한다.
  */
+import { dayText } from "@/lib/shared/dateText";
 import type { DataClass, EvidenceClass } from "@/lib/shared/roles";
 import { v } from "@/lib/shared/v";
 import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar";
@@ -20,7 +21,7 @@ import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { billedShipment } from "./billing";
-import { shipForecast } from "./common";
+import { shipForecast, type ShipForecast } from "./common";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
 
@@ -254,7 +255,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       const pr = await openProof(tx, "RUSH_REPLAN", e.case_no);
       if (!pr) return;
       const ot = await onTimeOf(tx, e.case_no, e.created_at);
-      await settle(pr.id, `전량 출하 ${ot.shipDay} · 약속 출하일 ${ot.promised ?? "-"} → ${ot.ok ? "약속일 준수" : "약속일 지남"}`, ot.ok ? "SUCCESS" : "FAILURE", { onTime: ot.ok }, evidenceClassOf(e.data_class, true));
+      await settle(pr.id, `전량 출하 ${dayText(ot.shipDay)} · 약속 출하일 ${dayText(ot.promised)} → ${ot.ok ? "약속일 준수" : "약속일 지남"}`, ot.ok ? "SUCCESS" : "FAILURE", { onTime: ot.ok }, evidenceClassOf(e.data_class, true));
       return;
     }
     case "ORDER_CANCELLED": {
@@ -382,7 +383,7 @@ function kstHm(t: Date | string): string {
 }
 
 /** 현재 데이터에서 사용자별 미션 후보 계산 (점수 = 걸린 금액·긴급도) */
-export async function missionCandidates(tx: Tx, role: string, today: string, memberId?: string, now: Date = new Date()): Promise<MissionDraft[]> {
+export async function missionCandidates(tx: Tx, role: string, today: string, memberId?: string, now: Date = new Date(), known?: Map<string, ShipForecast>): Promise<MissionDraft[]> {
   const out: MissionDraft[] = [];
   const settings = (await tx.query<{ settings: { followUpDays?: number } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
   const follow = settings.followUpDays ?? 3;
@@ -433,7 +434,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
         // 출하 가능일이 지난 견적은 거래처가 발주할 수 없다 (D-37) — '회신 확인' 연락이 아니라 새 출하일로 다시 견적이 할 일
         if (shipDatePassed(q.ship_date, today)) {
           if (memberId && q.assignee_member_id && q.assignee_member_id !== memberId) continue;
-          out.push({ kind: "QUOTE_SHIP_PASSED", targetType: "rfq", targetId: q.rfq_id, caseNo: q.case_no, title: `${q.case_no} ${q.customer} 새 출하일로 다시 견적`, reason: `출하 가능일 ${q.ship_date} 지남 · 거래처가 이 견적으로 발주할 수 없음${q.status === "ACCEPTED" ? " (수락만 되고 발주 전)" : ""}`, expectedEffect: "지킬 수 없는 날짜 약속 없이 수주 기회 유지", route: `/ax/quotes/${q.rfq_id}`, verifyEvent: "QUOTE_SENT", score: 4000 + q.supply / 1500 });
+          out.push({ kind: "QUOTE_SHIP_PASSED", targetType: "rfq", targetId: q.rfq_id, caseNo: q.case_no, title: `${q.case_no} ${q.customer} 새 출하일로 다시 견적`, reason: `출하 가능일 ${dayText(q.ship_date)} 지남 · 거래처가 이 견적으로 발주할 수 없음${q.status === "ACCEPTED" ? " (수락만 되고 발주 전)" : ""}`, expectedEffect: "지킬 수 없는 날짜 약속 없이 수주 기회 유지", route: `/ax/quotes/${q.rfq_id}`, verifyEvent: "QUOTE_SENT", score: 4000 + q.supply / 1500 });
           continue;
         }
         if (q.status !== "SENT") continue;
@@ -453,7 +454,7 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
        from invoices i join customers c on c.id = i.customer_id join orders o on o.id = i.order_id where i.status in ('ISSUED','PARTIALLY_PAID') and i.due_on < $1 order by i.due_on limit 10`,
       [today],
     );
-    for (const i of overdue) out.push({ kind: "OVERDUE", targetType: "customer", targetId: i.customer_id, caseNo: i.case_no, title: `${i.customer} 미수금 확인`, reason: `결제 기한 ${i.due_on} 경과 · 미수 ${i.outstanding.toLocaleString()}원`, expectedEffect: "미수금 회수", route: `/ax/finance?customer=${i.customer_id}`, verifyEvent: "PAYMENT_RECORDED|CRM_ACTIVITY_LOGGED", score: i.outstanding / 1000 });
+    for (const i of overdue) out.push({ kind: "OVERDUE", targetType: "customer", targetId: i.customer_id, caseNo: i.case_no, title: `${i.customer} 미수금 확인`, reason: `결제 기한 ${dayText(i.due_on)} 경과 · 미수 ${i.outstanding.toLocaleString()}원`, expectedEffect: "미수금 회수", route: `/ax/finance?customer=${i.customer_id}`, verifyEvent: "PAYMENT_RECORDED|CRM_ACTIVITY_LOGGED", score: i.outstanding / 1000 });
     if (role === "ceo") {
       const cal = await tx.query<{ id: string; factor: string; sample_n: number }>(`select id, factor, sample_n from calibration_proposals where status = 'PROPOSED' limit 3`);
       for (const c of cal) out.push({ kind: "CALIBRATION", targetType: "calibration", targetId: c.id, caseNo: null, title: `원가 보정 제안 검토 (${CALIBRATION_FACTOR_LABEL[c.factor] ?? c.factor})`, reason: `종료 주문 ${c.sample_n}건의 예상-실제 차이`, expectedEffect: "다음 견적의 원가 정확도 개선", route: "/ax/profit", verifyEvent: "CALIBRATION_DECIDED", score: 800 });
@@ -464,17 +465,18 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
       `select o.id, o.case_no, c.name as customer, o.promised_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.status = 'CONFIRMED' order by o.promised_date nulls last limit 10`,
     );
     if (role === "production")
-      for (const o of unplanned) out.push({ kind: "PLAN_NEEDED", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 생산계획 수립`, reason: `약속 출하일 ${o.promised_date ?? "-"} · ${o.customer}`, expectedEffect: "원판 배치·통합 생산으로 원가 절감 (KPI-1)", route: `/ax/production?select=${o.id}`, verifyEvent: "PLAN_BUILT", score: 1500 - (o.promised_date ? calendarDaysBetween(today, o.promised_date) * 40 : 0) });
-    const forecast = await shipForecast(tx, today);
+      for (const o of unplanned) out.push({ kind: "PLAN_NEEDED", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 생산계획 수립`, reason: `약속 출하일 ${dayText(o.promised_date)} · ${o.customer}`, expectedEffect: "원판 배치·통합 생산으로 원가 절감 (KPI-1)", route: `/ax/production?select=${o.id}`, verifyEvent: "PLAN_BUILT", score: 1500 - (o.promised_date ? calendarDaysBetween(today, o.promised_date) * 40 : 0) });
+    // 대시보드는 이미 계산한 예상을 넘긴다 (같은 배치를 두 번 계산하지 않게)
+    const forecast = known ?? (await shipForecast(tx, today));
     const lateIds = [...forecast].filter(([, f]) => f.lateDays > 0).map(([id]) => id);
     const late = lateIds.length ? await tx.query<{ id: string; case_no: string; customer: string; promised_date: string; supply: number }>(
       `select o.id, o.case_no, c.name as customer, o.promised_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id limit 10`,
       [lateIds],
     ) : [];
-    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 지금 기준 예상 출하 ${forecast.get(o.id)!.ship} · ${o.customer}${forecast.get(o.id)!.sheetsToOrder ? ` · 원판 ${forecast.get(o.id)!.sheetsToOrder}장 발주 필요` : forecast.get(o.id)!.materialOn ? ` · 원판 입고 ${forecast.get(o.id)!.materialOn} 대기` : ""}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: forecast.get(o.id)!.sheetsToOrder ? "/ax/optimize?tab=needs" : `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
+    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${dayText(o.promised_date)} → 지금 기준 예상 출하 ${dayText(forecast.get(o.id)!.ship)} · ${o.customer}${forecast.get(o.id)!.sheetsToOrder ? ` · 원판 ${forecast.get(o.id)!.sheetsToOrder}장 발주 필요` : forecast.get(o.id)!.materialOn ? ` · 원판 입고 ${dayText(forecast.get(o.id)!.materialOn)} 대기` : ""}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: forecast.get(o.id)!.sheetsToOrder ? "/ax/optimize?tab=needs" : `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED|SHEET_ORDERED|SHEET_ORDER_MOVED", score: 3000 + o.supply / 1000 });
     if (role === "production") {
       const released = await tx.query<{ id: string; plan_no: string; planned_date: string }>(`select id, plan_no, planned_date from cut_plans where status = 'RELEASED' order by planned_date limit 5`);
-      for (const p of released) out.push({ kind: "CUT_PENDING", targetType: "cut_plan", targetId: p.id, caseNo: p.plan_no, title: `${p.plan_no} 재단 완료 기록`, reason: `작업일 ${p.planned_date} · 원판 소비·잔재를 기록해야 실제 원가가 남습니다`, expectedEffect: "실제 원판 사용원가(KPI-1) 실측", route: `/ax/production?plan=${p.id}`, verifyEvent: "CUT_DONE", score: 1800 });
+      for (const p of released) out.push({ kind: "CUT_PENDING", targetType: "cut_plan", targetId: p.id, caseNo: p.plan_no, title: `${p.plan_no} 재단 완료 기록`, reason: `작업일 ${dayText(p.planned_date)} · 원판 소비·잔재를 기록해야 실제 원가가 남습니다`, expectedEffect: "실제 원판 사용원가(KPI-1) 실측", route: `/ax/production?plan=${p.id}`, verifyEvent: "CUT_DONE", score: 1800 });
       const rework = await tx.query<{ id: string; order_id: string; case_no: string; qty: number }>(`select r.id, r.order_id, o.case_no, r.qty from rework_orders r join orders o on o.id = r.order_id where r.status in ('OPEN','IN_PROGRESS') limit 5`);
       for (const r of rework) out.push({ kind: "REWORK_OPEN", targetType: "order", targetId: r.order_id, caseNo: r.case_no, title: `${r.case_no} 재작업 ${r.qty}장 처리`, reason: "불합격분 재제작이 끝나야 출하할 수 있습니다", expectedEffect: "납기·재작업 손실 관리", route: `/ax/quality?order=${r.order_id}`, verifyEvent: "REWORK_CLOSED|REWORK_UPDATED|PLAN_BUILT", score: 2200 });
     }

@@ -69,10 +69,10 @@ export const PHASES: PhaseDef[] = [
     key: "W1_2",
     label: "W1~2",
     weeks: [1, 2],
-    title: "Baseline 측정 · 교육",
-    tasks: ["도입 전 견적 처리시간·수주 전환율을 장부·메일 기록으로 측정해 Baseline으로 남김", "최근 3개월 원판 매입·사용량 집계 (원판 사용원가 Baseline)", "제조조건·원가표 공장 확인 → 설정 새 버전 승인", "직원·거래처 담당자 사용 교육 (연습 모드에서 1~2회)"],
+    title: "기준값 측정 · 교육",
+    tasks: ["도입 전 견적 처리시간·수주 전환율을 장부·메일 기록으로 측정해 기준값으로 남김", "최근 3개월 원판 매입·사용량 집계 (원판 사용원가 기준값)", "제조조건·원가표 공장 확인 → 설정 새 버전 승인", "직원·거래처 담당자 사용 교육 (연습 모드에서 1~2회)"],
     exit: [
-      { key: "BASELINE", label: "KPI Baseline 기록" },
+      { key: "BASELINE", label: "도입 전 KPI 기준값 기록" },
       { key: "CONFIG", label: "제조조건 공장 확인" },
       { key: "COST", label: "원가 설정 실제 원가표 반영" },
       { key: "SKU_PRICE", label: "원판 매입 단가 확인" },
@@ -104,7 +104,7 @@ export const PHASES: PhaseDef[] = [
     label: "W9~12",
     weeks: [9, 12],
     title: "비교 · 채택 · 경제 효과 평가",
-    tasks: ["Baseline과 같은 정의·범위로 비교 (다른 범위끼리 비교 금지)", "예상-실제 원가 정산 표본으로 원가 보정 1회 검토", "계속 사용·범위 확대·중단 결정 · 외부 변화(설비·인력·가격) 기록"],
+    tasks: ["도입 전 기준값과 같은 정의·범위로 비교 (다른 범위끼리 비교 금지)", "예상-실제 원가 정산 표본으로 원가 보정 1회 검토", "계속 사용·범위 확대·중단 결정 · 외부 변화(설비·인력·가격) 기록"],
     exit: [{ key: "CLOSEOUT", label: "원가 정산 표본 확보" }],
   },
 ];
@@ -171,7 +171,7 @@ export function summaryChanges(kpis: KpiValue[]): SummaryChange[] {
     .map((k) => {
       const c = KPI_CONTRACTS.find((x) => x.key === k.key)!;
       const nature = natureOf(k);
-      const why = k.value === null ? "측정된 값이 없습니다" : k.dataClass !== "LIVE" ? "데모 데이터 — 개선 효과로 쓸 수 없음" : !k.baseline ? "Baseline 미기록 → 개선율 표시 안 함" : !k.sufficient ? `표본 부족 (${k.sample}/${c.minSample})` : "";
+      const why = k.value === null ? "측정된 값이 없습니다" : k.dataClass !== "LIVE" ? "데모 데이터 — 개선 효과로 쓸 수 없음" : !k.baseline ? "기준값 미기록 → 개선율 표시 안 함" : !k.sufficient ? `표본 부족 (${k.sample}/${c.minSample})` : "";
       return { key: k.key, label: c.name, value: k.value, unit: c.unit, delta: why ? null : k.delta, nature, why };
     });
   // 개선율이 있는 것 먼저, 그다음 값이 있는 것
@@ -184,7 +184,7 @@ const ACTION_OF: Record<string, { title: string; route: string }> = {
   CONFIG: { title: "제조조건을 공장과 확인하고 새 버전 승인", route: "/ax/settings" },
   COST: { title: "실제 원가표로 원가 설정 갱신", route: "/ax/settings" },
   SKU_PRICE: { title: "원판 규격별 매입 단가 확인 (설정 → 원판 규격)", route: "/ax/settings" },
-  BASELINE: { title: "도입 전 Baseline 측정값 기록", route: "/ax/evidence?tab=setup" },
+  BASELINE: { title: "도입 전 기준값 기록", route: "/ax/evidence?tab=setup" },
   LIVE_DATA: { title: "운영 배포는 별도 DB로 설치 (GO_LIVE.md · SETUP.md 3장)", route: "/ax/admin?tab=ops" },
   INSPECTION: { title: "출하 단계 주문의 검사 기록 채우기", route: "/ax/quality" },
   DELIVERY_COST: { title: "출하 건 실제 운송비 기록", route: "/ax/finance?tab=ship" },

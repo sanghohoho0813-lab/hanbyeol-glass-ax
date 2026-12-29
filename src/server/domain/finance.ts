@@ -454,7 +454,7 @@ export const holdOrder = command({
     await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { status: o.status_before_hold ?? "CONFIRMED", hold_reason: "" });
     await recomputeOrder(cx.tx, a.orderId);
   }
-  await rescheduleAll(cx);
+  await rescheduleAll(cx, a.hold ? "다른 주문 보류" : "주문 보류 해제");
   await cx.audit("order", a.orderId, { status: o.status }, { hold: a.hold, reason: a.reason }, o.case_no);
   await cx.emit({ type: a.hold ? "ORDER_HELD" : "ORDER_RESUMED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { reason: a.reason } });
   return { ok: true };
@@ -490,7 +490,7 @@ export const cancelOrder = command({
   await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { status: "CANCELLED", status_before_cancel: o.status, cancel_reason: a.reason, cancelled_at: cx.now, cancelled_by: cx.actor.memberId, customer_stage: "CANCELLED", cancel_requested: false });
   await cx.tx.query(`update production_jobs set status = 'CANCELLED' where order_id = $1 and status <> 'DONE'`, [a.orderId]);
   await cx.tx.query(`update shipments set status = 'CANCELLED' where order_id = $1 and status = 'PLANNED'`, [a.orderId]);
-  await rescheduleAll(cx);
+  await rescheduleAll(cx, "다른 주문 취소");
   await cx.audit("order", a.orderId, { status: o.status }, { status: "CANCELLED", reason: a.reason, productionStarted: started, plansCancelled: plans.map((p) => p.plan_no) }, o.case_no);
   await cx.emit({ type: "ORDER_CANCELLED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { reason: a.reason, productionStarted: started } });
   return { plansCancelled: plans.map((p) => p.plan_no), productionStarted: started };
@@ -507,7 +507,7 @@ export const restoreOrder = command({
   await cx.tx.query(`update orders set cancelled_at = null, cancelled_by = null where id = $1`, [a.orderId]);
   await cx.tx.query(`update production_jobs set status = 'PLANNED' where order_id = $1 and status = 'CANCELLED'`, [a.orderId]);
   await recomputeOrder(cx.tx, a.orderId);
-  await rescheduleAll(cx);
+  await rescheduleAll(cx, "주문 복구");
   await cx.audit("order", a.orderId, { status: "CANCELLED" }, { status: "RESTORED", reason: a.reason }, o.case_no);
   await cx.emit({ type: "ORDER_RESTORED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { reason: a.reason } });
   return { ok: true };

@@ -299,7 +299,7 @@ function Exports() {
           </Button>
         )}
         <Button variant="secondary" icon={<Download size={16} />} busy={busy === "proof-events"} onClick={() => exp("proof-events", { all: "proofs" }, [["event_type", "유형"], ["case_no", "사건번호"], ["evidence_class", "증거 분류"], ["status", "상태"], ["trigger", "Trigger"], ["decision", "Decision"], ["why", "Why"], ["human_approval", "Approval"], ["action", "Action"], ["result", "Result"], ["created_at", "기록 시각"]])}>
-          Proof Event
+          실행 증거
         </Button>
       </div>
       <ErrorBox error={err} />

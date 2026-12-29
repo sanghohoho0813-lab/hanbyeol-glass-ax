@@ -56,7 +56,7 @@ export function CmdButton({ name, args, children, variant = "secondary", size = 
 }
 
 /** 사유(또는 메모)가 필요한 명령 */
-export function ReasonButton({ name, args, field = "reason", label = "사유", title, body, children, variant = "secondary", size = "md", icon, ok = "저장", done, onDone, min = 2, multiline = true, disabled, testid, extra }: { name: string; args: Record<string, unknown>; field?: string; label?: string; title: string; body?: ReactNode; children: ReactNode; variant?: Variant; size?: "sm" | "md" | "lg"; icon?: ReactNode; ok?: string; done?: string; onDone?: (r: unknown) => void; min?: number; multiline?: boolean; disabled?: boolean; testid?: string; extra?: (v: Record<string, unknown>, set: (p: Record<string, unknown>) => void) => ReactNode }) {
+export function ReasonButton({ name, args, field = "reason", label = "사유", title, body, children, variant = "secondary", size = "md", icon, ok = "저장", done, onDone, min = 2, multiline = true, disabled, testid, extra }: { name: string; args: Record<string, unknown>; field?: string; label?: string; title: string; body?: ReactNode; children: ReactNode; variant?: Variant; size?: "sm" | "md" | "lg"; icon?: ReactNode; ok?: string; done?: string | ((r: unknown) => { tone: "ok" | "warn"; text: string }); onDone?: (r: unknown) => void; min?: number; multiline?: boolean; disabled?: boolean; testid?: string; extra?: (v: Record<string, unknown>, set: (p: Record<string, unknown>) => void) => ReactNode }) {
   const cmd = useCommand();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -68,7 +68,8 @@ export function ReasonButton({ name, args, field = "reason", label = "사유", t
       setOpen(false);
       setText("");
       setMore({});
-      if (done) toast("ok", done);
+      const d = typeof done === "function" ? done(r) : done ? { tone: "ok" as const, text: done } : null;
+      if (d) toast(d.tone, d.text);
       onDone?.(r);
     }
   }

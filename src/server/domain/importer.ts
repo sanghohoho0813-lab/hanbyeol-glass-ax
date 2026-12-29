@@ -17,6 +17,7 @@ import { command, insertRow, newId, nextNumber, one, yymmdd, type Cx } from "../
 import { elevated } from "../context";
 import type { Tx } from "../sql";
 import { addMove, lockInventory, skuBalance } from "./inventory";
+import { rescheduleAll } from "./reschedule";
 
 export const KINDS = ["CUSTOMERS", "SHEET_STOCK", "REMNANTS"] as const;
 export const rowsArg = v.arr(v.record(v.str({ max: 1000 }), { maxKeys: 20 }), { min: 1, max: MAX_IMPORT_ROWS, label: "행" });
@@ -70,7 +71,7 @@ export async function checkRows(tx: Tx, kind: ImportKind, raw: Record<string, st
   } else {
     const mats = await materialIndex(tx);
     const skus = new Set((await tx.query<{ id: string }>(`select id from sheet_skus where active`)).map((s) => s.id));
-    const lots = new Set((await tx.query<{ lot_no: string }>(`select lot_no from sheet_lots`)).map((s) => s.lot_no));
+    const lots = new Set((await tx.query<{ lot_no: string }>(`select lot_no from sheet_lots where cancelled_at is null`)).map((s) => s.lot_no));
     const fileLots = new Set<string>();
     for (const r of out) {
       if (r.status === "ERROR") continue;
@@ -181,7 +182,10 @@ export const importCommit = command({
   await insertRow(cx.tx, "import_batches", { id: batchId, company_id: cx.actor.companyId, kind: a.kind, file_name: a.fileName, status: "DONE", content_hash: contentHash, rows_total: s.total, rows_created: ids.length, rows_skipped: s.duplicate, entity_ids: ids, report, data_class: dc, created_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("import_batch", batchId, null, { kind: a.kind, fileName: a.fileName, created: ids.length, skipped: s.duplicate, dataClass: dc });
   await cx.emit({ type: "IMPORT_COMMITTED", entityType: "import_batch", entityId: batchId, payload: { kind: a.kind, created: ids.length, skipped: s.duplicate, dataClass: dc } });
-  return { batchId, created: ids.length, skipped: s.duplicate, dataClass: dc };
+  // 원판·잔재가 늘면 기다리던 주문의 출하 예정일이 당겨진다. 이관은 발주와 잇지 않으므로, 같은 규격의 들어올 발주가 있으면 알려준다
+  const again = a.kind === "CUSTOMERS" ? null : await rescheduleAll(cx, "재고 이관");
+  const openPurchases = a.kind === "SHEET_STOCK" ? Number((await cx.tx.query<{ n: number }>(`select count(*)::int as n from sheet_orders where status = 'ORDERED' and qty > received_qty and sku_id = any($1)`, [[...new Set(rows.filter((x) => x.status === "OK").map((x) => x.resolved!.skuId))]]))[0].n) : 0;
+  return { batchId, created: ids.length, skipped: s.duplicate, dataClass: dc, moved: again?.impacts.length ?? 0, openPurchases };
 });
 
 /** 묶음 되돌리기 — 이후 업무에 쓰인 자료가 하나라도 있으면 전부 거부 (부분 되돌리기 없음) */
@@ -229,6 +233,7 @@ export const importRevert = command({
   }
   await cx.tx.query(`update import_batches set status = 'REVERTED', reverted_by = $2, reverted_at = $3, revert_reason = $4, version = version + 1 where id = $1`, [a.batchId, cx.actor.memberId, cx.now.toISOString(), a.reason]);
   await cx.emit({ type: "IMPORT_REVERTED", entityType: "import_batch", entityId: a.batchId, payload: { kind: b.kind, count: ids.length } });
+  if (b.kind !== "CUSTOMERS") await rescheduleAll(cx, "재고 이관 취소");
   return { ok: true, count: ids.length };
 });
 

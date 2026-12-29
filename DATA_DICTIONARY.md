@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 53개 · 열 715개 (마이그레이션 18개 적용 결과)
+표 53개 · 열 717개 (마이그레이션 19개 적용 결과)
 
 ### `companies`
 
@@ -207,6 +207,8 @@
 | `created_at` | timestamp with time zone |  | now() |
 | `price_source` | text |  | 'ENTERED'::text |
 | `sheet_order_id` | text | ✓ |  |
+| `cancelled_at` | timestamp with time zone | ✓ |  |
+| `cancel_reason` | text |  | ''::text |
 
 ### `inventory_moves`
 

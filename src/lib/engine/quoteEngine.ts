@@ -11,8 +11,9 @@
  *  7) 수주 판단: 권장 / 조건부 / 재검토 / 불가 + 대안(가격·납기·통합·회전·잔재·분할)
  * 모든 단계는 calcSteps로 계산 근거를 남긴다. 같은 입력 → 같은 결과 (시드 고정).
  */
+import { dayText } from "@/lib/shared/dateText";
 import { costSourceLabel, DEMO_COST_PARAMS, GLASS_KG_PER_M2_MM, materialMap, type CostParams, type FactoryConfig } from "./config";
-import { releaseForShort, type Incoming } from "./material";
+import { addLast, planMaterials, type MatDemand, type MaterialInput, type MaterialPlan, type OrderMaterial } from "./material";
 import { planFurnace, loadShareByRef, type FurnacePiece, type FurnacePlan } from "./furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestResult, type NestStock } from "./nesting";
 import { checkLines } from "./rules";
@@ -46,10 +47,11 @@ export interface EngineContext {
   skus: SheetSku[];
   /** 원판 규격 id → 사용 가능 장수 (재고 − 예약) */
   sheetStock: Record<string, number>;
-  /** 확정된 다른 주문이 쓸 몫을 뺀 장수 — 부족·시작 가능일은 이 값으로 판단한다 (없으면 sheetStock). 원가 비교용 배치는 sheetStock 그대로 */
-  freeStock?: Record<string, number>;
-  /** 확정 주문 몫을 뺀 입고 예정 원판 */
-  freeIncoming?: Incoming[];
+  /**
+   * 확정 주문이 원판을 어떻게 나눠 쓰는지 — 부족·시작 가능일은 확정 주문 몫(재고·입고 예정·잔재)을 뺀 뒤 판단한다.
+   * 없으면 다른 주문이 없는 것으로 본다. 원가 비교용 배치는 sheetStock 그대로.
+   */
+  material?: { input: MaterialInput; plan: MaterialPlan };
   remnants: RemnantStock[];
   /** 이미 확정된 주문의 남은 공정 작업 */
   openWork: WorkItem[];
@@ -87,7 +89,7 @@ export interface Reason {
 }
 
 export interface Alternative {
-  code: "PRICE_FLOOR" | "MERGE" | "DATE" | "REPRIORITIZE" | "ROTATION" | "REMNANT" | "SHORTAGE" | "SPLIT" | "SPEC";
+  code: "PRICE_FLOOR" | "MERGE" | "DATE" | "REPRIORITIZE" | "ROTATION" | "REMNANT" | "SHORTAGE" | "SHEET_AGAIN" | "SPLIT" | "SPEC";
   title: string;
   detail: string;
   /** 이 대안의 공급가 (있으면) */
@@ -155,6 +157,8 @@ export interface QuoteResult {
     impacts: RushImpact[];
     shortage: { skuId: string; need: number; available: number; short: number; /** 부족분 중 이미 발주해 들어올 장수 (예전 계산 결과에는 없음) */ fromIncoming?: number; label?: string }[];
     releaseDate: string;
+    /** 늦게 들어올 발주를 기다리지 않고 오늘 따로 발주했을 때의 출하일 (더 빠를 때만) */
+    ifOrdered?: string;
     requestedDate?: string;
     overloaded: boolean;
   };
@@ -215,10 +219,10 @@ function stocksFor(materialId: string, ctx: EngineContext, raw: Record<string, n
       w: s.widthMm,
       h: s.heightMm,
       unitCost: raw?.[materialId] || ctx.cost.sheetPricePerM2[materialId] ? won(ppm * areaM2(s.widthMm, s.heightMm)) : s.unitCost,
-      available: unlimited ? Number.POSITIVE_INFINITY : ((withRemnants ? (ctx.freeStock ?? ctx.sheetStock) : ctx.sheetStock)[s.id] ?? 0),
+      available: unlimited ? Number.POSITIVE_INFINITY : ((withRemnants ? (ctx.material?.plan.free ?? ctx.sheetStock) : ctx.sheetStock)[s.id] ?? 0),
     }));
   const rems: NestStock[] = withRemnants
-    ? ctx.remnants.filter((r) => r.materialId === materialId).map((r) => ({ kind: "REMNANT", id: r.id, materialId, w: r.widthMm, h: r.heightMm, unitCost: 0, available: 1 }))
+    ? (ctx.material?.plan.freeRemnants ?? ctx.remnants).filter((r) => r.materialId === materialId).map((r) => ({ kind: "REMNANT", id: r.id, materialId, w: r.widthMm, h: r.heightMm, unitCost: 0, available: 1 }))
     : [];
   return [...rems, ...sheets];
 }
@@ -363,7 +367,7 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
   const mats = materialMap(ctx.materials);
   const steps: CalcStep[] = [];
   const violations = checkLines(input.lines, cfg, mats);
-  const digest = hash32(JSON.stringify({ i: input, c: cfg.version, p: ctx.cost.version, s: ctx.sheetStock, r: ctx.remnants.map((r) => r.id) })).toString(16);
+  const digest = hash32(JSON.stringify({ i: input, c: cfg.version, p: ctx.cost.version, s: ctx.sheetStock, r: ctx.remnants.map((r) => r.id), m: ctx.material && [ctx.material.plan.free, ctx.material.plan.freeIncoming, ctx.material.plan.freeRemnants.map((r) => r.id)] })).toString(16);
   const productAreaM2 = input.lines.reduce((s, l) => s + areaM2(l.widthMm, l.heightMm) * l.qty, 0);
   let blocked = violations.some((v) => v.severity === "BLOCK");
 
@@ -416,15 +420,19 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
   const standalone = costOf(input.lines, opt, furnace, ctx, input, mats, steps, "원가(개별 생산)");
 
   // ── 5) 원판 부족 → 시작 가능일 (통합 생산도 원판이 와야 시작한다) ──
-  const { release, shortage } = releaseForShort(shortageOf(rem, ctx, mats), ctx.freeIncoming ?? [], input.today, cfg);
+  const sheets = sheetPlan(input, ctx, pieces);
+  const { release, shortage, releaseIfOrdered } = sheets;
 
   // ── 6) 통합 생산 · 일정 ──
   const merge = analyzeMerge(input, ctx, mats, opt, furnace, standalone, blocked, release);
-  const newWork: WorkItem = { id: "NEW", caseNo: "신규", label: "이번 견적", due: input.requestedDate, priority: 5, release, stages: stageWork(input.lines, cfg, mats) };
+  const newWork: WorkItem = { id: "NEW", caseNo: "신규", label: "이번 견적", due: input.requestedDate, priority: NEW_PRIORITY, release, stages: stageWork(input.lines, cfg, mats) };
   const existing = ctx.openWork;
   const keepRes = schedule([...existing.map((w) => ({ ...w })), { ...newWork, priority: 9 }], cfg, input.today, { keepOrder: false });
   const baseRes = schedule(existing, cfg, input.today);
-  const reRes = schedule([...existing, newWork], cfg, input.today);
+  // 납기순으로 끼워 넣으면 일정뿐 아니라 원판도 다시 나눈다 (석 달 뒤 주문이 잡고 있는 재고를 급한 주문이 먼저 쓸 수 있다)
+  const reRes = schedule([...existing.map((w) => ({ ...w, release: sheets.reprioritized ? (sheets.reprioritized.get(w.id)?.release ?? NOW) : w.release })), { ...newWork, release: sheets.reprioritized ? (sheets.reprioritized.get(NEW_ID)?.release ?? input.today) : release }], cfg, input.today);
+  // 입고 예정이 늦으면: 기다리지 않고 오늘 따로 발주했을 때의 출하일
+  const ifOrdered = releaseIfOrdered ? schedule([...existing.map((w) => ({ ...w })), { ...newWork, priority: 9, release: releaseIfOrdered }], cfg, input.today, { keepOrder: false }).items.find((i) => i.id === NEW_ID)!.shipDate : undefined;
   const impacts = compareSchedules(baseRes, reRes, cfg);
   const keepPlan = keepRes.items.find((i) => i.id === "NEW")!;
   const reprioritized = reRes.items.find((i) => i.id === "NEW")!;
@@ -453,7 +461,7 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
   if (input.targetPrice) steps.push({ group: "가격", label: "거래처 희망가 마진", formula: "(희망가 − 원가) ÷ 희망가", value: round((marginAtTarget ?? 0) * 100, 1), unit: "%" });
 
   // ── 7) 판단 ──
-  const decision = decide({ input, ctx, violations, blocked, standalone, merge, nesting, keepPlan, reprioritized, impacts, shortage, release, recommended, floor, basisCost, marginAtTarget, useMerged, mats });
+  const decision = decide({ input, ctx, violations, blocked, standalone, merge, nesting, keepPlan, reprioritized, impacts, shortage, release, ifOrdered, recommended, floor, basisCost, marginAtTarget, useMerged, mats });
 
   return {
     engineVersion: ENGINE_VERSION,
@@ -468,7 +476,7 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
     furnace,
     cost: { basis: useMerged ? "MERGED" : "STANDALONE", standalone, merged: merge.applied.length ? { ...standalone, total: merge.newOrderMergedCost } : undefined },
     price: { recommended, floor, vat, totalWithVat: recommended + vat, lines: lineRows, estCost: won(basisCost), estMarginRate, targetPrice: input.targetPrice, marginAtTarget },
-    schedule: { keepPlan, reprioritized, impacts, shortage, releaseDate: release, requestedDate: input.requestedDate, overloaded: keepRes.overloaded || reRes.overloaded },
+    schedule: { keepPlan, reprioritized, impacts, shortage, releaseDate: release, ifOrdered, requestedDate: input.requestedDate, overloaded: keepRes.overloaded || reRes.overloaded },
     merge,
     decision,
     calcSteps: steps,
@@ -482,17 +490,37 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
   };
 }
 
-function shortageOf(plans: NestResult[], ctx: EngineContext, mats: Map<string, Material>) {
+const NEW_ID = "NEW";
+const NEW_PRIORITY = 5;
+const NOW = "0000-00-00";
+
+/** 이 견적의 원판: 확정 주문 뒤에 세웠을 때(기존 주문 영향 없음)와, 모자라면 납기순으로 끼워 넣었을 때 */
+function sheetPlan(input: QuoteEngineInput, ctx: EngineContext, pieces: NestPiece[]) {
+  const mats = materialMap(ctx.materials);
   const label = (id: string) => {
     const k = ctx.skus.find((x) => x.id === id);
     return k ? `${mats.get(k.materialId)?.name ?? k.materialId} ${k.widthMm}×${k.heightMm}` : id;
   };
-  const free = ctx.freeStock ?? ctx.sheetStock;
-  const need = new Map<string, number>();
-  for (const n of plans) for (const s of n.stocks) if (s.kind === "SHEET") need.set(s.stockId, (need.get(s.stockId) ?? 0) + 1);
-  return [...need.entries()]
-    .map(([skuId, n]) => ({ skuId, label: label(skuId), need: n, available: free[skuId] ?? 0, short: Math.max(0, n - (free[skuId] ?? 0)) }))
-    .filter((x) => x.short > 0);
+  const base: MaterialInput = ctx.material?.input ?? { demands: [], planShorts: [], skus: ctx.skus, available: ctx.sheetStock, remnants: ctx.remnants, incoming: [], cfg: ctx.cfg, today: input.today };
+  const plan = ctx.material?.plan ?? planMaterials(base);
+  const demands: MatDemand[] = [...new Set(pieces.map((p) => p.materialId))].sort().map((materialId) => ({ orderId: NEW_ID, priority: NEW_PRIORITY, due: input.requestedDate, materialId, pieces: pieces.filter((p) => p.materialId === materialId) }));
+  const mine: OrderMaterial | undefined = addLast(plan, demands, base).orders.get(NEW_ID);
+  const by = new Map<string, { need: number; available: number; fromIncoming: number }>();
+  for (const c of mine?.claims ?? []) {
+    const x = by.get(c.skuId) ?? { need: 0, available: 0, fromIncoming: 0 };
+    x.need += c.sheets;
+    if (c.from === "STOCK") x.available += c.sheets;
+    if (c.from === "INCOMING") x.fromIncoming += c.sheets;
+    by.set(c.skuId, x);
+  }
+  const shortage = [...by].map(([skuId, x]) => ({ skuId, label: label(skuId), need: x.need, available: x.available, short: x.need - x.available, fromIncoming: x.fromIncoming })).filter((x) => x.short > 0);
+  return {
+    release: mine?.release ?? input.today,
+    releaseIfOrdered: mine?.releaseIfOrdered ?? null,
+    shortage,
+    // 기다릴 원판이 없으면 순서를 바꿔도 원판 때문에 달라질 것이 없다
+    reprioritized: mine?.release ? planMaterials({ ...base, demands: [...base.demands, ...demands] }).orders : null,
+  };
 }
 
 function analyzeMerge(input: QuoteEngineInput, ctx: EngineContext, mats: Map<string, Material>, newOpt: NestResult[], newFurnace: FurnacePlan, standalone: CostBreakdown, blocked: boolean, release: string): MergeAnalysis {
@@ -550,7 +578,9 @@ function analyzeMerge(input: QuoteEngineInput, ctx: EngineContext, mats: Map<str
   const ids = new Set(chosen.map((m) => m.orderId));
   const others = ctx.openWork.filter((w) => !ids.has(w.id));
   const dues = [input.requestedDate, ...chosen.map((m) => m.promisedDate)].filter(Boolean) as string[];
-  const mergedItem: WorkItem = { id: "MERGED", caseNo: "통합", label: "통합 생산", due: dues.sort()[0], priority: 5, release, stages: stageWork(allLines, cfg, mats, mFurn) };
+  // 함께 만들려면 대상 주문의 원판까지 다 모여야 한다
+  const start = ctx.openWork.filter((w) => ids.has(w.id)).reduce((m, w) => (w.release && w.release > m ? w.release : m), release);
+  const mergedItem: WorkItem = { id: "MERGED", caseNo: "통합", label: "통합 생산", due: dues.sort()[0], priority: 5, release: start, stages: stageWork(allLines, cfg, mats, mFurn) };
   const res = schedule([...others, mergedItem], cfg, input.today);
   const ship = res.items.find((i) => i.id === "MERGED")!.shipDate;
   const delayed = chosen
@@ -592,6 +622,8 @@ interface DecideArgs {
   impacts: RushImpact[];
   shortage: { skuId: string; label: string; need: number; available: number; short: number; fromIncoming: number }[];
   release: string;
+  /** 늦게 들어올 발주를 기다리지 않고 오늘 따로 발주했을 때의 출하일 */
+  ifOrdered?: string;
   recommended: number;
   floor: number;
   basisCost: number;
@@ -636,26 +668,28 @@ function decide(a: DecideArgs): { verdict: Verdict; reasons: Reason[]; alternati
   // 납기
   const req = a.input.requestedDate;
   if (req) {
-    if (a.keepPlan.shipDate <= req) reasons.push({ code: "DATE_OK", level: "OK", text: `희망 출하일 ${req} 충족 — 기존 계획 유지 시 ${a.keepPlan.shipDate} 출하 가능` });
+    if (a.keepPlan.shipDate <= req) reasons.push({ code: "DATE_OK", level: "OK", text: `희망 출하일 ${dayText(req)}까지 가능 — 기존 계획을 그대로 두고 ${dayText(a.keepPlan.shipDate)} 출하` });
     else if (a.reprioritized.shipDate <= req) {
       const late = a.impacts.filter((i) => i.becameLate);
-      reasons.push({ code: "DATE_REPRIORITIZE", level: late.length ? "RISK" : "WARN", text: `희망 출하일 ${req}은 재배치해야 가능 (${a.reprioritized.shipDate}) · 다른 주문 지연 ${a.impacts.length}건${late.length ? ` (약속일 초과 ${late.length}건)` : ""}` });
-      alts.push({ code: "REPRIORITIZE", title: "생산 순서 재배치", detail: a.impacts.length ? a.impacts.slice(0, 4).map((i) => `${i.caseNo} ${i.before}→${i.after}`).join(" · ") : "다른 주문 영향 없음", shipDate: a.reprioritized.shipDate });
+      reasons.push({ code: "DATE_REPRIORITIZE", level: late.length ? "RISK" : "WARN", text: `희망 출하일 ${dayText(req)}은 재배치해야 가능 (${dayText(a.reprioritized.shipDate)}) · 다른 주문 지연 ${a.impacts.length}건${late.length ? ` (약속일 초과 ${late.length}건)` : ""}` });
+      alts.push({ code: "REPRIORITIZE", title: "생산 순서 재배치", detail: a.impacts.length ? a.impacts.slice(0, 4).map((i) => `${i.caseNo} ${dayText(i.before)} → ${dayText(i.after)}`).join(" · ") : "다른 주문 영향 없음", shipDate: a.reprioritized.shipDate });
       lower(late.length ? "REVIEW" : "CONDITIONAL");
     } else {
-      reasons.push({ code: "DATE_INFEASIBLE", level: "RISK", text: `희망 출하일 ${req} 불가 — 가장 빠른 출하 ${a.reprioritized.shipDate}` });
+      reasons.push({ code: "DATE_INFEASIBLE", level: "RISK", text: `희망 출하일 ${dayText(req)} 불가 — 가장 빠른 출하 ${dayText(a.reprioritized.shipDate)}` });
       lower("REVIEW");
     }
-    if (a.keepPlan.shipDate > req) alts.push({ code: "DATE", title: "출하일 조정", detail: `${a.keepPlan.shipDate}로 조정하면 기존 주문에 영향 없이 생산 가능합니다.`, shipDate: a.keepPlan.shipDate });
-  } else reasons.push({ code: "DATE_NONE", level: "INFO", text: `희망 출하일 없음 — 가장 빠른 출하 가능일 ${a.keepPlan.shipDate}` });
+    if (a.keepPlan.shipDate > req) alts.push({ code: "DATE", title: "출하일 조정", detail: `${dayText(a.keepPlan.shipDate)}로 조정하면 기존 주문에 영향 없이 생산 가능합니다.`, shipDate: a.keepPlan.shipDate });
+  } else reasons.push({ code: "DATE_NONE", level: "INFO", text: `희망 출하일 없음 — 가장 빠른 출하 가능일 ${dayText(a.keepPlan.shipDate)}` });
   // 재고
   if (a.shortage.length) {
     const sum = (f: (x: { short: number; fromIncoming: number }) => number) => a.shortage.reduce((s, x) => s + f(x), 0);
     const buy = a.shortage.filter((x) => x.short > x.fromIncoming);
     const list = (xs: typeof a.shortage, f: (x: (typeof a.shortage)[number]) => number) => xs.map((x) => `${x.label} ${f(x)}장`).join(", ");
     const inc = sum((x) => x.fromIncoming);
-    reasons.push({ code: "SHORTAGE", level: "WARN", text: `원판 재고 부족 ${sum((x) => x.short)}장 (${list(a.shortage, (x) => x.short)}) — 확정된 다른 주문 몫을 뺀 재고 기준 · ${inc ? `이미 발주한 원판 ${inc}장 사용 · ` : ""}${a.release}부터 시작 가능` });
+    reasons.push({ code: "SHORTAGE", level: "WARN", text: `원판 재고 부족 ${sum((x) => x.short)}장 (${list(a.shortage, (x) => x.short)}) — 확정된 다른 주문 몫을 뺀 재고 기준 · ${inc ? `이미 발주한 원판 ${inc}장 사용 · ` : ""}${dayText(a.release)}부터 시작 가능` });
     if (buy.length) alts.push({ code: "SHORTAGE", title: "원판 발주 필요", detail: `${list(buy, (x) => x.short - x.fromIncoming)} 발주 → 오늘 발주하면 ${cfg.purchaseLeadDays}근무일 뒤 입고로 계산` });
+    if (a.ifOrdered && a.ifOrdered < a.keepPlan.shipDate)
+      alts.push({ code: "SHEET_AGAIN", title: "원판 따로 발주", detail: `이미 낸 발주의 입고 예정일이 늦습니다. 기다리지 않고 오늘 ${inc}장을 따로 발주해 ${cfg.purchaseLeadDays}근무일 안에 받을 수 있으면 더 일찍 출하합니다 — 공급사에 재고를 먼저 확인하세요.`, shipDate: a.ifOrdered });
     lower("CONDITIONAL");
   }
   if (a.useMerged) reasons.push({ code: "MERGE_BASIS", level: "INFO", text: `통합 생산(${a.merge.applied.join(", ")}) 기준 원가 — 대상 주문이 취소·변경되면 발주 확정 시 원가를 다시 계산합니다` });

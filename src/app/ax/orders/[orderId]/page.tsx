@@ -41,7 +41,7 @@ interface Line {
 }
 interface Detail {
   /** 지금 기준 출하 예상 (출하가 남은 주문만) */
-  forecast: { ship: string; lateDays: number; materialOn: string | null; sheetsToOrder: number } | null;
+  forecast: { ship: string | null; lateDays: number; materialOn: string | null; sheetsToOrder: number; noSheet: number; shipIfOrdered: string | null } | null;
   order: Record<string, unknown> & { id: string; case_no: string; status: string; customer_stage: string; customer_name: string; customer_id: string; promised_date: string | null; planned_ship_date: string | null; priority: number; version: number; supply_amount: number | null; total: number | null; site_name: string; po_no: string; cancel_requested: boolean; cancel_reason?: string; rfq_id: string; confirmed_at: string; hold_reason?: string; due_prev: string | null; due_change_cause: "US" | "CUSTOMER" | null; due_note: string };
   lines: Line[];
   plans: { id: string; plan_no: string; status: string; material_id: string; sheets: string; planned_date: string }[];
@@ -140,17 +140,29 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
               }
             />
             {o.cancel_requested && <Notice tone="warn" title="거래처가 취소를 요청했습니다">{String(o.cancel_reason ?? "")} — 확인 후 &lsquo;취소&rsquo; 또는 거래처와 협의하세요.</Notice>}
+            {!!d.forecast?.noSheet && (
+              <Notice tone="bad" title={`맞는 원판 규격이 없는 조각 ${d.forecast.noSheet}개`}>
+                사용 중인 원판 규격 어디에도 들어가지 않아 계획을 세울 수 없고, 출하 예정일도 계산할 수 없습니다. 규격을 다시 켜거나 새로 등록하거나, 거래처와 치수·접합 방식을 상의해주세요.
+                <span className="mt-2 flex flex-wrap items-center gap-2">
+                  <LinkButton href="/ax/optimize?tab=needs" size="sm" className="min-h-[44px]">
+                    원판 소요·발주 보기
+                  </LinkButton>
+                  {biz && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} plannedShipments={d.shipments.filter((s) => s.status === "PLANNED").length} size="sm" testid="due-change-notice" label="거래처와 새 날짜 합의" />}
+                </span>
+              </Notice>
+            )}
             {late && (
               <Notice tone="warn" title={`약속일보다 ${d.forecast!.lateDays}일 늦을 것으로 보입니다`}>
                 {d.forecast!.materialOn && (d.forecast!.sheetsToOrder > 0 ? `원판 ${d.forecast!.sheetsToOrder}장이 모자랍니다. 오늘 발주하면 ${day(d.forecast!.materialOn)}부터 만들 수 있습니다. ` : `발주한 원판이 ${day(d.forecast!.materialOn)}에 들어와야 만들 수 있습니다. `)}
                 남은 작업을 지금부터 진행하면 가장 빠른 출하는 <b className="num whitespace-nowrap">{day(d.forecast!.ship)}</b>, 약속은 <span className="num whitespace-nowrap">{day(o.promised_date)}</span>입니다.
+                {d.forecast!.shipIfOrdered && <> 들어올 원판을 기다리지 않고 오늘 따로 발주하면 <b className="num whitespace-nowrap">{day(d.forecast!.shipIfOrdered)}</b>에 나갈 수 있습니다.</>}
                 <span className="mt-2 flex flex-wrap items-center gap-2">
                   {d.forecast!.materialOn && (
                     <LinkButton href="/ax/optimize?tab=needs" size="sm" className="min-h-[44px]" testid="order-sheet-needs">
                       모자란 원판 보기
                     </LinkButton>
                   )}
-                  {!d.forecast!.materialOn && !["READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status) && (
+                  {!["READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status) && (
                     <LinkButton href={`/ax/production?rush=${o.id}`} size="sm" className="min-h-[44px]">
                       먼저 만들면 앞당겨지는지 보기
                     </LinkButton>

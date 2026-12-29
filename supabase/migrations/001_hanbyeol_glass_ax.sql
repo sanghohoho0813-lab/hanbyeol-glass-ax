@@ -1167,6 +1167,15 @@ alter table sheet_lots add column if not exists sheet_order_id text references s
 
 create index if not exists sheet_lots_sheet_order on sheet_lots(sheet_order_id) where sheet_order_id is not null;
 
+-- 019_receipt_cancel
+alter table sheet_lots add column if not exists cancelled_at timestamptz;
+
+alter table sheet_lots add column if not exists cancel_reason text not null default '';
+
+alter table sheet_lots drop constraint if exists sheet_lots_company_id_lot_no_key;
+
+create unique index if not exists sheet_lots_lot_no_live on sheet_lots(company_id, lot_no) where cancelled_at is null;
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;

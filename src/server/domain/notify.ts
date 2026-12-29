@@ -134,6 +134,12 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
       cust(i, e.type, "출하일이 바뀌었습니다", join(i.caseNo, move, cut(p.note)), `/portal/orders/${e.entityId}`, true);
       break;
     }
+    case "ORDER_LATE_RISK": {
+      // 거래처 화면의 출하 예정일도 함께 바뀐다 → 담당자가 먼저 알고 연락하도록 내부에만 알린다
+      const i = await infoOf(cx, { orderId: e.entityId });
+      if (i) staff(i, e.type, "약속일을 넘기게 됐습니다", join(i.caseNo, `약속 ${md(p.due)}`, p.ship ? `예상 ${md(p.ship)}` : "맞는 원판 규격 없음", cut(p.reason, 40)), `/ax/orders/${e.entityId}`, true);
+      break;
+    }
     case "PRIORITY_CHANGED": {
       const i = await infoOf(cx, { orderId: e.entityId });
       if (i) staff(i, e.type, "작업 순서 변경", join(i.caseNo, i.site, Number(p.impacts ?? 0) > 0 && `다른 주문 ${Number(p.impacts)}건 일정 영향`), `/ax/orders/${e.entityId}`);

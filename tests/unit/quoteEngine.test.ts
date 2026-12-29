@@ -160,6 +160,14 @@ describe("견적·수주 판단 엔진", () => {
     expect(r.decision.alternatives.some((a) => a.code === "MERGE")).toBe(true);
   });
 
+  it("통합 생산의 출하일은 대상 주문의 원판이 들어오는 날까지 기다린다", () => {
+    const cand = { orderId: "o1", caseNo: "HB-2611-0001", label: "가상 거래처 A", promisedDate: "2026-12-10", lines: [line({ key: "C1", widthMm: 700, heightMm: 500, qty: 14 })] };
+    const work = (release?: string) => [{ id: "o1", caseNo: "HB-2611-0001", label: "가상", due: "2026-12-10", priority: 5, release, stages: [{ stage: "CUT" as const, sec: 600 }] }];
+    const run = (release?: string) => runQuoteEngine(input([line({ widthMm: 1500, heightMm: 1100, qty: 7 })], { requestedDate: "2026-12-11" }), ctx({ mergeCandidates: [cand], openWork: work(release) }));
+    expect(run().merge.mergedShipDate! < "2026-12-09").toBe(true);
+    expect(run("2026-12-09").merge.mergedShipDate! > "2026-12-09").toBe(true);
+  });
+
   it("다른 재질·납기 창 밖 주문은 통합 후보에서 제외 (이유 표시)", () => {
     const c1 = { orderId: "o1", caseNo: "X1", label: "x", promisedDate: "2026-12-04", lines: [line({ key: "C1", plies: [{ materialId: "CL10", process: "TEMPER" }] })] };
     const c2 = { orderId: "o2", caseNo: "X2", label: "y", promisedDate: "2027-01-20", lines: [line({ key: "C2" })] };

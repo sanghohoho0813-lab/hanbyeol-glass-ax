@@ -23,8 +23,8 @@ import { useView } from "@/lib/client/view";
 
 interface Board {
   today: string;
-  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late_days: number; material_on: string | null; sheets_to_order: number; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
-  plans: { id: string; plan_no: string; material_id: string; status: string; metrics: { newSheets: number; remnantsUsed: number; utilization: number; pieces: number; shortageSheets: number }; baseline_metrics: { newSheets: number; utilization: number } | null; order_ids: string[]; planned_date: string | null; version: number; cut_at: string | null }[];
+  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late_days: number; material_on: string | null; sheets_to_order: number; no_sheet: number; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
+  plans: { id: string; plan_no: string; material_id: string; status: string; metrics: { newSheets: number; remnantsUsed: number; utilization: number; pieces: number; shortageSheets: number }; short_now: number; baseline_metrics: { newSheets: number; utilization: number } | null; order_ids: string[]; planned_date: string | null; version: number; cut_at: string | null }[];
   loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; utilization: number; cycle_sec: number; version: number; plan_status: string; plan_no: string }[];
   rework: { id: string; case_no: string; qty: number; status: string }[];
   capacity: Record<string, number>;
@@ -172,9 +172,9 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
                   <p className="text-[0.74rem] text-ink-3">
                     {matsOf(o).join(" · ")} · 재단 남음 {o.toPlan}조각 · 약속 {day(o.promised_date)}
                   </p>
-                  {(o.late || o.priority < 5 || o.material_on) && (
+                  {(o.late || o.priority < 5 || o.material_on || o.no_sheet > 0) && (
                     <p className="mt-1 flex flex-wrap gap-1">
-                      <SheetWait on={o.material_on} toOrder={o.sheets_to_order} />
+                      <SheetWait on={o.material_on} toOrder={o.sheets_to_order} noSheet={o.no_sheet} />
                       {o.late && <Badge tone="bad">지연 위험{o.late_days > 0 && ` · ${o.late_days}일`}</Badge>}
                       {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
                     </p>
@@ -218,7 +218,7 @@ function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
               </div>
               <p className="num mt-1 text-[0.8rem] text-ink-2">
                 원판 {p.metrics.newSheets}장{p.baseline_metrics && <span className="text-ink-3"> (일반 방식 {p.baseline_metrics.newSheets}장)</span>} · 잔재 {p.metrics.remnantsUsed}장 · 사용률 {pct(p.metrics.utilization)} · 주문 {p.order_ids.length}건
-                {p.metrics.shortageSheets > 0 && <b className="text-bad"> · 원판 부족 {p.metrics.shortageSheets}장</b>}
+                {p.short_now > 0 && <b className="text-bad"> · 원판 부족 {p.short_now}장</b>}
               </p>
               {canPlan && (
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -357,9 +357,9 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                   </td>
                   <td className="num" data-label="약속 출하">{day(o.promised_date)}</td>
                   <td className="num" data-label="예상 출하">
-                    <span className={cx("whitespace-nowrap", o.late && "font-bold text-bad")}>{o.forecast_ship ? day(o.forecast_ship) : "보류 중"}</span>
+                    <span className={cx("whitespace-nowrap", o.late && "font-bold text-bad")}>{o.forecast_ship ? day(o.forecast_ship) : o.no_sheet > 0 ? "계산 불가" : "보류 중"}</span>
                     {o.late && o.late_days > 0 && <span className="block whitespace-nowrap text-[0.74rem] font-bold text-bad">{o.late_days}일 늦음</span>}
-                    {o.material_on && <span className="mt-0.5 block"><SheetWait on={o.material_on} toOrder={o.sheets_to_order} /></span>}
+                    {(o.material_on || o.no_sheet > 0) && <span className="mt-0.5 block"><SheetWait on={o.material_on} toOrder={o.sheets_to_order} noSheet={o.no_sheet} /></span>}
                     {o.planned_ship_date !== o.forecast_ship && o.forecast_ship && <span className="block whitespace-nowrap text-[0.72rem] text-ink-3">{o.planned_ship_date ? `계획 ${day(o.planned_ship_date)}` : "계획 전"}</span>}
                   </td>
                   <td className="num text-right" data-label="우선순위">{o.priority}</td>

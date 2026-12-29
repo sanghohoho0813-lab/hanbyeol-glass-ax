@@ -107,9 +107,11 @@ export function ImportPanel() {
   }
 
   async function commit() {
-    const r = await cmd.run<{ created: number; skipped: number; dataClass: string }>("import.commit", { kind, fileName: file?.name ?? "", rows });
+    const r = await cmd.run<{ created: number; skipped: number; dataClass: string; moved: number; openPurchases: number }>("import.commit", { kind, fileName: file?.name ?? "", rows });
     if (r) {
-      toast("ok", `${r.created}건 저장 · 중복 ${r.skipped}건 건너뜀`);
+      toast("ok", `${r.created}건 저장 · 중복 ${r.skipped}건 건너뜀${r.moved ? ` · 주문 ${r.moved}건의 출하 예정일을 다시 계산했습니다` : ""}`);
+      // 이관한 원판이 이미 발주로 기다리던 것이면 두 번 잡힌다 — 고를 수 없으니 확인하라고 말한다
+      if (r.openPurchases) toast("warn", `이관한 규격에 아직 '들어올 발주'가 ${r.openPurchases}건 있습니다. 같은 원판이면 원판 소요·발주에서 그 발주를 취소해주세요.`);
       reset();
     }
   }

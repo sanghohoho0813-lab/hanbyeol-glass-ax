@@ -129,9 +129,9 @@ export function deltaOf(c: KpiContract, value: number | null, baseline: number |
  */
 export function deltaGate(o: { sampleClass: string; baselineClass: string | null; hasBaseline: boolean; sufficient: boolean; sample: number; minSample: number; grouped: boolean; scope?: string }): string | null {
   if (o.sampleClass !== "LIVE") return "데모 데이터 — 개선율 표시 안 함";
-  if (!o.hasBaseline) return "Baseline 미기록 → 개선율 표시 안 함";
-  if (o.baselineClass !== "LIVE") return "운영 Baseline이 아님 → 개선율 표시 안 함";
-  if (o.grouped && (!o.scope || o.scope === "ALL")) return "같은 범위(재질·접수 경로)별 Baseline이 필요 → 전체 값으로는 비교하지 않음";
+  if (!o.hasBaseline) return "도입 전 기준값이 없음 → 개선율 표시 안 함";
+  if (o.baselineClass !== "LIVE") return "운영에서 잰 기준값이 아님 → 개선율 표시 안 함";
+  if (o.grouped && (!o.scope || o.scope === "ALL")) return "같은 범위(재질·접수 경로)별 도입 전 기준값이 필요 → 전체 값으로는 비교하지 않음";
   if (!o.sufficient) return `표본 부족 (${o.sample}/${o.minSample})`;
   return null;
 }

@@ -27,7 +27,7 @@ interface Metrics {
   sheetsBySku: Record<string, number>;
 }
 interface PlanD {
-  plan: { id: string; plan_no: string; material_id: string; status: string; algorithm: string; engine_version: string; layout: VizStock[]; metrics: Metrics; baseline_metrics: Metrics | null; order_ids: string[]; planned_date: string | null; created_at: string; released_at: string | null; cut_at: string | null; version: number; cost_metrics?: { newSheetCost?: number; baselineNewSheetCost?: number | null } };
+  plan: { id: string; plan_no: string; material_id: string; status: string; algorithm: string; engine_version: string; layout: VizStock[]; metrics: Metrics; baseline_metrics: Metrics | null; order_ids: string[]; planned_date: string | null; created_at: string; released_at: string | null; cut_at: string | null; version: number; cost_metrics?: { newSheetCost?: number; baselineNewSheetCost?: number | null }; short_now: number };
   items: { order_line_id: string; pieces: number; line_no: number; description: string; case_no: string; order_id: string; customer_name: string }[];
   loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; layout: { ref: string; x: number; y: number; w: number; h: number }[]; utilization: number; cycle_sec: number; version: number }[];
   moves: { kind: string; sku_id: string; d_on_hand: number; d_reserved: number; created_at: string; lot_no: string | null }[];
@@ -88,7 +88,16 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                 </>
               }
             />
-            {m.shortageSheets > 0 && <Notice tone="bad" title={`원판 ${m.shortageSheets}장 부족`}>입고 후 작업 지시할 수 있습니다. 원판·잔재 최적화 화면에서 입고를 기록하세요.</Notice>}
+            {p.short_now > 0 && (
+              <Notice tone="bad" title={`원판 ${p.short_now}장 부족`}>
+                원판이 들어와야 작업 지시할 수 있습니다. 발주했으면 입고 예정일을, 들어왔으면 입고를 기록해주세요.
+                <span className="mt-2 block">
+                  <LinkButton href="/ax/optimize?tab=needs" size="sm" className="min-h-[44px]">
+                    원판 소요·발주 보기
+                  </LinkButton>
+                </span>
+              </Notice>
+            )}
             <div className="mt-4 space-y-5">
               <div className="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
                 <Stat label="신규 원판" value={`${m.newSheets}장`} sub={b ? <span className={m.newSheets < b.newSheets ? "font-semibold text-ok" : undefined}>일반 방식 {b.newSheets}장</span> : undefined} />

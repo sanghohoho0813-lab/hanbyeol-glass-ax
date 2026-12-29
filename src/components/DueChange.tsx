@@ -22,7 +22,7 @@ export function dueSavedText(r: Saved): { tone: "ok" | "warn"; text: string } {
   return { tone: r.stillLate > 0 || r.shipmentsLeft > 0 || r.portalAccounts === 0 ? "warn" : "ok", text: `${parts.join(". ")}.` };
 }
 
-export function DueChange({ orderId, version, promised, forecast, plannedShipments = 0, size = "md", testid = "due-change", label = "출하일 변경" }: { orderId: string; version: number; promised: string | null; forecast: { ship: string; lateDays: number } | null; /** 아직 출발하지 않은 출하 수 */ plannedShipments?: number; size?: "sm" | "md"; testid?: string; label?: string }) {
+export function DueChange({ orderId, version, promised, forecast, plannedShipments = 0, size = "md", testid = "due-change", label = "출하일 변경" }: { orderId: string; version: number; promised: string | null; forecast: { ship: string | null; lateDays: number } | null; /** 아직 출발하지 않은 출하 수 */ plannedShipments?: number; size?: "sm" | "md"; testid?: string; label?: string }) {
   const late = !!forecast && forecast.lateDays > 0;
   return (
     <CmdForm
@@ -41,7 +41,7 @@ export function DueChange({ orderId, version, promised, forecast, plannedShipmen
       intro={
         <p>
           지금 약속 <b className="num">{day(promised)}</b>
-          {forecast && (
+          {forecast?.ship && (
             <>
               {" "}
               · 지금 기준 가장 빠른 출하 <b className={late ? "num text-bad" : "num"}>{day(forecast.ship)}</b>
@@ -52,7 +52,7 @@ export function DueChange({ orderId, version, promised, forecast, plannedShipmen
         </p>
       }
       fields={[
-        { k: "newDate", label: "새 출하일", type: "date", initial: late ? forecast.ship : (promised ?? "") },
+        { k: "newDate", label: "새 출하일", type: "date", initial: late && forecast.ship ? forecast.ship : (promised ?? "") },
         {
           k: "cause",
           label: "누구 사정으로 바꾸나요?",

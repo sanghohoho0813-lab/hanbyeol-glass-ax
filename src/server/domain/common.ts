@@ -8,7 +8,7 @@ import { schedule, stageWork, type ScheduleResult, type WorkItem } from "@/lib/e
 import type { EngineContext, MergeCandidate } from "@/lib/engine/quoteEngine";
 import type { LineSpec, Material, RemnantStock, SheetSku } from "@/lib/engine/types";
 import { materialMap } from "@/lib/engine/config";
-import { planMaterials, type Incoming, type MatDemand, type MaterialPlan, type PlanShort } from "@/lib/engine/material";
+import { planMaterials, type Incoming, type MatDemand, type MaterialInput, type MaterialPlan, type PlanShort } from "@/lib/engine/material";
 import { AppError } from "@/lib/shared/errors";
 import { lineQty, type LineQty, type Ply, type StageRec } from "@/lib/engine/lineQty";
 import type { Tx } from "../sql";
@@ -77,9 +77,10 @@ export async function glassNames(tx: Tx): Promise<GlassNames> {
   return new Map((await tx.query<{ id: string; name: string }>(`select id, name from materials`)).map((r) => [r.id, r.name]));
 }
 
-export async function skus(tx: Tx): Promise<SheetSku[]> {
+/** 사용 중인 원판 규격 (ids를 주면 사용을 중지한 것도 그 규격만) */
+export async function skus(tx: Tx, ids?: string[]): Promise<SheetSku[]> {
   // 원판 단가는 계산용 (영업·생산 DB 역할은 단가 열을 읽을 수 없다 → 서버 정의 계산)
-  const rows = await elevated(tx, () => tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number; price_status: string }>(`select id, material_id, width_mm, height_mm, unit_cost, price_status from sheet_skus where active order by material_id, width_mm desc`));
+  const rows = await elevated(tx, () => tx.query<{ id: string; material_id: string; width_mm: number; height_mm: number; unit_cost: number; price_status: string }>(`select id, material_id, width_mm, height_mm, unit_cost, price_status from sheet_skus where ${ids ? "id = any($1)" : "active"} order by material_id, width_mm desc`, ids ? [ids] : []));
   return rows.map((r) => ({ id: r.id, materialId: r.material_id, widthMm: r.width_mm, heightMm: r.height_mm, unitCost: r.unit_cost, priceStatus: r.price_status as "HYPOTHESIS" | "CONFIRMED" }));
 }
 
@@ -186,9 +187,14 @@ export async function openPurchases(tx: Tx): Promise<Incoming[]> {
  * 확정 주문 전체가 원판을 어떻게 나눠 쓰는가 (급한 순서 · 재고 → 입고 예정 → 새 발주).
  * 보류 주문은 순서에 넣지 않는다 (이미 예약한 원판은 예약대로 남는다).
  */
-export async function materialPlan(tx: Tx, cfg: FactoryConfig, today: string, exclude: string[] = []): Promise<MaterialPlan> {
+export async function materialPlan(tx: Tx, cfg: FactoryConfig, today: string): Promise<MaterialPlan> {
+  return planMaterials(await materialInput(tx, cfg, today));
+}
+
+/** 위 계산에 넣는 값 — 견적(새 주문 끼워 넣기)·긴급 미리보기(순서 바꾸기)는 이 값을 고쳐 같은 계산을 다시 돌린다 */
+export async function materialInput(tx: Tx, cfg: FactoryConfig, today: string): Promise<MaterialInput> {
   const [sk, stock, remnants, incoming, planned] = await Promise.all([skus(tx), sheetStock(tx), availableRemnants(tx), openPurchases(tx), plannedOpenUnits(tx)]);
-  const lines = await tx.query<OrderLineRow & { due: string | null; priority: number }>(`select ol.*, o.promised_date as due, o.priority from order_lines ol join orders o on o.id = ol.order_id where o.status = any($1) and not (o.id = any($2)) order by ol.order_id, ol.line_no`, [[...TO_SHIP_STATUSES], exclude]);
+  const lines = await tx.query<OrderLineRow & { due: string | null; priority: number }>(`select ol.*, o.promised_date as due, o.priority from order_lines ol join orders o on o.id = ol.order_id where o.status = any($1) order by ol.order_id, ol.line_no`, [[...TO_SHIP_STATUSES]]);
   const demands = new Map<string, MatDemand>();
   for (const l of lines) {
     const lp = lineProgress(l);
@@ -202,13 +208,21 @@ export async function materialPlan(tx: Tx, cfg: FactoryConfig, today: string, ex
       demands.set(key, d);
     });
   }
-  // 세워 둔 계획이 아직 못 잡은 원판
-  const plans = await tx.query<{ order_ids: string[]; sku_id: string; sheets: number }>(
-    `select p.order_ids, s.key as sku_id, (s.value::int - coalesce((select sum(m.d_reserved) from inventory_moves m where m.ref_id = p.id and m.sku_id = s.key), 0))::int as sheets
-       from cut_plans p cross join lateral jsonb_each_text(p.metrics->'sheetsBySku') s where p.status = 'PLANNED' order by p.planned_date, p.id`,
+  // 세워 둔 계획이 아직 못 잡은 원판 — 묶인 주문 중 보류가 아닌 것만, 순서는 그중 가장 급한 주문으로
+  const plans = await tx.query<{ order_ids: string[]; sku_id: string; sheets: number; priority: number; due: string | null }>(
+    `select x.order_ids, s.key as sku_id, x.priority, x.due, (s.value::int - coalesce((select sum(m.d_reserved) from inventory_moves m where m.ref_id = x.id and m.sku_id = s.key), 0))::int as sheets
+       from (select p.id, p.metrics, array_agg(o.id order by o.priority, o.promised_date nulls last, o.id) as order_ids, min(o.priority)::int as priority,
+                    (array_agg(o.promised_date order by o.priority, o.promised_date nulls last, o.id))[1] as due
+               from cut_plans p join lateral jsonb_array_elements_text(p.order_ids) i(id) on true join orders o on o.id = i.id and o.status = any($1)
+              where p.status = 'PLANNED' group by p.id, p.metrics) x
+       cross join lateral jsonb_each_text(x.metrics->'sheetsBySku') s order by x.id, s.key`,
+    [[...TO_SHIP_STATUSES]],
   );
-  const planShorts: PlanShort[] = plans.filter((p) => p.sheets > 0).map((p) => ({ orderIds: p.order_ids.filter((o) => !exclude.includes(o)), skuId: p.sku_id, sheets: Number(p.sheets) }));
-  return planMaterials({ demands: [...demands.values()], planShorts, skus: sk, available: Object.fromEntries(sk.map((s) => [s.id, stock[s.id]?.available ?? 0])), remnants, incoming, cfg, today });
+  const planShorts: PlanShort[] = plans.filter((p) => Number(p.sheets) > 0).map((p) => ({ orderIds: p.order_ids, skuId: p.sku_id, sheets: Number(p.sheets), priority: p.priority, due: p.due ?? undefined }));
+  // 사용을 중지했는데 계획이 아직 기다리는 규격
+  const gone = [...new Set(planShorts.map((p) => p.skuId))].filter((id) => !sk.some((x) => x.id === id));
+  const retired = gone.length ? await skus(tx, gone) : [];
+  return { demands: [...demands.values()], planShorts, skus: sk, retired, available: Object.fromEntries([...sk, ...retired].map((x) => [x.id, stock[x.id]?.available ?? 0])), remnants, incoming, cfg, today };
 }
 
 /**
@@ -216,18 +230,17 @@ export async function materialPlan(tx: Tx, cfg: FactoryConfig, today: string, ex
  * 공정별로 아직 안 끝난 수량만 센다 (이미 끝난 재단·강화를 다시 할 일로 세지 않는다).
  * 원판이 모자란 주문은 원판이 들어오는 날부터 시작할 수 있다 (material: 원판 몫 계산을 이미 했으면 넘긴다).
  */
-export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, exclude: string[] = [], material?: MaterialPlan): Promise<(WorkItem & { plannedShip: string | null; status: string })[]> {
+export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, material?: MaterialPlan): Promise<(WorkItem & { plannedShip: string | null; status: string; noSheet: number })[]> {
   const orders = await tx.query<{ id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; priority: number; customer_name: string }>(
     `select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status = any($1) order by o.promised_date nulls last, o.id`,
     [[...TO_SHIP_STATUSES]],
   );
-  const use = orders.filter((o) => !exclude.includes(o.id));
-  if (!use.length) return [];
+  if (!orders.length) return [];
   const lines = new Map<string, OrderLineRow[]>();
-  for (const l of await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [use.map((o) => o.id)])) lines.set(l.order_id, [...(lines.get(l.order_id) ?? []), l]);
+  for (const l of await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)])) lines.set(l.order_id, [...(lines.get(l.order_id) ?? []), l]);
   const mm = materialMap(mats);
-  const mp = material ?? (await materialPlan(tx, cfg, today, exclude));
-  return use.map((o) => {
+  const mp = material ?? (await materialPlan(tx, cfg, today));
+  return orders.map((o) => {
     const ls = lines.get(o.id) ?? [];
     const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
     const of = (f: (l: OrderLineRow) => number, stages: string[]) => stageWork(remain(f), cfg, mm).filter((s) => stages.includes(s.stage));
@@ -237,18 +250,18 @@ export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[]
       ...of((l) => stageLeft(l).laminate, ["LAMINATE"]),
       ...of((l) => stageLeft(l).inspect, ["INSPECT"]),
     ];
-    return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: mp.orders.get(o.id)?.release ?? "0000-00-00", stages, plannedShip: o.planned_ship_date, status: o.status };
+    return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: mp.orders.get(o.id)?.release ?? "0000-00-00", stages, plannedShip: o.planned_ship_date, status: o.status, noSheet: mp.orders.get(o.id)?.unplaced ?? 0 };
   });
 }
 
 /** 견적·긴급 계산에 넣는 다른 주문의 남은 작업 (할 일이 남은 주문만) */
-export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, exclude: string[] = [], material?: MaterialPlan): Promise<WorkItem[]> {
-  return (await remainingWork(tx, cfg, mats, today, exclude, material)).filter((w) => w.stages.length).map(({ plannedShip: _p, status: _s, ...w }) => w);
+export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, material?: MaterialPlan): Promise<WorkItem[]> {
+  return (await remainingWork(tx, cfg, mats, today, material)).filter((w) => w.stages.length).map(({ plannedShip: _p, status: _s, noSheet: _n, ...w }) => w);
 }
 
 export interface ShipForecast {
-  /** 지금부터 남은 작업을 그대로 진행할 때 출하할 수 있는 날 */
-  ship: string;
+  /** 지금부터 남은 작업을 그대로 진행할 때 출하할 수 있는 날 — 맞는 원판 규격이 없으면 말할 수 없다(null) */
+  ship: string | null;
   due: string | null;
   /** 약속일을 넘기는 날수 (달력일 · 0이면 약속일 안) */
   lateDays: number;
@@ -256,6 +269,10 @@ export interface ShipForecast {
   materialOn: string | null;
   /** 새로 발주해야 하는 원판 장수 (materialOn은 '오늘 발주하면' 들어오는 날) */
   sheetsToOrder: number;
+  /** 등록된 원판 규격에 들어가지 않는 조각 수 */
+  noSheet: number;
+  /** 늦게 들어올 발주를 기다리지 않고 오늘 따로 발주했을 때의 출하일 (더 빠를 때만) */
+  shipIfOrdered: string | null;
 }
 
 /**
@@ -265,11 +282,17 @@ export interface ShipForecast {
 export async function shipForecast(tx: Tx, today: string, cfg?: FactoryConfig, mats?: Material[], material?: MaterialPlan): Promise<Map<string, ShipForecast>> {
   const c = cfg ?? (await activeConfig(tx));
   const mp = material ?? (await materialPlan(tx, c, today));
-  const work = await remainingWork(tx, c, mats ?? (await materials(tx)), today, [], mp);
+  const work = await remainingWork(tx, c, mats ?? (await materials(tx)), today, mp);
+  // 입고 예정이 늦은 주문이 있을 때만: 그 주문들을 오늘 따로 발주했다고 보고 한 번 더
+  const again = [...mp.orders.values()].filter((o) => o.releaseIfOrdered);
+  const alt = again.length ? new Map(shipDates(work.map((w) => ({ ...w, release: mp.orders.get(w.id)?.releaseIfOrdered ?? w.release })), c, today).items.map((i) => [i.id, i.shipDate])) : null;
   return new Map(
-    shipDates(work, c, today).items.map((i) => {
+    shipDates(work, c, today).items.map((i): [string, ShipForecast] => {
       const m = mp.orders.get(i.id);
-      return [i.id, { ship: i.shipDate, due: i.due ?? null, lateDays: lateDaysOf(i.due, i.shipDate), materialOn: m?.release ?? null, sheetsToOrder: m?.toOrder ?? 0 }];
+      const other = m?.releaseIfOrdered ? alt!.get(i.id)! : null;
+      const base = { due: i.due ?? null, materialOn: m?.release ?? null, sheetsToOrder: m?.toOrder ?? 0, noSheet: m?.unplaced ?? 0 };
+      if (base.noSheet) return [i.id, { ...base, ship: null, lateDays: 0, shipIfOrdered: null }];
+      return [i.id, { ...base, ship: i.shipDate, lateDays: lateDaysOf(i.due, i.shipDate), shipIfOrdered: other && other < i.shipDate ? other : null }];
     }),
   );
 }
@@ -289,7 +312,7 @@ export async function feeTerms(tx: Tx, orderIds: string[]): Promise<FeeTerm[]> {
 }
 
 /** 아직 재단 전인 다른 주문 (통합 생산 후보) */
-export async function mergeCandidates(tx: Tx, exclude: string[] = []): Promise<MergeCandidate[]> {
+export async function mergeCandidates(tx: Tx): Promise<MergeCandidate[]> {
   const orders = await tx.query<{ id: string; case_no: string; promised_date: string | null; customer_name: string }>(
     `select o.id, o.case_no, o.promised_date, c.name as customer_name from orders o join customers c on c.id = o.customer_id
      where o.status in ('CONFIRMED','SCHEDULED')
@@ -299,7 +322,6 @@ export async function mergeCandidates(tx: Tx, exclude: string[] = []): Promise<M
   if (!orders.length) return [];
   const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)]);
   return orders
-    .filter((o) => !exclude.includes(o.id))
     .map((o) => ({
       orderId: o.id,
       caseNo: o.case_no,
@@ -310,22 +332,20 @@ export async function mergeCandidates(tx: Tx, exclude: string[] = []): Promise<M
     .filter((m) => m.lines.length > 0);
 }
 
-export async function engineContext(tx: Tx, today: string, opts: { excludeOrders?: string[] } = {}): Promise<EngineContext> {
-  const [cfg, cost, mats, sk, stock, rems] = await Promise.all([activeConfig(tx), activeCost(tx), materials(tx), skus(tx), sheetStock(tx), availableRemnants(tx)]);
-  const avail: Record<string, number> = {};
-  for (const s of sk) avail[s.id] = Math.max(0, stock[s.id]?.available ?? 0);
-  const material = await materialPlan(tx, cfg, today, opts.excludeOrders);
+export async function engineContext(tx: Tx, today: string): Promise<EngineContext> {
+  const [cfg, cost, mats, sk, stock] = await Promise.all([activeConfig(tx), activeCost(tx), materials(tx), skus(tx), sheetStock(tx)]);
+  const input = await materialInput(tx, cfg, today);
+  const plan = planMaterials(input);
   return {
     cfg,
     cost,
     materials: mats,
     skus: sk,
-    sheetStock: avail,
-    freeStock: material.free,
-    freeIncoming: material.freeIncoming,
-    remnants: rems,
-    openWork: await openWork(tx, cfg, mats, today, opts.excludeOrders, material),
-    mergeCandidates: await mergeCandidates(tx, opts.excludeOrders),
+    sheetStock: Object.fromEntries(sk.map((x) => [x.id, Math.max(0, stock[x.id]?.available ?? 0)])),
+    material: { input, plan },
+    remnants: input.remnants,
+    openWork: await openWork(tx, cfg, mats, today, plan),
+    mergeCandidates: await mergeCandidates(tx),
   };
 }
 

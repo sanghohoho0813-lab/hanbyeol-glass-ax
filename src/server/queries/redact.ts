@@ -26,7 +26,7 @@ export function marginGradeSql(priceExpr: string, qc: string): string {
 
 const PRODUCTION_PAYLOAD_KEYS = new Set([
   "reason", "planNo", "shipmentNo", "status", "stage", "from", "to", "impacts", "verdict", "sheets", "baselineSheets", "remnantsUsed", "loads",
-  "actualSheets", "plannedSheets", "extraSheets", "remnantsCreated", "decision", "qty", "failed", "rfqId", "orderId", "orders", "shortage",
+  "actualSheets", "plannedSheets", "extraSheets", "remnantsCreated", "decision", "qty", "failed", "rfqId", "orderId", "orders", "shortage", "due", "ship",
   "utilization", "baselineUtilization", "materialId", "promisedDate", "lines", "orderStatus", "missing", "defects", "loadNo",
 ]);
 /** 영업에게서 빼는 원가 키 (판매가 키 supply·total·amount·recommended·floor는 남김) */

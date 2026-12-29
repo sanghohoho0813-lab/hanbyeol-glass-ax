@@ -6,6 +6,7 @@ import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { hashPassword, normalizeEmail } from "../auth";
 import { command, insertRow, newId, one, updateVersioned } from "../kernel";
+import { rescheduleAll } from "./reschedule";
 
 export function tempPassword(): string {
   const a = randomBytes(12).toString("base64url").replace(/[-_]/g, "");
@@ -203,7 +204,9 @@ export const upsertSku = command({
   else await insertRow(cx.tx, "sheet_skus", { id, company_id: cx.actor.companyId, material_id: a.materialId, width_mm: a.widthMm, height_mm: a.heightMm, unit_cost: a.unitCost, active: a.active, price_status: status });
   await cx.audit("sheet_sku", id, ex ?? null, a);
   await cx.emit({ type: "SKU_UPDATED", entityType: "sheet_sku", entityId: id, payload: { unitCost: a.unitCost } });
-  return { skuId: id };
+  // 규격을 끄거나 켜면 주문이 쓸 수 있는 원판이 달라진다
+  const s = !ex || ex.active !== a.active ? await rescheduleAll(cx, a.active ? "원판 규격 추가" : "원판 규격 사용 중지") : null;
+  return { skuId: id, moved: s?.impacts.length ?? 0, late: s?.late ?? [] };
 });
 
 export const recordBaseline = command({

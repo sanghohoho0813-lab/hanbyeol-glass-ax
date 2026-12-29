@@ -12,13 +12,15 @@ import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { NestingView } from "@/components/viz/NestingView";
 import { CmdForm } from "@/components/forms/CmdForm";
+import { movedText } from "@/lib/client/moved";
 import { MaterialNeeds, type Needs } from "@/components/inventory/MaterialNeeds";
 import { Badge, Button, Card, Empty, Field, Input, Notice, PageHead, Select, Tabs, Toggle, cx } from "@/components/ui/ui";
 
 interface Inv {
   skus: { id: string; materialId: string; widthMm: number; heightMm: number; unitCost: number | null; onHand: number; reserved: number; available: number }[];
   materials: { id: string; name: string; thicknessMm: number }[];
-  lots: { id: string; lot_no: string; sku_id: string; supplier: string; received_on: string; qty_received: number; unit_cost?: number; remaining: number }[];
+  lots: { id: string; lot_no: string; sku_id: string; supplier: string; received_on: string; qty_received: number; unit_cost?: number; remaining: number; cancelled_at: string | null; cancel_reason: string }[];
+  purchases: { id: string; sku_id: string; left: number; expected_on: string }[];
   remnants: { id: string; material_id: string; width_mm: number; height_mm: number; status: string; location: string; version: number; created_at: string; source_plan: string | null; reserved_plan: string | null }[];
   moves: { id: string; kind: string; sku_id: string; d_on_hand: number; d_reserved: number; ref_type: string; note: string; created_at: string; lot_no: string | null; plan_no: string | null }[];
 }
@@ -261,13 +263,23 @@ function Sheets({ d }: { d: Inv }) {
               name="inventory.receive"
               title="원판 입고"
               button={<><PackagePlus size={16} /> 입고 기록</>}
-              done="입고를 기록했습니다."
+              done={(r) => movedText("입고를 기록했습니다.", r)}
+              testid="stock-receive"
+              // 발주를 고르면 규격은 그 발주의 것 — 같은 원판이 재고와 '들어올 원판'에 두 번 잡히지 않게 잇는다
+              map={({ purchaseId, ...a }) => {
+                const p = d.purchases.find((x) => x.id === purchaseId);
+                return p ? { ...a, purchaseId: p.id, skuId: p.sku_id } : { ...a, noPurchase: purchaseId === "NONE" };
+              }}
               fields={[
-                { k: "skuId", label: "원판 규격", type: "select", options: d.skus.map((s) => [s.id, `${mat.get(s.materialId) ?? s.materialId} ${s.widthMm}×${s.heightMm}`]) },
+                ...(d.purchases.length
+                  ? [{ k: "purchaseId", label: "어느 발주의 원판인가요?", type: "select" as const, options: [["", "골라주세요"], ...d.purchases.map((p): [string, string] => [p.id, `${glass.sku(p.sku_id)} · ${p.left}장 · ${day(p.expected_on)} 예정`]), ["NONE", "발주와 무관한 입고"]] as [string, string][] }]
+                  : []),
+                { k: "skuId", label: "원판 규격", show: (v) => !d.purchases.some((p) => p.id === v.purchaseId), type: "select", options: d.skus.map((s) => [s.id, `${mat.get(s.materialId) ?? s.materialId} ${s.widthMm}×${s.heightMm}`]) },
                 { k: "lotNo", label: "LOT 번호", type: "text" },
                 { k: "supplier", label: "공급사", type: "text", optional: true },
                 { k: "receivedOn", label: "입고일", type: "date", today: true },
                 { k: "qty", label: "수량(장)", type: "number" },
+                { k: "over", label: "발주보다 많이 들어왔습니다", type: "toggle", show: (v) => d.purchases.some((p) => p.id === v.purchaseId && Number(v.qty) > p.left) },
                 // 매입 단가 입력은 대표만 — 영업·생산은 비우면 기준 단가로 기록 (서버가 처리)
                 ...(isCeo ? [{ k: "unitCost", label: "장당 단가(원)", type: "number" as const, optional: true, hint: "비우면 원판 기준 단가" }] : []),
               ]}
@@ -302,7 +314,7 @@ function Sheets({ d }: { d: Inv }) {
                   {isCeo && <td className="num text-right" data-label="기준 단가">{won(s.unitCost)}</td>}
                   <td className="text-right" data-c="act">
                     {(me?.role === "ceo" || me?.role === "production") && (
-                      <ReasonButton name="inventory.adjust" args={{ skuId: s.id }} title={`재고 조정 · ${s.id}`} label="조정 사유 (실사 차이·파손 등)" size="sm" variant="ghost" done="재고를 조정했습니다." extra={(v, set) => (
+                      <ReasonButton name="inventory.adjust" args={{ skuId: s.id }} title={`재고 조정 · ${glass.sku(s.id)}`} label="조정 사유 (실사 차이·파손 등)" size="sm" variant="ghost" done={(r) => movedText("재고를 조정했습니다.", r)} extra={(v, set) => (
                         <Field label="조정 수량 (+ 증가 / − 감소)" htmlFor="adj-d">
                           <Input id="adj-d" type="number" value={String(v.delta ?? "")} onChange={(e) => set({ delta: Number(e.target.value) || 0 })} />
                         </Field>
@@ -329,18 +341,29 @@ function Sheets({ d }: { d: Inv }) {
                 <th className="text-right">입고</th>
                 <th className="text-right">남음</th>
                 {isCeo && <th className="text-right">단가</th>}
+                {canEdit && <th />}
               </tr>
             </thead>
             <tbody>
               {d.lots.map((l) => (
                 <tr key={l.id}>
-                  <td className="font-semibold" data-c="title">{l.lot_no}</td>
+                  <td className="font-semibold" data-c="title">{l.lot_no} {l.cancelled_at && <Badge tone="neutral">입고 취소</Badge>}</td>
                   <td className="num text-[0.82rem]" data-c="sub">{glass.sku(l.sku_id)}</td>
                   <td className="text-[0.82rem]" data-c="wide" data-label="공급사">{l.supplier || "—"}</td>
                   <td className="num" data-label="입고일">{day(l.received_on)}</td>
                   <td className="num text-right" data-label="입고 수량">{l.qty_received}</td>
                   <td className="num text-right font-semibold" data-label="남음">{l.remaining}</td>
                   {isCeo && <td className="num text-right" data-label="단가">{won(l.unit_cost)}</td>}
+                  {canEdit && (
+                    <td className="text-right" data-c="act">
+                      {/* 아직 한 장도 쓰지 않은 LOT만 — 쓴 뒤의 차이는 '조정'으로 맞춘다 */}
+                      {!l.cancelled_at && l.remaining === l.qty_received && (
+                        <ReasonButton name="inventory.cancelReceipt" args={{ lotId: l.id }} title={`입고 취소 · ${l.lot_no}`} label="취소 사유 (수량 오타·중복 기록 등)" body={`${glass.sku(l.sku_id)} ${l.qty_received}장 입고를 없던 일로 되돌립니다. 기록은 남고, 이 입고로 끝난 발주는 다시 기다리는 상태가 됩니다. 실제로 들어온 원판은 다시 입고로 적어주세요.`} size="sm" variant="ghost" ok="입고 취소" done={(r) => movedText("입고를 취소했습니다.", r)} testid="receipt-cancel">
+                          입고 취소
+                        </ReasonButton>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -377,7 +400,7 @@ function Remnants({ d }: { d: Inv }) {
               name="remnant.add"
               title="잔재 등록"
               button={<><Plus size={16} /> 잔재 등록</>}
-              done="잔재를 등록했습니다."
+              done={(r) => movedText("잔재를 등록했습니다.", r)}
               fields={[
                 { k: "materialId", label: "재질", type: "select", options: d.materials.map((m) => [m.id, m.name]) },
                 { k: "widthMm", label: "가로 mm", type: "number" },
@@ -406,7 +429,7 @@ function Remnants({ d }: { d: Inv }) {
               <div className="flex shrink-0 items-center gap-1">
                 {r.status === "RESERVED" ? <Badge tone="info">{r.reserved_plan} 예약</Badge> : <Badge tone="ok">사용 가능</Badge>}
                 {canEdit && r.status === "AVAILABLE" && (
-                  <ReasonButton name="remnant.scrap" args={{ remnantId: r.id, expectedVersion: r.version }} title="잔재 폐기" label="폐기 사유" size="sm" variant="ghost" icon={<Trash2 size={14} />} done="폐기했습니다.">
+                  <ReasonButton name="remnant.scrap" args={{ remnantId: r.id, expectedVersion: r.version }} title="잔재 폐기" label="폐기 사유" size="sm" variant="ghost" icon={<Trash2 size={14} />} done={(r) => movedText("폐기했습니다.", r)}>
                     <span className="sr-only">폐기</span>
                   </ReasonButton>
                 )}

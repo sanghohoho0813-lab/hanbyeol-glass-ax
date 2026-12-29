@@ -22,7 +22,7 @@
 ## 명령 (쓰기)
 
 <!-- GEN:commands -->
-명령 77개
+명령 78개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -53,6 +53,7 @@
 | `inspection.record` | ✓ | · | ✓ | · |  |
 | `intake.assign` | ✓ | ✓ | · | · |  |
 | `inventory.adjust` | ✓ | · | ✓ | · |  |
+| `inventory.cancelReceipt` | ✓ | ✓ | ✓ | · |  |
 | `inventory.receive` | ✓ | ✓ | ✓ | · |  |
 | `invoice.issue` | ✓ | ✓ | · | · |  |
 | `invoice.void` | ✓ | ✓ | · | · |  |

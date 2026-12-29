@@ -1157,6 +1157,16 @@ alter table sheet_lots add column if not exists sheet_order_id text references s
 create index if not exists sheet_lots_sheet_order on sheet_lots(sheet_order_id) where sheet_order_id is not null
 `,
   },
+  {
+    // 잘못 적은 입고 취소 — LOT 기록은 남기고 재고는 반대 이동으로 되돌린다. 같은 LOT 번호로 다시 적을 수 있게 취소한 것은 중복에서 뺀다
+    name: "019_receipt_cancel",
+    sql: `
+alter table sheet_lots add column if not exists cancelled_at timestamptz;
+alter table sheet_lots add column if not exists cancel_reason text not null default '';
+alter table sheet_lots drop constraint if exists sheet_lots_company_id_lot_no_key;
+create unique index if not exists sheet_lots_lot_no_live on sheet_lots(company_id, lot_no) where cancelled_at is null
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */

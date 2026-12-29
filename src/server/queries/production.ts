@@ -6,13 +6,15 @@ import { nestBaseline, nestOptimized, validateNest, type NestPiece, type NestSto
 import { planFurnace } from "@/lib/engine/furnace";
 import { needCut } from "@/lib/engine/progress";
 import { feeChange } from "@/lib/engine/lateFee";
-import { STAGES, schedule } from "@/lib/engine/schedule";
+import { planMaterials } from "@/lib/engine/material";
+import { STAGES } from "@/lib/engine/schedule";
 import { addWorkdays } from "@/lib/engine/calendar";
 import { mulberry32, type LineSpec } from "@/lib/engine/types";
 import { query } from "../kernel";
+import type { Tx } from "../sql";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { stripNestCost } from "@/lib/engine/salesView";
-import { activeConfig, availableRemnants, feeTerms, lineProgress, materials, openWork, plannedOpenUnits, inspectWaiting, shipForecast, stageLeft, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
+import { activeConfig, availableRemnants, feeTerms, lineProgress, materialInput, materials, openWork, plannedOpenUnits, inspectWaiting, shipForecast, stageLeft, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
 import { previewRush } from "../domain/production";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -28,6 +30,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   const open = await plannedOpenUnits(tx);
   const plans = await tx.query(`select id, plan_no, material_id, status, metrics, baseline_metrics, order_ids, planned_date, created_at, released_at, cut_at, version, algorithm from cut_plans where status in ('PLANNED','RELEASED') or (status = 'CUT' and cut_at > now() - interval '14 days') order by created_at desc`);
   const loads = await tx.query(`select f.id, f.load_no, f.process, f.thickness_mm, f.coated, f.status, f.planned_date, f.utilization, f.cycle_sec, f.version, f.cut_plan_id, p.status as plan_status, p.plan_no from furnace_loads f left join cut_plans p on p.id = f.cut_plan_id where f.status = 'PLANNED' or (f.status = 'DONE' and f.done_at > now() - interval '7 days') order by f.planned_date, f.load_no`);
+  const shortNow = await planShortNow(tx);
   const jobs = await tx.query(`select order_id, stage, seq, planned_start, planned_end, work_sec, status from production_jobs order by order_id, seq`);
   const rework = await tx.query(`select r.id, r.order_id, r.order_line_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.version, o.case_no from rework_orders r join orders o on o.id = r.order_id where r.status in ('OPEN','IN_PROGRESS') order by r.created_at`);
   const shaped = orders.map((o) => {
@@ -37,8 +40,8 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
     });
     // 보류 주문은 일정에 넣지 않으므로 약속일이 지났는지만 본다
     const f = forecast.get(o.id);
-    const late = f ? f.lateDays > 0 : !!o.promised_date && o.promised_date < qx.today;
-    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, material_on: f?.materialOn ?? null, sheets_to_order: f?.sheetsToOrder ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => (j as { order_id: string }).order_id === o.id) };
+    const late = f ? f.lateDays > 0 || f.noSheet > 0 : !!o.promised_date && o.promised_date < qx.today;
+    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, material_on: f?.materialOn ?? null, sheets_to_order: f?.sheetsToOrder ?? 0, no_sheet: f?.noSheet ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => (j as { order_id: string }).order_id === o.id) };
   });
   // 공정별 앞으로 15근무일 부하 (저장된 일정 기준)
   const days: string[] = [];
@@ -70,7 +73,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   return {
     today: qx.today,
     orders: shaped,
-    plans,
+    plans: plans.map((p) => ({ ...p, short_now: shortNow.get((p as { id: string }).id) ?? 0 })),
     loads,
     rework,
     capacity: Object.fromEntries(STAGES.map((s) => [s, s === "TEMPER" ? cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability : s === "LAMINATE" ? cfg.laminating.cyclesPerDay * cfg.laminating.autoclaveCycleHours * 3600 : (cfg.capacity as Record<string, { hoursPerDay: number }>)[s].hoursPerDay * 3600])),
@@ -80,6 +83,19 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   };
 });
 
+/** 계획을 세울 때 모자랐던 장수가 아니라 지금 모자란 장수 — 작업 지시할 때의 확인과 같은 계산 (입고하면 줄어든다) */
+async function planShortNow(tx: Tx, planId?: string): Promise<Map<string, number>> {
+  const stock = await sheetStock(tx);
+  const rows = await tx.query<{ id: string; sku_id: string; need: number; held: number }>(
+    `select p.id, s.key as sku_id, s.value::int as need, coalesce((select sum(m.d_reserved) from inventory_moves m where m.ref_id = p.id and m.sku_id = s.key), 0)::int as held
+       from cut_plans p cross join lateral jsonb_each_text(p.metrics->'sheetsBySku') s where p.status = 'PLANNED' and ($1::text is null or p.id = $1)`,
+    [planId ?? null],
+  );
+  const out = new Map<string, number>();
+  for (const r of rows) out.set(r.id, (out.get(r.id) ?? 0) + Math.max(0, Number(r.need) - Number(r.held) - Math.max(0, stock[r.sku_id]?.available ?? 0)));
+  return out;
+}
+
 export const planDetail = query({ name: "plan.detail", roles: [...INTERNAL], args: v.obj({ planId: v.id("cpl_") }) }).run(async (qx, a) => {
   // 계획 원가 지표(cost_metrics)는 대표만 — 영업·생산 DB 역할은 이 열을 읽을 수 없다
   const p = (await qx.tx.query<Record<string, unknown>>(`select id, plan_no, material_id, status, algorithm, engine_version, layout, metrics, baseline_metrics, order_ids, planned_date, data_class, created_by, released_at, cut_at, cancelled_at, version, created_at${costOk(qx.actor.role) ? ", cost_metrics" : ""} from cut_plans where id = $1`, [a.planId]))[0];
@@ -88,7 +104,7 @@ export const planDetail = query({ name: "plan.detail", roles: [...INTERNAL], arg
   const loads = await qx.tx.query(`select id, load_no, process, thickness_mm, coated, status, planned_date, layout, utilization, cycle_sec, version from furnace_loads where cut_plan_id = $1 order by load_no`, [a.planId]);
   const moves = await qx.tx.query(`select m.kind, m.sku_id, m.d_on_hand, m.d_reserved, m.created_at, l.lot_no from inventory_moves m left join sheet_lots l on l.id = m.lot_id where m.ref_id = $1 order by m.created_at`, [a.planId]);
   const created = await qx.tx.query(`select id, width_mm, height_mm, status from remnants where source_plan_id = $1`, [a.planId]);
-  return { plan: p, items, loads, moves, remnantsCreated: created };
+  return { plan: { ...p, short_now: (await planShortNow(qx.tx, a.planId)).get(a.planId) ?? 0 }, items, loads, moves, remnantsCreated: created };
 });
 
 export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
@@ -124,10 +140,11 @@ export const inventoryOverview = query({ name: "inventory.overview", roles: [...
   const bal = await sheetStock(qx.tx);
   const mats = await materials(qx.tx);
   // LOT 매입 단가·원판 기준 단가는 대표만 (남은 수량은 소비·보정 이동 반영)
-  const lots = await qx.tx.query(`select l.id, l.lot_no, l.sku_id, l.supplier, l.received_on, l.qty_received, l.data_class${costOk(qx.actor.role) ? ", l.unit_cost" : ""}, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining from sheet_lots l order by l.received_on desc limit 200`);
+  const lots = await qx.tx.query(`select l.id, l.lot_no, l.sku_id, l.supplier, l.received_on, l.qty_received, l.data_class, l.cancelled_at, l.cancel_reason${costOk(qx.actor.role) ? ", l.unit_cost" : ""}, (l.qty_received + coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind in ('CONSUME','ADJUST')),0))::int as remaining from sheet_lots l order by l.received_on desc limit 200`);
   const remnants = await qx.tx.query(`select r.id, r.material_id, r.width_mm, r.height_mm, r.status, r.location, r.version, r.created_at, p.plan_no as source_plan, rp.plan_no as reserved_plan from remnants r left join cut_plans p on p.id = r.source_plan_id left join cut_plans rp on rp.id = r.reserved_plan_id where r.status in ('AVAILABLE','RESERVED') order by r.material_id, r.width_mm * r.height_mm desc`);
   const moves = await qx.tx.query(`select m.id, m.kind, m.sku_id, m.d_on_hand, m.d_reserved, m.ref_type, m.note, m.created_at, l.lot_no, p.plan_no from inventory_moves m left join sheet_lots l on l.id = m.lot_id left join cut_plans p on p.id = m.ref_id order by m.created_at desc limit 100`);
-  return { skus: sk.map((s) => ({ ...s, ...(bal[s.id] ?? { onHand: 0, reserved: 0, available: 0 }), unitCost: costOk(qx.actor.role) ? s.unitCost : null })), materials: mats, lots, remnants, moves, canCost: costOk(qx.actor.role) };
+  const purchases = await qx.tx.query(`select id, sku_id, (qty - received_qty)::int as left, expected_on from sheet_orders where status = 'ORDERED' and qty > received_qty order by expected_on, created_at`);
+  return { purchases, skus: sk.map((s) => ({ ...s, ...(bal[s.id] ?? { onHand: 0, reserved: 0, available: 0 }), unitCost: costOk(qx.actor.role) ? s.unitCost : null })), materials: mats, lots, remnants, moves, canCost: costOk(qx.actor.role) };
 });
 
 export const qualityOverview = query({ name: "quality.overview", roles: [...INTERNAL], args: v.obj({ days: v.dflt(v.int({ min: 7, max: 365 }), 90) }) }).run(async (qx, a) => {
@@ -157,11 +174,10 @@ export const qualityOverview = query({ name: "quality.overview", roles: [...INTE
 /** 긴급 주문 미리보기 (저장 없이) */
 export const rushPreview = query({ name: "schedule.rushPreview", roles: [...INTERNAL], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
   const cfg = await activeConfig(qx.tx);
-  const items = await openWork(qx.tx, cfg, await materials(qx.tx), qx.today);
+  const input = await materialInput(qx.tx, cfg, qx.today);
+  const items = await openWork(qx.tx, cfg, await materials(qx.tx), qx.today, planMaterials(input));
   if (!items.some((i) => i.id === a.orderId)) throw new AppError("STATE", "생산 전·생산 중 주문만 긴급 처리할 수 있습니다.");
-  const impacts = previewRush(items, a.orderId, cfg, qx.today);
-  const before = schedule(items, cfg, qx.today).items.find((i) => i.id === a.orderId);
-  const after = schedule(items.map((i) => (i.id === a.orderId ? { ...i, priority: 0 } : i)), cfg, qx.today).items.find((i) => i.id === a.orderId);
+  const { before, after, impacts } = previewRush(items, a.orderId, input);
   // 늦어지는 만큼의 지체상금 (거래처 조건을 입력한 주문만) — 주문 금액에서 나온 값이라 생산 담당에게는 주지 않는다
   const fee = qx.actor.role === "production" ? undefined : feeChange(impacts, await feeTerms(qx.tx, impacts.map((i) => i.id)));
   return { before, after, impacts, fee };
