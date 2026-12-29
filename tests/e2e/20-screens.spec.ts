@@ -412,6 +412,16 @@ test.describe("10차 검토 — 입력 창", () => {
     await box.locator("textarea").fill("자동 시험 · 파손 1장");
     await box.getByRole("button", { name: "저장" }).click();
     await expect(box).toHaveCount(0);
+    // 저장 알림이 떠 있는 동안 다음 창을 열어도 알림이 창의 버튼을 가리지 않는다
+    await page.getByRole("button", { name: "조정", exact: true }).first().click();
+    const toast = page.getByTestId("toasts").getByRole("status").first();
+    await expect(toast).toBeVisible();
+    await expect(toast).toBeInViewport();
+    const save = (await box.getByRole("button", { name: "저장" }).boundingBox())!;
+    const t = (await toast.boundingBox())!;
+    expect(t.y + t.height, "알림이 저장 버튼보다 위").toBeLessThan(save.y);
+    await box.getByRole("button", { name: "닫기", exact: true }).last().click({ timeout: 1500 });
+    await expect(box).toHaveCount(0);
     const after = await stock();
     const moved = after.filter((s) => s.onHand !== before.find((x) => x.id === s.id)!.onHand);
     expect(moved.map((s) => s.onHand - before.find((x) => x.id === s.id)!.onHand)).toEqual([-1]);
@@ -438,4 +448,34 @@ test.describe("10차 검토 — 입력 창", () => {
     await page.getByTestId("overlay-ask-close").click();
     await expect(drawer).toHaveCount(0);
   });
+});
+
+test("화면 파일을 못 받으면 빈 화면 대신 이유와 '다시 불러오기'가 보이고, 누르면 정상 화면이 뜬다 (휴대폰)", async ({ browser }) => {
+  const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+  await prefs(ctx);
+  const page = await ctx.newPage();
+  await loginAs(page, "production");
+  let blocked = 0;
+  await page.route("**/_next/static/**/*.js", (r) => (blocked++ < 3 ? r.fulfill({ status: 403, body: "Forbidden" }) : r.continue()));
+  await page.goto("/ax/production");
+  const alert = page.locator("#load-fail");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("화면을 다 불러오지 못했습니다");
+  const btn = alert.getByRole("button", { name: "다시 불러오기" });
+  expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await noHorizontalOverflow(page);
+  await btn.click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator("#load-fail")).toHaveCount(0);
+  // 쓰던 화면에서 파일 하나만 실패하면: 저절로 다시 불러오지 않고, 닫고 하던 일을 마칠 수 있다
+  await page.evaluate(() => {
+    const s = document.createElement("script");
+    s.src = "/_next/static/chunks/not-here.js";
+    document.head.append(s);
+  });
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", { name: "닫기" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await ctx.close();
 });

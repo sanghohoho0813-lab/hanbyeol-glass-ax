@@ -7,6 +7,7 @@ import "@fontsource/noto-sans-kr/800.css";
 import "./globals.css";
 import { themeCss, DEFAULT_THEME } from "@/lib/theme/themes";
 import { BOOT_SCRIPT } from "@/lib/client/prefs";
+import { LOAD_GUARD } from "@/lib/client/loadGuard";
 import { Providers } from "@/components/shell/Providers";
 
 export const metadata: Metadata = {
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ko" data-theme={DEFAULT_THEME} data-font="m" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: LOAD_GUARD }} />
         <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
         <style dangerouslySetInnerHTML={{ __html: themeCss() }} />
       </head>

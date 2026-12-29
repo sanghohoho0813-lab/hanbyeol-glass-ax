@@ -180,10 +180,10 @@ function ProductFinder() {
             </Select>
           </Field>
           <Field label="가로 (mm)" htmlFor="pf-w">
-            <Input id="pf-w" inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ""))} placeholder="선택" data-testid="pf-w" />
+            <Input id="pf-w" type="search" inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/\D/g, ""))} placeholder="선택" data-testid="pf-w" />
           </Field>
           <Field label="세로 (mm)" htmlFor="pf-h">
-            <Input id="pf-h" inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ""))} placeholder="선택" data-testid="pf-h" />
+            <Input id="pf-h" type="search" inputMode="numeric" value={h} onChange={(e) => setH(e.target.value.replace(/\D/g, ""))} placeholder="선택" data-testid="pf-h" />
           </Field>
           <Button type="submit" busy={ai.busy} data-testid="pf-run">
             찾기

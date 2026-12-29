@@ -17,6 +17,7 @@ function lockScroll() {
   if (openCount === 1) {
     document.body.dataset.scrollY = String(window.scrollY);
     document.body.style.overflow = "hidden";
+    document.body.dataset.overlay = "open"; // 알림 자리 (globals.css .toasts)
   }
 }
 function unlockScroll() {
@@ -24,6 +25,7 @@ function unlockScroll() {
   if (openCount === 0) {
     document.body.style.overflow = "";
     document.body.style.pointerEvents = "";
+    delete document.body.dataset.overlay;
   }
 }
 
@@ -246,11 +248,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[100] flex flex-col items-center gap-2 px-4 sm:bottom-6" aria-live="polite">
+      {/* 알림은 누를 것이 없으므로 눌러도 아래 버튼에 닿는다 · 창이 열려 있으면 창 아래쪽 버튼을 가리지 않게 위로 옮긴다 */}
+      <div className="toasts pointer-events-none fixed inset-x-0 bottom-4 z-[100] flex flex-col items-center gap-2 px-4 sm:bottom-6" aria-live="polite" data-testid="toasts">
         {list.map((t) => {
           const Icon = t.tone === "ok" ? CheckCircle2 : t.tone === "info" ? Info : AlertTriangle;
           return (
-            <div key={t.id} className={cx("sheet-in pointer-events-auto flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-[0.86rem] font-semibold text-white shadow-xl", t.tone === "ok" ? "bg-[#14301f]" : t.tone === "bad" ? "bg-[#5c1410]" : t.tone === "warn" ? "bg-[#4a2a05]" : "bg-[#17202b]")} role="status">
+            <div key={t.id} className={cx("sheet-in flex max-w-md items-center gap-2 rounded-2xl px-4 py-3 text-[0.86rem] font-semibold text-white shadow-xl", t.tone === "ok" ? "bg-[#14301f]" : t.tone === "bad" ? "bg-[#5c1410]" : t.tone === "warn" ? "bg-[#4a2a05]" : "bg-[#17202b]")} role="status">
               <Icon size={18} aria-hidden /> {t.text}
             </div>
           );
