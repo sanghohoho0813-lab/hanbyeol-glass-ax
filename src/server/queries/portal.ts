@@ -3,6 +3,8 @@
  * 열을 명시해서 고른다(select *) 금지: 내부 원가·마진·우선순위·내부 메모·다른 거래처 정보는 응답에 없다.
  * 그 위에 DB 행 보안(RLS)이 다른 거래처·내부 전용 표를 0행으로 막는다 (이중 차단).
  */
+import { plainGlass, pliesName } from "@/lib/shared/glassName";
+import { glassNames } from "../domain/common";
 import { v } from "@/lib/shared/v";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { AppError } from "@/lib/shared/errors";
@@ -24,8 +26,8 @@ export const portalHome = query({ name: "portal.home", roles: ["customer"], args
   const quotes = await tx.query<{ id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; sent_at: Date | string; version: number; revision: number }>(
     `select id, rfq_id, case_no, status, supply_amount, vat, total, valid_until, ship_date, sent_at, version, revision from quotes where status in ('SENT','ACCEPTED','CHANGE_REQUESTED','EXPIRED') order by sent_at desc`,
   );
-  const orders = await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: Date | string; version: number }>(
-    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, site_name, total, confirmed_at, version from orders where status not in ('CLOSED','CANCELLED') or confirmed_at > now() - interval '30 days' order by confirmed_at desc`,
+  const orders = await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; due_changed_at: Date | string | null; site_name: string; total: number; confirmed_at: Date | string; version: number }>(
+    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, due_changed_at, site_name, total, confirmed_at, version from orders where status not in ('CLOSED','CANCELLED') or confirmed_at > now() - interval '30 days' order by confirmed_at desc`,
   );
   const shipments = await tx.query(`select s.id, s.shipment_no, s.status, s.planned_date, s.dispatched_at, s.delivered_at, s.vehicle, s.version, o.case_no from shipments s join orders o on o.id = s.order_id where s.status in ('PLANNED','DISPATCHED') order by s.planned_date`);
   const inquiries = Number((await tx.query<{ n: number }>(`select count(*)::int as n from inquiries where status <> 'CLOSED'`))[0].n);
@@ -48,16 +50,17 @@ export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: 
     [a.rfqId],
   ))[0];
   if (!r) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
-  const lines = await tx.query(`select line_no, label, kind, plies, interlayer, width_mm, height_mm, qty, edge, holes, notches, cutouts, rotation_allowed, note from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
+  const names = await glassNames(tx);
+  const lines = await tx.query<{ plies: { materialId: string }[] }>(`select line_no, label, kind, plies, interlayer, width_mm, height_mm, qty, edge, holes, notches, cutouts, rotation_allowed, note from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
   const files = await tx.query(`select id, name, size, mime, created_at from files where owner_type = 'RFQ' and owner_id = $1 and deleted_at is null`, [a.rfqId]);
   const quotes = await tx.query<{ id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: Date | string; decided_at: Date | string | null; decision_note: string; version: number }>(
     `select id, status, revision, supply_amount, vat, total, valid_until, ship_date, terms, customer_note, sent_at, decided_at, decision_note, version from quotes where rfq_id = $1 order by revision desc`,
     [a.rfqId],
   );
-  const qlines = quotes[0] ? await tx.query(`select line_no, description, qty, area_m2, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [quotes[0].id]) : [];
+  const qlines = quotes[0] ? await tx.query<{ description: string }>(`select line_no, description, qty, area_m2, unit_price, amount from quote_lines where quote_id = $1 order by line_no`, [quotes[0].id]) : [];
   const order = (await tx.query(`select id, case_no, customer_stage, status from orders where rfq_id = $1`, [a.rfqId]))[0] ?? null;
   const { reply_due_at, ...rest } = r;
-  return { rfq: { ...rest, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) }, lines, files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today), shipPassed: (q.status === "SENT" || q.status === "ACCEPTED") && shipDatePassed(q.ship_date, qx.today) })), quoteLines: qlines, order, today: qx.today };
+  return { rfq: { ...rest, label: RFQ_STAGE[r.status] ?? r.status, replyBy: replyBy(r.status, reply_due_at) }, lines: lines.map((l) => ({ ...l, glass: pliesName(l.plies, names) })), files, quotes: quotes.map((q) => ({ ...q, expired: q.status === "EXPIRED" || (q.status === "SENT" && q.valid_until < qx.today), shipPassed: (q.status === "SENT" || q.status === "ACCEPTED") && shipDatePassed(q.ship_date, qx.today) })), quoteLines: qlines.map((l) => ({ ...l, description: plainGlass(l.description, names) })), order, today: qx.today };
 });
 
 export const portalOrder = query({ name: "portal.order", roles: ["customer"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
@@ -67,6 +70,7 @@ export const portalOrder = query({ name: "portal.order", roles: ["customer"], ar
     [a.orderId],
   ))[0];
   if (!o) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
+  const names = await glassNames(tx);
   const lines = await tx.query(`select id, line_no, description, qty, unit_price, amount, cut_qty, passed_qty, shipped_qty, spec from order_lines where order_id = $1 order by line_no`, [a.orderId]);
   const shipments = await tx.query(`select id, shipment_no, status, planned_date, dispatched_at, delivered_at, vehicle, received_by, lines, version from shipments where order_id = $1 and status <> 'CANCELLED' order by planned_date`, [a.orderId]);
   const invoices = await tx.query(`select id, invoice_no, issued_on, due_on, supply_amount, vat, total, status from invoices where order_id = $1 and status <> 'VOID' order by issued_on`, [a.orderId]);
@@ -79,7 +83,7 @@ export const portalOrder = query({ name: "portal.order", roles: ["customer"], ar
   ];
   return {
     order: { ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) },
-    lines: (lines as { spec: Record<string, unknown> }[]).map((l) => ({ ...l, spec: { kind: l.spec.kind, plies: l.spec.plies, interlayer: l.spec.interlayer, widthMm: l.spec.widthMm, heightMm: l.spec.heightMm, edge: l.spec.edge, holes: l.spec.holes, notches: l.spec.notches, cutouts: l.spec.cutouts } })),
+    lines: (lines as { description: string; spec: Record<string, unknown> }[]).map((l) => ({ ...l, description: plainGlass(l.description, names), spec: { kind: l.spec.kind, plies: l.spec.plies, interlayer: l.spec.interlayer, widthMm: l.spec.widthMm, heightMm: l.spec.heightMm, edge: l.spec.edge, holes: l.spec.holes, notches: l.spec.notches, cutouts: l.spec.cutouts } })),
     today: qx.today,
     shipments,
     invoices: (invoices as { id: string; total: number }[]).map((i) => ({ ...i, paid: (paid as { invoice_id: string; paid: number }[]).find((p) => p.invoice_id === i.id)?.paid ?? 0 })),
@@ -89,7 +93,8 @@ export const portalOrder = query({ name: "portal.order", roles: ["customer"], ar
 
 /** 진행 중인 거래는 전부, 끝난 거래는 최근 것부터 나눠서 — 건수는 항상 전체 기준 */
 export const portalHistory = query({ name: "portal.history", roles: ["customer"], args: v.obj({ limit: v.dflt(v.int({ min: 1, max: 1000 }), 50) }) }).run(async (qx, a) => {
-  const orders = await qx.tx.query(`select o.id, o.case_no, o.status, o.customer_stage, o.site_name, o.supply_amount, o.confirmed_at, o.promised_date, (select json_agg(json_build_object('lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'unitPrice', ol.unit_price) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o where o.status <> 'CANCELLED' and (o.status not in ('CLOSED','SHIPPED') or o.id in (select id from orders where status in ('CLOSED','SHIPPED') order by confirmed_at desc, id desc limit $1)) order by o.confirmed_at desc limit 1200`, [a.limit]);
+  const names = await glassNames(qx.tx);
+  const orders = await qx.tx.query<{ lines: { description: string }[] | null }>(`select o.id, o.case_no, o.status, o.customer_stage, o.site_name, o.supply_amount, o.confirmed_at, o.promised_date, o.planned_ship_date, o.due_changed_at, (select json_agg(json_build_object('lineNo', ol.line_no, 'description', ol.description, 'qty', ol.qty, 'unitPrice', ol.unit_price) order by ol.line_no) from order_lines ol where ol.order_id = o.id) as lines from orders o where o.status <> 'CANCELLED' and (o.status not in ('CLOSED','SHIPPED') or o.id in (select id from orders where status in ('CLOSED','SHIPPED') order by confirmed_at desc, id desc limit $1)) order by o.confirmed_at desc limit 1200`, [a.limit]);
   // 견적 요청 (발주로 이어진 요청은 주문으로 보이므로 제외) — 거래처 DB 역할·행 보안으로 자기 요청만
   const rfqs = await qx.tx.query<{ id: string; case_no: string; status: string; site_name: string; created_at: Date | string; lines: number; pieces: number; q_status: string | null; q_total: number | null; q_ship: string | null; q_valid: string | null }>(
     `select r.id, r.case_no, r.status, r.site_name, r.created_at,
@@ -109,7 +114,7 @@ export const portalHistory = query({ name: "portal.history", roles: ["customer"]
   )[0];
   return {
     counts,
-    orders,
+    orders: orders.map((o) => ({ ...o, lines: o.lines?.map((l) => ({ ...l, description: plainGlass(l.description, names) })) ?? null })),
     rfqs: rfqs.map((r) => ({
       ...r,
       label: RFQ_STAGE[r.status] ?? r.status,

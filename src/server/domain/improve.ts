@@ -22,7 +22,7 @@ export const addImprovement = command({
 }).run(async (cx, a) => {
   if (a.startedOn > cx.today) throw new AppError("VALIDATION", "시작일은 오늘까지만 고를 수 있습니다. 실제로 시작한 날 등록해주세요.", { fieldErrors: { startedOn: "오늘까지만" } });
   if (a.startedOn < addDays(cx.today, -IMPROVE_BACKDATE_DAYS)) throw new AppError("VALIDATION", `시작일은 최근 ${IMPROVE_BACKDATE_DAYS}일 안이어야 합니다.`, { fieldErrors: { startedOn: `최근 ${IMPROVE_BACKDATE_DAYS}일 안` } });
-  const dup = (await cx.tx.query<{ id: string }>(`select id from improvement_actions where cause = $1 and title = $2 and status = 'ACTIVE'`, [a.cause, a.title]))[0];
+  const dup = (await cx.tx.query<{ id: string }>(`select id from improvement_actions where cause = $1 and title = $2 and status = 'ACTIVE' and data_class = $3`, [a.cause, a.title, cx.dataClass]))[0];
   if (dup) throw stateError("같은 원인에 같은 내용의 조치가 이미 진행 중입니다.");
   const id = newId("imp");
   await insertRow(cx.tx, "improvement_actions", { id, company_id: cx.actor.companyId, cause: a.cause, defect_type: a.defectType ?? null, title: a.title, detail: a.detail, started_on: a.startedOn, status: "ACTIVE", owner_member_id: cx.actor.memberId, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now });

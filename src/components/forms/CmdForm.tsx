@@ -24,7 +24,7 @@ function initOf(fields: FieldDef[]): Record<string, string | boolean> {
   return Object.fromEntries(fields.map((f) => [f.k, f.initial !== undefined ? (typeof f.initial === "boolean" ? f.initial : String(f.initial)) : f.type === "toggle" ? false : f.today ? todayStr() : f.type === "select" ? (f.options?.[0]?.[0] ?? "") : ""]));
 }
 
-export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string; onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string }) {
+export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string | ((r: unknown) => { tone: "ok" | "warn"; text: string }); onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string }) {
   const cmd = useCommand();
   const toast = useToast();
   const [v, setV] = useState(() => initOf(fields));
@@ -42,7 +42,8 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
     if (r !== null) {
       close();
       setV(initOf(fields));
-      if (done) toast("ok", done);
+      const d = typeof done === "function" ? done(r) : done ? { tone: "ok" as const, text: done } : null;
+      if (d) toast(d.tone, d.text);
       onDone?.(r);
     }
   }

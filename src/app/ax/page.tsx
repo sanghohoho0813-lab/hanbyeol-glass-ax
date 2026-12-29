@@ -7,6 +7,7 @@ import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { ORDER_STATUS_LABEL, ORDER_TONE, STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, man, pct, won } from "@/lib/client/format";
+import { LATE_FEE_NOTE } from "@/lib/engine/lateFee";
 import type { KpiValue } from "@/lib/engine/kpi";
 import { CaseNo, DueBadge, GradeBadge, HBars, KpiCard, Q, SB, Section, TableWrap, VBars } from "@/components/common";
 import type { MarginGrade } from "@/lib/engine/salesView";
@@ -200,6 +201,7 @@ export default function TodayPage() {
                   <p className="num mt-2 border-t border-line pt-2 text-[0.76rem] text-ink-3" data-testid="late-sum">
                     전체 {d.lateSum.count}건{d.lateSum.count > d.lateRisk.length && ` 중 약속일이 이른 ${d.lateRisk.length}건`}
                     {d.lateSum.fee !== undefined && (d.lateSum.feeUnknown === d.lateSum.count ? " · 지체상금 조건이 입력된 거래처 없음" : ` · 예상 지체상금 합계 ${won(d.lateSum.fee)}${d.lateSum.feeUnknown ? ` (조건 미입력 ${d.lateSum.feeUnknown}건 제외)` : ""}`)}
+                    {!!d.lateSum.fee && <span className="mt-0.5 block text-[0.72rem]">{LATE_FEE_NOTE}</span>}
                   </p>
                 )}
               </Section>

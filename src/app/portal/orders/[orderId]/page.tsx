@@ -29,6 +29,13 @@ function ShipLine({ o, today }: { o: OD["order"]; today: string }) {
   const s = shipOutlook(o, today);
   if (s.kind === "CANCELLED") return <>취소된 주문입니다.</>;
   if (s.kind === "DONE") return <>출하를 마쳤습니다.</>;
+  if (s.kind === "HOLD")
+    return (
+      <span data-testid="ship-hold">
+        출하 일정 <b className="text-warn">미정</b>
+        <span className="ml-2">보류가 풀리면 새 일정을 안내해 드립니다</span>
+      </span>
+    );
   if (s.kind === "PAST")
     return (
       <span data-testid="ship-past">
@@ -38,7 +45,7 @@ function ShipLine({ o, today }: { o: OD["order"]; today: string }) {
     );
   return (
     <>
-      출하 예정일 <b>{day(s.date)}</b>
+      출하 예정일 <b data-testid="ship-date">{day(s.date)}</b>
       {s.kind === "LATER" && <span className="ml-2 font-semibold text-warn">약속일보다 늦어질 수 있습니다 — 담당자가 연락드립니다</span>}
     </>
   );
@@ -134,7 +141,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                         <span>
                           {s.shipment_no} · {s.lines.reduce((t, x) => t + x.qty, 0)}장
                           <span className="block text-[0.74rem] text-ink-3">
-                            {s.delivered_at ? `인수 ${dt(s.delivered_at)}${s.received_by ? ` · ${s.received_by}` : ""}` : s.dispatched_at ? `출발 ${dt(s.dispatched_at)}${s.vehicle ? ` · ${s.vehicle}` : ""}` : `예정 ${day(s.planned_date)}`}
+                            {s.delivered_at ? `인수 ${dt(s.delivered_at)}${s.received_by ? ` · ${s.received_by}` : ""}` : s.dispatched_at ? `출발 ${dt(s.dispatched_at)}${s.vehicle ? ` · ${s.vehicle}` : ""}` : shipOutlook(o, d.today).kind === "HOLD" ? "보류 중 — 일정 미정" : s.planned_date < d.today ? "일정 확인 중" : `예정 ${day(s.planned_date)}`}
                           </span>
                         </span>
                       </span>

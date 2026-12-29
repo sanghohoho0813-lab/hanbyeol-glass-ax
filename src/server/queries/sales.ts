@@ -4,6 +4,7 @@ import { AppError } from "@/lib/shared/errors";
 import { query, type Qx } from "../kernel";
 import { CALIBRATION_MIN_N } from "../domain/finance";
 import { sampleClass } from "./evidence";
+import { COST_POLICY_KEYS } from "@/lib/engine/config";
 import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy } from "@/lib/engine/calibration";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { closeoutRows, PAGE_ARGS, rfqRows } from "./lists";
@@ -155,10 +156,10 @@ async function costAccuracy(qx: Qx) {
   const bad = `exists (select 1 from jsonb_array_elements_text(coalesce(oc.actual->'missing','[]'::jsonb)) m where m like any($2::text[]))`;
   const from = `from order_closeouts oc join orders o on o.id = oc.order_id join quote_costings qc on qc.quote_id = o.quote_id where oc.data_class = $1`;
   const byVersion = await qx.tx.query<{ version: number; n: number; bias: number; abs: number }>(
-    `select qc.cost_params_version as version, count(*)::int as n, avg(oc.actual_cost::float / greatest(1, oc.est_cost) - 1) as bias, avg(abs(oc.actual_cost::float / greatest(1, oc.est_cost) - 1)) as abs ${from} and not ${bad} group by 1 order by 1`,
-    [cls, like],
+    `select qc.cost_params_version as version, count(*)::int as n, avg(oc.actual_cost::float / greatest(1, oc.est_cost) - 1) as bias, avg(abs(oc.actual_cost::float / greatest(1, oc.est_cost) - 1)) as abs ${from} and not ${bad} and oc.computed_at > $3::timestamptz - interval '${ACCURACY_DAYS} days' group by 1 order by 1`,
+    [cls, like, qx.now.toISOString()],
   );
-  const versions = await qx.tx.query<{ version: number; source: string }>(`select version_no as version, source from cost_params`);
+  const versions = await qx.tx.query<{ version: number; source: string; costKey: string }>(`select version_no as version, source, md5((params - $1::text[])::text) as "costKey" from cost_params`, [[...COST_POLICY_KEYS]]);
   const sums = COST_PARTS.map((p) => {
     const of = (col: string) => (p.key === "material" ? `(oc.${col}->>'material')::float + (oc.${col}->>'remnantCredit')::float` : `(oc.${col}->>'${p.key}')::float`);
     return `coalesce(sum(${of("est")}),0)::float as e_${p.key}, coalesce(sum(${of("actual")}),0)::float as a_${p.key}`;
@@ -185,18 +186,23 @@ async function costAccuracy(qx: Qx) {
 
 export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], args: v.obj({ ...PAGE_ARGS }) }).run(async (qx, a) => {
   const list = await closeoutRows(qx, a);
-  // 요약·업종별은 목록에 보이는 주문이 아니라 전체 주문으로
+  // 요약·업종별은 목록에 보이는 주문이 아니라 전체 주문으로. 원판·잔재 원가가 빠진 정산은 '실제 원가'가 아니므로 아래 정확도와 같은 기준으로 뺀다
+  const cls = await sampleClass(qx.tx);
+  const like = UNUSABLE_CLOSEOUT.map((u) => `%${u}%`);
+  const ok = `(oc.order_id is not null and not exists (select 1 from jsonb_array_elements_text(coalesce(oc.actual->'missing','[]'::jsonb)) m where m like any($1::text[])))`;
   const summary = (
-    await qx.tx.query<{ closed: number; open: number; revenue: number; est: number; actual: number; ratio: number | null }>(
-      `select count(oc.order_id)::int as closed, count(*) filter (where oc.order_id is null)::int as open,
-         coalesce(sum(o.supply_amount) filter (where oc.order_id is not null),0)::float as revenue, coalesce(sum(qc.est_cost) filter (where oc.order_id is not null),0)::float as est, coalesce(sum(oc.actual_cost),0)::float as actual,
-         avg(oc.actual_cost::float / greatest(1, qc.est_cost)) as ratio
-       from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED'`,
+    await qx.tx.query<{ closed: number; open: number; usable: number; revenue: number; est: number; actual: number; ratio: number | null }>(
+      `select count(oc.order_id)::int as closed, count(*) filter (where oc.order_id is null)::int as open, count(*) filter (where ${ok})::int as usable,
+         coalesce(sum(o.supply_amount) filter (where ${ok}),0)::float as revenue, coalesce(sum(qc.est_cost) filter (where ${ok}),0)::float as est, coalesce(sum(oc.actual_cost) filter (where ${ok}),0)::float as actual,
+         avg(oc.actual_cost::float / greatest(1, qc.est_cost)) filter (where ${ok}) as ratio
+       from orders o join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' and o.data_class = $2`,
+      [like, cls],
     )
   )[0];
   const segments = await qx.tx.query<{ segment: string; revenue: number; cost: number }>(
-    `select c.segment, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(coalesce(oc.actual_cost, qc.est_cost)),0)::float as cost
-     from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' group by c.segment order by min(o.confirmed_at)`,
+    `select c.segment, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(case when ${ok} then oc.actual_cost else qc.est_cost end),0)::float as cost
+     from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' and o.data_class = $2 group by c.segment order by min(o.confirmed_at)`,
+    [like, cls],
   );
   const accuracy = await costAccuracy(qx);
   const proposals = await qx.tx.query(`select * from calibration_proposals order by created_at desc limit 20`);

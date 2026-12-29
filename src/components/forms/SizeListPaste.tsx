@@ -83,6 +83,17 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
                 빠졌거나 잘못 읽은 줄이 있는지 아래에서 확인해주세요.
               </Notice>
             )}
+            {read.guesses.length > 0 && (
+              <Notice tone="info" title="사양 줄을 이렇게 읽었습니다">
+                <ul className="mt-1 space-y-1" data-testid="size-paste-guesses">
+                  {read.guesses.map((s, i) => (
+                    <li key={`${s.no}-${i}`}>
+                      <b className="num">{s.no}번째 줄</b> “{s.raw.slice(0, 60)}” — {s.reason}. 아래 줄에 적용했습니다.
+                    </li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
             {read.skipped.length > 0 && (
               <Notice tone="warn" title={`읽지 못한 줄 ${read.skipped.length}개 — 품목에 들어가지 않습니다`}>
                 <ul className="mt-1 space-y-1" data-testid="size-paste-skipped">
@@ -130,8 +141,8 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
                 </fieldset>
                 {merged.length < read.rows.length && <Toggle checked={merge} onChange={setMerge} label={`같은 규격은 한 줄로 합치기 (${read.rows.length}개 → ${merged.length}개)`} id="size-paste-merge" />}
                 <ol className="divide-y divide-line rounded-xl border border-line" data-testid="size-paste-rows">
-                  {rows.map((r) => (
-                    <li key={r.no} className="flex items-start justify-between gap-3 px-3 py-2.5">
+                  {rows.map((r, i) => (
+                    <li key={`${r.no}-${i}`} className="flex items-start justify-between gap-3 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-[0.88rem] font-semibold">
                           <span className="num whitespace-nowrap">
@@ -140,6 +151,7 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
                           {r.label && <span className="ml-2 font-normal text-ink-2">{r.label}</span>}
                         </p>
                         <p className="text-[0.76rem] text-ink-3">{name(r)}</p>
+                        {r.memo && <p className="wrap-any text-[0.76rem] text-ink-2">메모: {r.memo}</p>}
                         {r.notes.map((n) => (
                           <p key={n} className="text-[0.76rem] font-semibold text-warn">
                             {n}
@@ -155,7 +167,7 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
             )}
           </>
         )}
-        <p className="text-[0.74rem] text-ink-3">정해진 규칙으로 읽습니다(AI 모델 아님). 구멍·따내기 같은 가공과 도면은 넣은 뒤 품목에서 따로 입력해주세요.</p>
+        <p className="text-[0.74rem] text-ink-3">정해진 규칙으로 읽습니다(AI 모델 아님). 비고와 구멍·따내기 글은 품목 메모로 옮길 뿐 견적 원가에는 들어가지 않습니다. 가공 수량과 도면은 넣은 뒤 품목에서 입력해주세요.</p>
       </div>
     </Modal>
   );

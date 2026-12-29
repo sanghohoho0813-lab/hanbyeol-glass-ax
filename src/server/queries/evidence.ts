@@ -162,8 +162,8 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
   }
   // KPI-3B 납기 준수율
   {
-    const rows = await tx.query<{ promised_date: string | null; due_change_cause: string | null; last_ship: string | null; data_class: string }>(
-      `select coalesce(o.kpi_due_date, o.promised_date) as promised_date, o.due_change_cause, to_char(max(s.dispatched_at) at time zone 'Asia/Seoul', 'YYYY-MM-DD') as last_ship, o.data_class from orders o join shipments s on s.order_id = o.id and s.status in ('DISPATCHED','DELIVERED') where o.status in ('SHIPPED','CLOSED') group by o.id having (max(s.dispatched_at) at time zone 'Asia/Seoul')::date between $1::date and $2::date`,
+    const rows = await tx.query<{ promised_date: string | null; kept_first: boolean; due_change_cause: string | null; last_ship: string | null; data_class: string }>(
+      `select coalesce(o.kpi_due_date, o.promised_date) as promised_date, o.kpi_due_date is not null as kept_first, o.due_change_cause, to_char(max(s.dispatched_at) at time zone 'Asia/Seoul', 'YYYY-MM-DD') as last_ship, o.data_class from orders o join shipments s on s.order_id = o.id and s.status in ('DISPATCHED','DELIVERED') where o.status in ('SHIPPED','CLOSED') group by o.id having (max(s.dispatched_at) at time zone 'Asia/Seoul')::date between $1::date and $2::date`,
       [from, to],
     );
     const excluded: Record<string, number> = {};
@@ -180,13 +180,15 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
         continue;
       }
       n++;
-      if (r.due_change_cause === "US" || r.due_change_cause === "CUSTOMER") moved[r.due_change_cause]++;
+      // 어느 날짜로 쟀는지로 나눈다 (마지막에 누가 바꿨는지가 아니라): 우리가 어긴 약속이 남아 있으면 처음 약속일로 잰 것
+      if (r.kept_first) moved.US++;
+      else if (r.due_change_cause === "CUSTOMER") moved.CUSTOMER++;
       if (r.last_ship && r.last_ship <= r.promised_date) ok++;
     }
     const value = n ? Math.round((ok / n) * 1000) / 10 : null;
     const baseline = await baselineOf(tx, "KPI3B_ON_TIME", cls);
     const sufficient = n >= contract("KPI3B_ON_TIME").minSample;
-    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, ...gated("KPI3B_ON_TIME", cls, value, baseline, n, sufficient), ...(moved.US + moved.CUSTOMER > 0 ? { note: [moved.US > 0 && `우리 사정으로 미룬 ${moved.US}건은 처음 약속일로 판정`, moved.CUSTOMER > 0 && `거래처 요청으로 바꾼 ${moved.CUSTOMER}건은 새 날짜로 판정`].filter(Boolean).join(" · ") } : {}), dataClass: cls });
+    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, ...gated("KPI3B_ON_TIME", cls, value, baseline, n, sufficient), ...(moved.US + moved.CUSTOMER > 0 ? { note: [moved.US > 0 && `우리 사정으로 미뤘거나 약속일을 넘긴 ${moved.US}건은 처음 약속일로 판정`, moved.CUSTOMER > 0 && `거래처 요청으로 바꾼 ${moved.CUSTOMER}건은 새 날짜로 판정`].filter(Boolean).join(" · ") } : {}), dataClass: cls });
   }
   return out;
 }

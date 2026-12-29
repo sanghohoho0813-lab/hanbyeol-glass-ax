@@ -35,9 +35,20 @@ describe("보정 전후 비교", () => {
     expect(calibrationEffect(v, [A(1, 9, 0.05), A(2, 6, 0.052)], 5, true).state).toBe("SAME");
   });
   it("연달아 적용한 보정(원판 → 파손)은 묶어서, 그 앞 버전과 비교 · 보정 뒤 수기 수정 버전도 '이후'", () => {
-    const v = V([[1, "COST_TABLE"], [2, "CALIBRATION"], [3, "CALIBRATION"], [4, "MANUAL"]]);
+    // v4는 마진 같은 정책값만 바꾼 버전 (원가 값 지문이 v3과 같다)
+    const v = V([[1, "COST_TABLE"], [2, "CALIBRATION"], [3, "CALIBRATION"], [4, "MANUAL"]]).map((x) => ({ ...x, costKey: x.version === 4 ? "k3" : `k${x.version}` }));
     const e = calibrationEffect(v, [A(1, 9, 0.08), A(4, 6, 0.03)], 5, true);
     expect(e).toMatchObject({ state: "BETTER", before: { version: 1 }, after: { version: 4 } });
+  });
+  it("그 사이 원가표·원가 값이 바뀌었으면 보정 효과라고 하지 않는다", () => {
+    const e = (xs: [number, string][], acc: VersionAccuracy[]) => calibrationEffect(V(xs).map((x) => ({ ...x, costKey: `k${x.version}` })), acc, 5, true).state;
+    expect(e([[1, "DEMO_DEFAULT"], [2, "CALIBRATION"], [3, "COST_TABLE"]], [A(1, 9, 0.2), A(3, 10, 0.03)])).toBe("MIXED");
+    expect(e([[1, "DEMO_DEFAULT"], [2, "COST_TABLE"], [3, "CALIBRATION"]], [A(1, 9, 0.2), A(3, 10, 0.03)])).toBe("MIXED");
+    expect(e([[1, "COST_TABLE"], [2, "CALIBRATION"], [3, "CALIBRATION"], [4, "MANUAL"]], [A(1, 9, 0.08), A(4, 6, 0.03)])).toBe("MIXED");
+    // 지문이 없으면 보정이 아닌 버전은 원가가 바뀐 것으로 본다
+    expect(calibrationEffect(V([[1, "COST_TABLE"], [2, "CALIBRATION"], [3, "MANUAL"]]), [A(1, 9, 0.08), A(3, 6, 0.03)], 5, true).state).toBe("MIXED");
+    // 비교하는 두 버전 앞에서 바뀐 것은 상관없다
+    expect(e([[1, "DEMO_DEFAULT"], [2, "COST_TABLE"], [3, "CALIBRATION"]], [A(2, 9, 0.08), A(3, 6, 0.03)])).toBe("BETTER");
   });
 });
 

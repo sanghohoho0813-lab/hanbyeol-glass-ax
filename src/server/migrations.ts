@@ -57,6 +57,12 @@ export const NO_PRODUCTION = ["quote_costings", "invoices", "payments", "cost_pa
 /** 거래처 명령이 추가(INSERT)할 수 있는 내부 전용 표 — 읽기는 불가 */
 export const CUSTOMER_APPEND = ["audit_log", "domain_events"];
 
+/** 014에서 생긴 base_source 채우기 — 이전 백업을 복원할 때도 같은 규칙을 쓴다 */
+export const COST_BASE_BACKFILL = [
+  `update cost_params set base_source = source where base_source is null and source <> 'CALIBRATION'`,
+  `update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null`,
+];
+
 export const MIGRATIONS: { name: string; sql: string }[] = [
   {
     name: "001_core",
@@ -1071,8 +1077,7 @@ create unique index if not exists ai_action_log_run on ai_action_log(run_id) whe
     name: "014_cost_base",
     sql: `
 alter table cost_params add column if not exists base_source text check (base_source in ('DEMO_DEFAULT','MANUAL','COST_TABLE'));
-update cost_params set base_source = source where base_source is null and source <> 'CALIBRATION';
-update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null
+${COST_BASE_BACKFILL.join(";\n")}
 `,
   },
   {

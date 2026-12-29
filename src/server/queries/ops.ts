@@ -123,21 +123,21 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const loadNext = await tx.query<{ stage: string; sec: number }>(`select stage, coalesce(sum(work_sec),0)::float as sec from production_jobs where status in ('PLANNED','IN_PROGRESS') and planned_start <= $1 group by stage`, [addDays(today, 6)]);
   // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
   const insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[] = [];
-  for (const g of mergeGroups) insights.push({ level: "info", title: `${g.material_id} 계획 전 주문 ${g.orders}건 — 통합 생산 검토`, detail: `${g.case_nos.join(", ")}를 한 계획으로 묶으면 원판·강화로 가동을 줄일 수 있는지 계산해 보세요.`, route: `/ax/production`, basis: "RULE: 같은 재질 · 발주 확정 · 계획 전 주문 2건 이상" });
-  if (queue.blocked) insights.push({ level: "risk", title: `제조 불가 판정 견적 ${queue.blocked}건`, detail: "안전·필수 제조조건 위반 — 거래처에 사양 변경을 요청하거나 회신 불가로 처리하세요.", route: "/ax/quotes?status=IN_REVIEW", basis: "RULE: 제조가능성 검증 BLOCK" });
-  if (lateRisk.length) insights.push({ level: "warn", title: `납기 지연 위험 ${lateSum.count}건`, detail: "지금부터 남은 작업을 그대로 진행하면 약속일을 넘깁니다. 우선순위 조정·분할 출하를 검토하세요.", route: "/ax/production", basis: "OPTIMIZATION: 유한용량 일정 재계산 결과" });
+  for (const g of mergeGroups) insights.push({ level: "info", title: `${g.material_id} 계획 전 주문 ${g.orders}건 — 통합 생산 검토`, detail: `${g.case_nos.join(", ")}를 한 계획으로 묶으면 원판·강화로 가동을 줄일 수 있는지 계산해 보세요.`, route: `/ax/production`, basis: "규칙: 같은 재질 · 발주 확정 · 계획 전 주문 2건 이상" });
+  if (queue.blocked) insights.push({ level: "risk", title: `제조 불가 판정 견적 ${queue.blocked}건`, detail: "안전·필수 제조조건 위반 — 거래처에 사양 변경을 요청하거나 회신 불가로 처리하세요.", route: "/ax/quotes?status=IN_REVIEW", basis: "규칙: 제조 조건 검사에서 불가" });
+  if (lateRisk.length) insights.push({ level: "warn", title: `납기 지연 위험 ${lateSum.count}건`, detail: "지금부터 남은 작업을 그대로 진행하면 약속일을 넘깁니다. 우선순위 조정·분할 출하를 검토하세요.", route: "/ax/production", basis: "최적화 계산: 유한용량 일정 재계산 결과" });
   {
     // 계획 전 주문과 재질이 같은 잔재만 신호로 (재고 전체 나열은 '원판·잔재 최적화' 화면에서)
     const pendingMats = new Set((await tx.query<{ m: string }>(`select distinct p->>'materialId' as m from orders o join order_lines ol on ol.order_id = o.id, jsonb_array_elements(ol.spec->'plies') p where o.status = 'CONFIRMED'`)).map((r) => r.m));
     const usable = [...remByMat.entries()].filter(([m, g]) => pendingMats.has(m) && g.area > 1).sort((a, b) => b[1].area - a[1].area);
-    if (usable.length) insights.push({ level: "info", title: `계획 전 주문과 같은 재질의 재사용 잔재 ${usable.reduce((s, [, g]) => s + g.n, 0)}장`, detail: `${usable.map(([m, g]) => `${m} ${g.n}장(${g.area.toFixed(1)}㎡)`).join(" · ")} — 생산계획을 만들 때 잔재부터 배치합니다.`, route: "/ax/optimize", basis: "RULE: 계획 전 주문 재질 = 재고 잔재 재질" });
+    if (usable.length) insights.push({ level: "info", title: `계획 전 주문과 같은 재질의 재사용 잔재 ${usable.reduce((s, [, g]) => s + g.n, 0)}장`, detail: `${usable.map(([m, g]) => `${m} ${g.n}장(${g.area.toFixed(1)}㎡)`).join(" · ")} — 생산계획을 만들 때 잔재부터 배치합니다.`, route: "/ax/optimize", basis: "규칙: 계획 전 주문 재질 = 재고 잔재 재질" });
   }
-  if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "STATISTICAL: 검사 기록 합계" });
+  if (quality && quality.passed + quality.failed > 0 && quality.failed / (quality.passed + quality.failed) > 0.03) insights.push({ level: "warn", title: `최근 30일 불량률 ${((quality.failed / (quality.passed + quality.failed)) * 100).toFixed(1)}%`, detail: "불량 유형·원인별 집계를 확인하세요.", route: "/ax/quality", basis: "통계 집계: 검사 기록 합계" });
   // 지금 먼저 할 일 (최대 3): AX 코치와 같은 후보 계산 — 화면마다 따로 우선순위를 만들지 않는다
   const topActions = (await missionCandidates(tx, role, today, qx.actor.memberId, qx.now)).slice(0, 3).map((m) => ({ kind: m.kind, title: m.title, reason: priceOk ? m.reason : m.reason.replace(/[\d,]+원/g, "").replace(/ · $/, ""), expectedEffect: m.expectedEffect, route: m.route }));
   // 접수함은 30건까지만 보내므로 기한 지난 건수는 따로 센다
   const overdueReplies = role === "production" ? 0 : await n(tx, `select ((select count(*) from rfqs where status in ('SUBMITTED','IN_REVIEW','CHANGE_REQUESTED') and reply_due_at < $1) + (select count(*) from inquiries where status = 'OPEN' and reply_due_at < $1))::int as n`, [qx.now.toISOString()]);
-  if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "RULE: 회신 기한(업무시간) < 현재 · 회신 전 상태" });
+  if (overdueReplies) insights.unshift({ level: "risk", title: `회신 기한 지난 거래처 요청 ${overdueReplies}건`, detail: "거래처가 회신을 기다리고 있습니다. 접수함에서 담당자와 다음 행동을 확인하세요.", route: "/ax", basis: "규칙: 회신 기한(업무시간) < 현재 · 회신 전 상태" });
   return { today, role, queue: { ...queue, overdueReplies }, inbox, topActions, pendingQuotes: priceOk ? pendingQuotes : pendingQuotes.map((p) => ({ ...(p as object), supply_amount: null, margin_grade: null, floor_price: null })), lateRisk, lateSum, dueSoon, remnants: [...remByMat.entries()].map(([m, g]) => ({ materialId: m, ...g })), mergeGroups, quality, revenue, profit, opportunities, followups, kpis, kpiContracts: KPI_CONTRACTS, proof, sampleClass: cls, insights, loadNext: loadNext.map((l) => ({ stage: l.stage, sec: Number(l.sec) })), furnaceCapacitySecPerDay: cfg.furnace.hoursPerDay * 3600 * cfg.furnace.availability };
 });
 

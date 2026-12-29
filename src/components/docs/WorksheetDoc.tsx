@@ -19,6 +19,7 @@ interface Item {
   cutPieces: number;
   line_no: number;
   description: string;
+  note: string;
   order_id: string;
   case_no: string;
   site_name: string;
@@ -140,6 +141,7 @@ function Sheet({ d }: { d: WD }) {
                   <span className="block text-[11px] text-[#555d66]">
                     {it.line_no}. {it.description}
                   </span>
+                  {it.note && <b className="block text-[11px]">메모: {it.note}</b>}
                 </td>
                 <td className="num text-center">
                   {num(it.widthMm)}×{num(it.heightMm)}

@@ -40,7 +40,7 @@ interface Item {
   overlap: number;
 }
 interface D {
-  dataClass: "DEMO" | "LIVE";
+  dataClass: "DEMO" | "LIVE" | "PRACTICE";
   today: string;
   items: Item[];
   total: number;
@@ -86,6 +86,7 @@ export function Improvements({ canAct, start, onStarted }: { canAct: boolean; /*
             <MoreRow shown={d.items.length} total={d.total} hint="진행 중·최근 조치부터 보여 드립니다" className="mt-2" />
             {d.items.length > 0 && (
               <p className="mt-3 text-[0.76rem] text-ink-3">
+                {d.dataClass === "PRACTICE" && <b className="text-warn">연습 모드 기록입니다. 연습을 끄면 실제 조치만 보입니다. </b>}
                 {d.dataClass === "DEMO" && <b className="text-warn">데모(가상) 검사 기록으로 계산한 예시입니다. </b>}
                 불량 비율 = 그 원인의 불합격 수량 ÷ 검사한 전체 수량. 같은 기간에 물량·품목·작업자도 달라졌을 수 있어, 줄어든 것이 이 조치 때문이라고 단정하지 않습니다.
               </p>
@@ -258,7 +259,7 @@ function Decide({ it }: { it: Item }) {
           <Field label="결정" htmlFor="im-dec">
             <Select id="im-dec" value={decision} onChange={(e) => setDecision(e.target.value)} data-testid="improve-decision">
               <option value="KEPT">계속 유지 — 앞으로도 이렇게 합니다</option>
-              <option value="STOPPED">중단 — 오늘까지만 비교합니다</option>
+              <option value="STOPPED">중단 — 어제까지의 검사로 비교합니다</option>
               <option value="VOID">잘못 등록 — 목록에서 뺍니다</option>
             </Select>
           </Field>

@@ -8,7 +8,7 @@ import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
 import { needCut, readyForInspection } from "@/lib/engine/progress";
 import { compareSchedules, schedule, STAGES, stageWork, type WorkItem } from "@/lib/engine/schedule";
-import { addWorkdays, isWorkday } from "@/lib/engine/calendar";
+import { addDays, addWorkdays, isWorkday } from "@/lib/engine/calendar";
 import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
@@ -38,8 +38,8 @@ export async function rescheduleAll(cx: Cx) {
   const impacts: { caseNo: string; before: string | null; after: string; due?: string; late: boolean }[] = [];
   for (const it of res.items) {
     const o = work.find((x) => x.id === it.id)!;
-    // 만들 것이 끝난 주문은 잡아 둔 출하일을 지킨다 (다른 계획을 세울 때마다 하루씩 밀리지 않게) — 이미 지난 날짜면 다음 근무일로
-    const ship = !it.slots.length && o.plannedShip && o.plannedShip > it.shipDate ? o.plannedShip : it.shipDate;
+    // 만들 것이 끝난 주문은 잡아 둔 출하일을 지킨다 (다른 계획을 세울 때마다 하루씩 밀리지 않게). 약속보다 늦게 잡혀 있던 날짜는 지키지 않는다 — 이미 지난 날짜면 다음 근무일로
+    const ship = !it.slots.length && o.plannedShip && o.plannedShip > it.shipDate && (!it.due || o.plannedShip <= it.due) ? o.plannedShip : it.shipDate;
     if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: !it.onTime });
     await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
     await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
@@ -664,7 +664,14 @@ export const setPriority = command({
 /**
  * 약속 출하일 변경 — 거래처와 합의한 결과만 기록한다 (혼자 미루는 버튼이 아니다).
  * 우리 사정으로 미루면 납기 준수율은 처음 약속일로 계속 재고, 거래처 요청이면 새 약속일로 잰다.
+ * 단, 우리가 이미 어긴 약속(먼저 우리 사정으로 미뤘거나 약속일이 지난 뒤)은 거래처 요청이 뒤따라도 지워지지 않는다.
  */
+const DUE_MAX_DAYS = 365;
+export function kpiDueAfter(o: { promised: string | null; kpiDue: string | null }, cause: "CUSTOMER" | "US", newDate: string, today: string): string | null {
+  const base = cause === "US" ? (o.kpiDue ?? o.promised) : (o.kpiDue ?? (o.promised && o.promised < today ? o.promised : null));
+  return base && base < newDate ? base : null;
+}
+
 export const changeDue = command({
   name: "order.changeDue",
   roles: ["office", "ceo"],
@@ -674,6 +681,8 @@ export const changeDue = command({
     newDate: v.date("새 출하일"),
     cause: v.oneOf(["CUSTOMER", "US"] as const, "누구 사정"),
     agreed: v.bool(),
+    /** 아직 출발하지 않은 출하도 새 날짜로 함께 옮긴다 */
+    moveShipments: v.dflt(v.bool(), false),
     reason: v.str({ min: 2, max: 300, label: "합의 내용 (내부 기록)" }),
     note: v.dflt(v.str({ max: 200, label: "거래처에 보이는 안내" }), ""),
   }),
@@ -682,16 +691,24 @@ export const changeDue = command({
     if (![...TO_SHIP_STATUSES, "ON_HOLD"].includes(o.status)) throw stateError("출하가 남은 주문만 출하일을 바꿀 수 있습니다.");
     if (!a.agreed) throw new AppError("VALIDATION", "거래처와 합의한 뒤에 기록해주세요. 합의 없이 약속일을 바꾸지 않습니다.", { fieldErrors: { agreed: "합의 확인 필요" } });
     if (a.newDate < cx.today) throw new AppError("VALIDATION", "새 출하일은 오늘 이후로 정해주세요.", { fieldErrors: { newDate: "오늘 이후 날짜" } });
+    if (a.newDate > addDays(cx.today, DUE_MAX_DAYS)) throw new AppError("VALIDATION", "새 출하일이 1년 넘게 남았습니다. 연도를 확인해주세요.", { fieldErrors: { newDate: "1년 안의 날짜" } });
     if (a.newDate === o.promised_date) throw new AppError("VALIDATION", "지금 약속일과 같은 날짜입니다.", { fieldErrors: { newDate: "지금과 같은 날짜" } });
     if (!isWorkday(a.newDate, await activeConfig(cx.tx))) throw new AppError("VALIDATION", "휴무일에는 출하할 수 없습니다. 근무일로 정해주세요.", { fieldErrors: { newDate: "휴무일" } });
-    const base = o.kpi_due_date ?? o.promised_date;
-    const kpiDue = a.cause === "US" && base && base < a.newDate ? base : null;
+    const kpiDue = kpiDueAfter({ promised: o.promised_date, kpiDue: o.kpi_due_date }, a.cause, a.newDate, cx.today);
     await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { promised_date: a.newDate, due_prev: o.promised_date, due_note: a.note, due_changed_at: cx.now, due_change_cause: a.cause, kpi_due_date: kpiDue });
+    // 잡아 둔 출하가 옛 날짜에 남으면 거래처 화면에 두 날짜가 함께 보인다 → 함께 옮기거나, 남은 건수를 알려 준다
+    const planned = await cx.tx.query<{ id: string; shipment_no: string; planned_date: string | null }>(`select id, shipment_no, planned_date from shipments where order_id = $1 and status = 'PLANNED' and planned_date is distinct from $2 for update`, [a.orderId, a.newDate]);
+    if (a.moveShipments && planned.length) {
+      await cx.tx.query(`update shipments set planned_date = $2, version = version + 1 where id = any($1)`, [planned.map((s) => s.id), a.newDate]);
+      for (const s of planned) await cx.audit("shipment", s.id, { plannedDate: s.planned_date }, { plannedDate: a.newDate, reason: "약속 출하일 변경" }, o.case_no);
+    }
     await rescheduleAll(cx);
     await cx.audit("order", a.orderId, { promised: o.promised_date, kpiDue: o.kpi_due_date }, { promised: a.newDate, kpiDue, cause: a.cause, reason: a.reason, note: a.note }, o.case_no);
     await cx.emit({ type: "DUE_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { from: o.promised_date, to: a.newDate, cause: a.cause, reason: a.reason, note: a.note } });
     const f = (await shipForecast(cx.tx, cx.today)).get(a.orderId);
-    return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0) };
+    // 거래처 화면에 실제로 볼 계정이 있는지 — 없으면 '알렸다'고 말하지 않는다
+    const accounts = (await cx.tx.query<{ n: number }>(`select count(*)::int as n from members where customer_id = $1 and role = 'customer' and active`, [o.customer_id]))[0].n;
+    return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0), moved: a.moveShipments ? planned.length : 0, shipmentsLeft: a.moveShipments ? 0 : planned.length, portalAccounts: accounts };
 });
 
 /** 화면용: 계획을 저장하지 않고 미리 계산 (긴급 주문 영향 미리보기) */

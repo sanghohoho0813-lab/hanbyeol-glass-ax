@@ -23,8 +23,8 @@ interface Row {
 const LIMIT = 30;
 
 export const improveList = query({ name: "improve.list", roles: ["ceo", "office", "production"], args: v.obj({}) }).run(async (qx) => {
-  const cls = await sampleClass(qx.tx);
-  // 연습 모드에서 만든 조치는 실제 조치와 섞지 않는다
+  // 연습 모드에서 만든 조치는 실제 조치와 섞지 않는다 — 연습 중에는 연습 기록끼리, 끄면 실제 기록만 보인다
+  const cls = qx.actor.dataClass === "PRACTICE" ? "PRACTICE" : await sampleClass(qx.tx);
   const rows = await qx.tx.query<Row>(
     `select a.id, a.cause, a.defect_type, a.title, a.detail, a.started_on, a.ended_on, a.status, a.decision_note, a.version, a.data_class, a.decided_at, m.name as owner_name
        from improvement_actions a left join members m on m.id = a.owner_member_id

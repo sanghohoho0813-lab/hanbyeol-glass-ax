@@ -6,6 +6,7 @@
  * - 원가·마진·추천가·내부 메모·우선순위는 어느 문서에도 넣지 않는다. 생산 담당에게는 판매 금액도 보내지 않는다(출고증).
  * - 효력이 없거나 아직 보내지 않은 문서는 stamp로 표시한다 (출력물만 보고 유효한 견적으로 오해하지 않게).
  */
+import { plainGlass, pliesName } from "@/lib/shared/glassName";
 import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
 import { missingCompanyInfo, pickCompanyInfo, type CompanyInfo } from "@/lib/shared/companyInfo";
@@ -13,7 +14,7 @@ import { shipDatePassed } from "@/lib/shared/quoteDates";
 import type { LineSpec } from "@/lib/engine/types";
 import { elevated } from "../context";
 import { query, type Qx } from "../kernel";
-import { activeConfig } from "../domain/common";
+import { activeConfig, glassNames } from "../domain/common";
 import { priceOk } from "./redact";
 
 export interface DocSupplier {
@@ -69,12 +70,13 @@ async function quoteDoc(qx: Qx, quoteId: string) {
   )[0];
   if (!q) throw new AppError("NOT_FOUND", "견적을 찾을 수 없습니다.");
   if (q.supply_amount <= 0) throw new AppError("STATE", "금액이 없는 견적(제조 불가·계산 전)은 견적서로 출력할 수 없습니다.");
-  const lines = await qx.tx.query(
+  const names = await glassNames(qx.tx);
+  const lines = await qx.tx.query<{ description: string; plies: { materialId: string }[] }>(
     `select ql.line_no, ql.description, ql.qty, ql.area_m2, ql.unit_price, ql.amount, rl.label, rl.kind, rl.plies, rl.interlayer, rl.width_mm, rl.height_mm, rl.edge, jsonb_array_length(rl.holes) as holes, rl.notches, rl.cutouts
        from quote_lines ql join rfq_lines rl on rl.id = ql.rfq_line_id where ql.quote_id = $1 order by ql.line_no`,
     [quoteId],
   );
-  return { quote: q, lines, supplier: await supplier(qx), stamp: quoteStamp(q, qx.today), today: qx.today };
+  return { quote: q, lines: lines.map((l) => ({ ...l, description: plainGlass(l.description, names), glass: pliesName(l.plies, names) })), supplier: await supplier(qx), stamp: quoteStamp(q, qx.today), today: qx.today };
 }
 
 export const docQuote = query({ name: "doc.quote", roles: ["ceo", "office"], args: v.obj({ quoteId: v.id("quo_") }) }).run((qx, a) => quoteDoc(qx, a.quoteId));
@@ -97,10 +99,11 @@ async function statementDoc(qx: Qx, shipmentId: string) {
   // 거래명세서는 실제로 나간 물건의 문서 — 거래처에는 출발한 뒤에만 보여준다
   if (role === "customer" && !["DISPATCHED", "DELIVERED"].includes(s.status)) throw new AppError("STATE", "출하가 출발하면 거래명세서를 볼 수 있습니다.");
   const all = await qx.tx.query<{ id: string; line_no: number; description: string; qty: number; unit_price: number }>(`select id, line_no, description, qty, unit_price from order_lines where order_id = $1 order by line_no`, [s.order_id]);
+  const names = await glassNames(qx.tx);
   const lines = all.flatMap((l) => {
     const qty = s.lines.filter((x) => x.orderLineId === l.id).reduce((t, x) => t + x.qty, 0);
     if (!qty) return [];
-    return [{ line_no: l.line_no, description: l.description, order_qty: l.qty, qty, ...(withPrice ? { unit_price: l.unit_price, amount: l.unit_price * qty } : {}) }];
+    return [{ line_no: l.line_no, description: plainGlass(l.description, names), order_qty: l.qty, qty, ...(withPrice ? { unit_price: l.unit_price, amount: l.unit_price * qty } : {}) }];
   });
   const supply = withPrice ? lines.reduce((t, l) => t + (l.amount ?? 0), 0) : null;
   const invoice = withPrice ? (await qx.tx.query<{ invoice_no: string; issued_on: string; due_on: string; supply_amount: number; total: number }>(`select invoice_no, issued_on, due_on, supply_amount, total from invoices where shipment_id = $1 and status <> 'VOID'`, [shipmentId]))[0] ?? null : null;
@@ -127,9 +130,9 @@ export const docWorksheet = query({ name: "doc.worksheet", roles: ["ceo", "offic
     )
   )[0];
   if (!p) throw new AppError("NOT_FOUND", "생산계획을 찾을 수 없습니다.");
-  const items = await tx.query<{ order_line_id: string; pieces: number; line_no: number; description: string; spec: LineSpec; order_id: string; case_no: string; site_name: string; customer_name: string; promised_date: string | null }>(
-    `select i.order_line_id, i.pieces, ol.line_no, ol.description, ol.spec, o.id as order_id, o.case_no, o.site_name, o.promised_date, c.name as customer_name
-       from cut_plan_items i join order_lines ol on ol.id = i.order_line_id join orders o on o.id = ol.order_id join customers c on c.id = o.customer_id where i.cut_plan_id = $1 order by o.promised_date nulls last, o.case_no, ol.line_no`,
+  const items = await tx.query<{ order_line_id: string; pieces: number; line_no: number; description: string; spec: LineSpec; order_id: string; case_no: string; site_name: string; customer_name: string; promised_date: string | null; note: string }>(
+    `select i.order_line_id, i.pieces, ol.line_no, ol.description, ol.spec, o.id as order_id, o.case_no, o.site_name, o.promised_date, c.name as customer_name, rl.note
+       from cut_plan_items i join order_lines ol on ol.id = i.order_line_id join rfq_lines rl on rl.id = ol.rfq_line_id join orders o on o.id = ol.order_id join customers c on c.id = o.customer_id where i.cut_plan_id = $1 order by o.promised_date nulls last, o.case_no, ol.line_no`,
     [a.planId],
   );
   const loads = await tx.query(`select load_no, process, thickness_mm, coated, status, planned_date, layout, cycle_sec from furnace_loads where cut_plan_id = $1 and status <> 'CANCELLED' order by load_no`, [a.planId]);

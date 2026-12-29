@@ -137,6 +137,7 @@ describe("지금 기준 출하 예상", () => {
     const o = (await rows<{ id: string }>(`select id from orders where status = 'READY_TO_SHIP' limit 1`))[0];
     expect(o, "출하 준비 주문").toBeTruthy();
     const plan = async () => (await rows<{ d: string }>(`select planned_ship_date as d from orders where id = $1`, [o.id]))[0].d;
+    await rows(`update orders set promised_date = '2026-12-04' where id = $1`, [o.id]);
     await rows(`update orders set planned_ship_date = '2026-12-03' where id = $1`, [o.id]);
     await c("production", "schedule.recompute", {});
     expect(await plan()).toBe("2026-12-03");
@@ -145,6 +146,10 @@ describe("지금 기준 출하 예상", () => {
     await c("production", "schedule.recompute", {});
     expect(await plan()).toBe("2026-11-30");
     await rows(`update orders set planned_ship_date = '2026-11-27' where id = $1`, [o.id]);
+    await c("production", "schedule.recompute", {});
+    expect(await plan()).toBe("2026-11-30");
+    // 약속보다 늦게 잡혀 있던 날짜는 지키지 않는다 (거래처에 '약속일보다 늦음'이 잘못 뜨지 않게)
+    await rows(`update orders set promised_date = '2026-12-01', planned_ship_date = '2026-12-03' where id = $1`, [o.id]);
     await c("production", "schedule.recompute", {});
     expect(await plan()).toBe("2026-11-30");
   });

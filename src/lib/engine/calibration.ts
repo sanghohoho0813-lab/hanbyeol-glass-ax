@@ -39,13 +39,17 @@ export interface VersionAccuracy {
 export type CalibrationEffect =
   | { state: "NONE" }
   | { state: "WAITING"; version: number }
+  /** 그 사이 원가표·수기 수정도 있었다 — 어느 쪽 덕분인지 가를 수 없다 */
+  | { state: "MIXED"; before: VersionAccuracy; after: VersionAccuracy; version: number }
   | { state: "SHORT" | "DEMO" | "BETTER" | "WORSE" | "SAME"; before: VersionAccuracy; after: VersionAccuracy; minN: number };
 
 /**
  * 보정 전후 비교: 마지막 보정 버전 뒤에 견적·정산된 주문과, 그 전 버전의 정산을 견준다.
  * 운영(LIVE) 기록이고 양쪽 표본이 모두 최소 수를 넘을 때만 나아졌다/나빠졌다고 말한다.
+ * 비교하는 두 버전 사이에 보정 말고 원가 값이 바뀐 적이 있으면(원가표 교체·수기 수정) 보정 효과라고 하지 않는다.
+ * costKey = 마진·반올림 같은 정책값을 뺀 원가 값의 지문. 없으면 보정이 아닌 버전은 모두 원가가 바뀐 것으로 본다.
  */
-export function calibrationEffect(versions: { version: number; source: string }[], acc: VersionAccuracy[], minN: number, live: boolean): CalibrationEffect {
+export function calibrationEffect(versions: { version: number; source: string; costKey?: string }[], acc: VersionAccuracy[], minN: number, live: boolean): CalibrationEffect {
   const lastCal = Math.max(0, ...versions.filter((v) => v.source === "CALIBRATION").map((v) => v.version));
   if (!lastCal) return { state: "NONE" };
   const withData = acc.filter((a) => a.n > 0).sort((a, b) => a.version - b.version);
@@ -56,6 +60,9 @@ export function calibrationEffect(versions: { version: number; source: string }[
   while (versions.find((v) => v.version === start - 1)?.source === "CALIBRATION" && !withData.some((a) => a.version === start - 1)) start--;
   const before = withData.filter((a) => a.version < start).at(-1);
   if (!before) return { state: "WAITING", version: lastCal };
+  const by = new Map(versions.map((v) => [v.version, v]));
+  const mixed = versions.find((v) => v.version > before.version && v.version <= after.version && v.source !== "CALIBRATION" && (v.costKey === undefined || v.costKey !== by.get(v.version - 1)?.costKey));
+  if (mixed) return { state: "MIXED", before, after, version: mixed.version };
   const short = before.n < minN || after.n < minN;
   const d = after.abs - before.abs;
   return { state: !live ? "DEMO" : short ? "SHORT" : Math.abs(d) < 0.005 ? "SAME" : d < 0 ? "BETTER" : "WORSE", before, after, minN };

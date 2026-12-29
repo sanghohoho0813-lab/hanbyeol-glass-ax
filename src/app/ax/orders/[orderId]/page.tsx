@@ -21,6 +21,7 @@ import { usePageCrumb } from "@/components/shell/crumb";
 interface Line {
   id: string;
   line_no: number;
+  note: string;
   description: string;
   qty: number;
   cut_qty: number;
@@ -107,7 +108,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                   {active && o.status !== "ON_HOLD" && (
                     <PriorityButton d={d} />
                   )}
-                  {biz && active && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} />}
+                  {biz && active && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} plannedShipments={d.shipments.filter((s) => s.status === "PLANNED").length} />}
                   {biz && active && o.status !== "ON_HOLD" && (
                     <ReasonButton name="order.hold" args={{ orderId: o.id, expectedVersion: o.version, hold: true }} title="주문 보류" label="보류 사유" body="보류 중에는 생산계획에서 빠지고 거래처 화면에 '일시 보류'로 표시됩니다." icon={<Pause size={16} />} variant="ghost" done="보류했습니다.">
                       보류
@@ -146,7 +147,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                       먼저 만들면 앞당겨지는지 보기
                     </LinkButton>
                   )}
-                  {biz && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} size="sm" testid="due-change-notice" label="거래처와 새 날짜 합의" />}
+                  {biz && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} plannedShipments={d.shipments.filter((s) => s.status === "PLANNED").length} size="sm" testid="due-change-notice" label="거래처와 새 날짜 합의" />}
                 </span>
               </Notice>
             )}
@@ -184,6 +185,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                             {l.qty}장{d.canPrice && l.amount !== null && ` · ${won(l.amount)}`}
                           </p>
                         </div>
+                        {l.note && <p className="mt-0.5 wrap-any text-[0.78rem] font-semibold text-ink-2" data-testid="line-note">메모: {l.note}</p>}
                         <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[0.74rem] @xl:grid-cols-5">
                           <Prog label="재단" v={l.cut_qty} of={l.cut_qty + l.left.cut} />
                           {l.needsTemper && <Prog label="강화" v={l.tempered_qty} of={l.tempered_qty + l.left.temper} />}
@@ -324,6 +326,9 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                           <span>
                             {s.shipment_no} · {s.lines.reduce((t, l) => t + l.qty, 0)}장 · {day(s.planned_date)}
                             {d.canPrice && s.delivery_cost !== undefined && <span className="text-ink-3"> · 운송비 {s.delivery_cost === null ? "미기록" : won(s.delivery_cost)}</span>}
+                            {s.status === "PLANNED" && o.promised_date && (s.planned_date > o.promised_date || (!!o.due_prev && s.planned_date < o.promised_date)) && (
+                              <span className="block text-[0.74rem] font-semibold text-warn">약속 출하일 {day(o.promised_date)}와 다릅니다 — 취소하고 새 날짜로 다시 잡아주세요</span>
+                            )}
                           </span>
                           <span className="flex shrink-0 items-center gap-1.5">
                             <SB map={SHIP_STATUS} v={s.status} />

@@ -5,6 +5,7 @@
  *   → 영업·생산·거래처에게 원가·마진이 화면에서 오지 않는 것과 똑같이 AI 결과에도 들어갈 수 없다.
  * 기록: 실행할 때마다 ai_action_log에 (누가·무엇을·결과 유무) 한 줄 — 내용(결과 본문)은 남기지 않는다.
  */
+import { shipOutlook } from "@/lib/shared/quoteDates";
 import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { AppError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
@@ -201,17 +202,20 @@ async function inquiryDraft(qx: Qx, inquiryId: string): Promise<AiResult> {
   const inq = t.inquiry as { subject: string; case_no: string | null; customer_name: string };
   const last = [...(t.messages as { author_side: string; body: string }[])].reverse().find((m) => m.author_side === "CUSTOMER");
   const id = "INQUIRY_REPLY_DRAFT" as const;
-  const order = inq.case_no ? (await qx.tx.query<{ customer_stage: string; planned_ship_date: string | null; promised_date: string | null }>(`select customer_stage, planned_ship_date, promised_date from orders where case_no = $1 limit 1`, [inq.case_no]))[0] : undefined;
+  const order = inq.case_no ? (await qx.tx.query<{ status: string; customer_stage: string; planned_ship_date: string | null; promised_date: string | null; due_changed_at: string | null }>(`select status, customer_stage, planned_ship_date, promised_date, due_changed_at from orders where case_no = $1 limit 1`, [inq.case_no]))[0] : undefined;
   const text = String(last?.body ?? inq.subject);
   const facts: AiResult["reasons"] = [];
   let body: string;
   if (order) {
     const stage = CUSTOMER_STAGE_LABEL[order.customer_stage as keyof typeof CUSTOMER_STAGE_LABEL] ?? order.customer_stage;
-    const ship = order.planned_ship_date ?? order.promised_date;
+    // 거래처 화면과 같은 판정: 보류·지난 날짜를 '출하 예정일'이라고 쓰지 않는다
+    const look = shipOutlook(order, qx.today);
+    const ship = look.kind === "OK" || look.kind === "LATER" ? look.date : null;
+    const when = look.kind === "DONE" ? "출하를 마쳤습니다" : look.kind === "HOLD" ? "일시 보류되어 출하 일정이 정해지지 않았습니다. 담당자가 확인해 연락드리겠습니다" : ship ? `출하 예정일은 ${ship}입니다 (생산 일정에 따라 바뀔 수 있습니다)${look.kind === "LATER" ? ` · 약속드린 ${order.promised_date}보다 늦어질 수 있어 죄송합니다` : ""}` : "출하 일정을 다시 확인하고 있습니다";
     facts.push({ text: `${inq.case_no} 진행 단계: ${stage}`, basis: "거래처 화면과 같은 진행 단계" });
-    if (ship) facts.push({ text: `출하 예정 ${ship}`, basis: "유한용량 일정 계산 (계획 출하일)" });
+    facts.push({ text: ship ? `출하 예정 ${ship}` : when, basis: "거래처 화면과 같은 출하 안내" });
     body = /납기|언제|출하|일정|배송/.test(text)
-      ? `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건은 현재 '${stage}' 단계이며 출하 예정일은 ${ship ?? "확정 전"}입니다 (생산 일정에 따라 바뀔 수 있습니다). 변경이 생기면 포털과 담당자를 통해 안내드리겠습니다.`
+      ? `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건은 현재 '${stage}' 단계입니다. ${when}. 변경이 생기면 포털과 담당자를 통해 안내드리겠습니다.`
       : `${inq.customer_name} 담당자님, 문의 주신 ${inq.case_no} 건 확인했습니다. 현재 '${stage}' 단계입니다. 말씀하신 내용("${text.slice(0, 40)}${text.length > 40 ? "…" : ""}")은 담당자가 확인 후 상세히 답변드리겠습니다.`;
   } else {
     body = `${inq.customer_name} 담당자님, 문의("${inq.subject}") 잘 받았습니다. 담당자가 확인한 뒤 답변드리겠습니다.`;

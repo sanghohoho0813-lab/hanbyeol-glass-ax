@@ -7,6 +7,7 @@ import { ago, day, dt, won } from "@/lib/client/format";
 import { shipOutlook, validLeftLabel } from "@/lib/shared/quoteDates";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
+import { ShipWhen } from "@/components/portal/ShipWhen";
 import { Steps } from "@/components/portal/Steps";
 import { ProductCatalog } from "@/components/portal/Products";
 import { PortalLink, usePortal } from "@/components/shell/PortalShell";
@@ -18,7 +19,7 @@ interface Home {
   customer: { id: string; name: string };
   rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string; replyBy: string | null }[];
   quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; shipPassed?: boolean; revision: number }[];
-  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
+  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
   openInquiries: number;
   today: string;
@@ -174,7 +175,6 @@ export default function PortalHome() {
 }
 
 function OrderCard({ o, today }: { o: Home["orders"][number]; today: string }) {
-  const ship = shipOutlook(o, today);
   return (
     <PortalLink href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -184,7 +184,7 @@ function OrderCard({ o, today }: { o: Home["orders"][number]; today: string }) {
         </div>
         <div className="text-right">
           <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
-          <p className="mt-1 text-[0.74rem] text-ink-3">{ship.kind === "CANCELLED" ? "취소됨" : ship.kind === "DONE" ? "출하 완료" : ship.kind === "PAST" ? <b className="text-warn">출하 일정 확인 중</b> : `출하 예정 ${day(ship.date)}`}</p>
+          <p className="mt-1 text-[0.74rem] text-ink-3"><ShipWhen o={o} today={today} /></p>
         </div>
       </div>
       <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />

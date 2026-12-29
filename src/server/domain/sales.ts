@@ -586,12 +586,12 @@ export const reorder = command({
   args: v.obj({ orderId: v.id("ord_"), clientKey: v.str({ min: 8, max: 80, pattern: /^[A-Za-z0-9_\-]+$/ }), requestedDate: v.opt(v.date("희망 출하일")), qtyScale: v.dflt(v.arr(v.obj({ lineNo: v.int({ min: 1 }), qty: v.int({ min: 0, max: 20000 }) }), { max: 60 }), []), siteName: v.opt(v.str({ max: 120 })) }),
 }).run(async (cx, a) => {
     const o = await one<{ id: string; customer_id: string; case_no: string; site_name: string; ship_to: string }>(cx.tx, `select id, customer_id, case_no, site_name, ship_to from orders where id = $1`, [a.orderId], "주문");
-    const lines = await cx.tx.query<{ line_no: number; spec: LineArgs & { key: string } }>(`select line_no, spec from order_lines where order_id = $1 order by line_no`, [a.orderId]);
+    const lines = await cx.tx.query<{ line_no: number; note: string; spec: LineArgs & { key: string } }>(`select ol.line_no, ol.spec, rl.note from order_lines ol join rfq_lines rl on rl.id = ol.rfq_line_id where ol.order_id = $1 order by ol.line_no`, [a.orderId]);
     const picked = lines
       .map((l) => {
         const ch = (a.qtyScale as { lineNo: number; qty: number }[]).find((x) => x.lineNo === l.line_no);
         const qty = ch ? ch.qty : l.spec.qty;
-        return { ...l.spec, qty, note: `재주문(${o.case_no} ${l.line_no}번)` };
+        return { ...l.spec, qty, note: [`재주문(${o.case_no} ${l.line_no}번)`, l.note.replace(/^재주문\([^)]*\)(?: · )?/, "")].filter(Boolean).join(" · ").slice(0, 300) };
       })
       .filter((l) => l.qty > 0);
     if (!picked.length) throw stateError("재주문할 수량을 1장 이상 입력해주세요.");

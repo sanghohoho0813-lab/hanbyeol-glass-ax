@@ -118,7 +118,7 @@ describe("약속 출하일 변경", () => {
     const after = await kpi();
     expect(after.sample).toBe(before.sample);
     expect(Math.round((before.value! / 100) * before.sample) - Math.round((after.value! / 100) * after.sample)).toBe(1);
-    expect(after.note).toContain("우리 사정으로 미룬 1건은 처음 약속일로");
+    expect(after.note).toContain("우리 사정으로 미뤘거나 약속일을 넘긴 1건은 처음 약속일로");
     expect(before.note).toBeUndefined();
   });
 

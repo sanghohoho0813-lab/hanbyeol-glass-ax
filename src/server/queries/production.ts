@@ -95,7 +95,7 @@ export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], a
   const priceOk = qx.actor.role !== "production";
   const o = (await qx.tx.query<Record<string, unknown>>(`select o.*, c.name as customer_name, c.id as customer_id from orders o join customers c on c.id = o.customer_id where o.id = $1`, [a.orderId]))[0];
   if (!o) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
-  const lines = await qx.tx.query<OrderLineRow>(`select * from order_lines where order_id = $1 order by line_no`, [a.orderId]);
+  const lines = await qx.tx.query<OrderLineRow & { note: string }>(`select ol.*, rl.note from order_lines ol join rfq_lines rl on rl.id = ol.rfq_line_id where ol.order_id = $1 order by ol.line_no`, [a.orderId]);
   const plans = await qx.tx.query(`select distinct p.id, p.plan_no, p.status, p.material_id, p.metrics->>'newSheets' as sheets, p.planned_date from cut_plans p join cut_plan_items i on i.cut_plan_id = p.id join order_lines ol on ol.id = i.order_line_id where ol.order_id = $1 order by p.planned_date`, [a.orderId]);
   const results = await qx.tx.query(`select r.id, r.stage, r.lines, r.status, r.corrects_id, r.correction_reason, r.recorded_at, r.note, m.name as recorded_by_name from production_results r left join members m on m.id = r.recorded_by where r.order_id = $1 order by r.recorded_at`, [a.orderId]);
   const inspections = await qx.tx.query(`select i.id, i.lines, i.status, i.corrects_id, i.correction_reason, i.inspected_at, m.name as inspector_name from inspections i left join members m on m.id = i.inspector where i.order_id = $1 order by i.inspected_at`, [a.orderId]);

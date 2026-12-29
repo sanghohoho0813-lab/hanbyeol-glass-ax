@@ -1,4 +1,5 @@
 /** 도메인 공통: 행 ↔ 엔진 타입, 설정·재고 불러오기, 주문 수량 재계산 */
+import type { GlassNames } from "@/lib/shared/glassName";
 import { lateDaysOf, type FeeTerm } from "@/lib/engine/lateFee";
 import { nextWorkday, workdaysBetween } from "@/lib/engine/calendar";
 import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG, type CostParams, type FactoryConfig } from "@/lib/engine/config";
@@ -68,6 +69,11 @@ export async function activeCost(tx: Tx): Promise<CostParams> {
 export async function materials(tx: Tx): Promise<Material[]> {
   const rows = await tx.query<{ id: string; code: string; name: string; base: Material["base"]; thickness_mm: number; coated: boolean }>(`select id, code, name, base, thickness_mm, coated from materials where active order by base, thickness_mm`);
   return rows.map((r) => ({ id: r.id, code: r.code, name: r.name, base: r.base, thicknessMm: r.thickness_mm, coated: r.coated }));
+}
+
+/** 재질 id → 이름 (쓰지 않게 된 재질도 지난 문서에 필요하므로 모두) */
+export async function glassNames(tx: Tx): Promise<GlassNames> {
+  return new Map((await tx.query<{ id: string; name: string }>(`select id, name from materials`)).map((r) => [r.id, r.name]));
 }
 
 export async function skus(tx: Tx): Promise<SheetSku[]> {

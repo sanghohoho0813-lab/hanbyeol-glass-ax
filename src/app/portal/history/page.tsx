@@ -15,6 +15,7 @@ import { day, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q } from "@/components/common";
+import { ShipWhen } from "@/components/portal/ShipWhen";
 import { CmdButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
 import { MoreRow, PAGE } from "@/components/lists";
@@ -29,6 +30,8 @@ interface Order {
   supply_amount: number;
   confirmed_at: string;
   promised_date: string | null;
+  planned_ship_date: string | null;
+  due_changed_at: string | null;
   lines: { lineNo: number; description: string; qty: number; unitPrice: number }[] | null;
 }
 interface Rfq {
@@ -120,7 +123,7 @@ function HistoryBody({ d, tab, setTab, limit, more, busy }: { d: H; tab: Tab; se
         </Card>
       ) : (
         <ul className="space-y-3" data-testid="history-list">
-          {list.map((row) => (row.kind === "rfq" ? <RfqRow key={`r-${row.r.id}`} r={row.r} today={d.today} /> : <OrderRow key={`o-${row.o.id}`} o={row.o} />))}
+          {list.map((row) => (row.kind === "rfq" ? <RfqRow key={`r-${row.r.id}`} r={row.r} today={d.today} /> : <OrderRow key={`o-${row.o.id}`} o={row.o} today={d.today} />))}
         </ul>
       )}
       {tab !== "open" && <MoreRow shown={list.length} total={tab === "done" ? d.counts.done : d.counts.open + d.counts.done} onMore={more} busy={busy} flush className="mt-2" />}
@@ -165,7 +168,7 @@ function RfqRow({ r, today }: { r: Rfq; today: string }) {
   );
 }
 
-function OrderRow({ o }: { o: Order }) {
+function OrderRow({ o, today }: { o: Order; today: string }) {
   const router = useRouter();
   const { href } = usePortal();
   const done = orderDone(o);
@@ -181,7 +184,7 @@ function OrderRow({ o }: { o: Order }) {
         </div>
         <p className="num mt-1 text-[0.8rem] text-ink-3">
           발주 {day(o.confirmed_at)} · 공급가 {won(o.supply_amount)}
-          {!done && o.promised_date && <> · 출하 예정 {day(o.promised_date)}</>}
+          {!done && <> · <ShipWhen o={o} today={today} /></>}
         </p>
         <ul className="mt-2 space-y-0.5 text-[0.8rem] text-ink-2">
           {(o.lines ?? []).map((l) => (

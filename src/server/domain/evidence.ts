@@ -15,6 +15,7 @@ import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar"
 import { PILOT_DEFAULTS, RESULT_RULES, pilotOf, resultWindowOf } from "@/lib/engine/pilot";
 import { CALIBRATION_FACTOR_LABEL } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
+import { DEFECT_CAUSE, DEFECT_TYPE } from "@/lib/client/labels";
 import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
@@ -107,7 +108,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         event_type: "QUOTE_DECISION",
         trigger: `견적 요청 ${e.case_no}`,
         decision: `판정 ${VERDICT_NAME[q.verdict] ?? q.verdict} · 견적 ${q.supply_amount.toLocaleString()}원 · 예상원가 ${q.est_cost.toLocaleString()}원 · 마진 ${(((q.supply_amount - q.est_cost) / Math.max(1, q.supply_amount)) * 100).toFixed(1)}%`,
-        decision_method: "RULE + OPTIMIZATION (견적 엔진) → 담당자 승인",
+        decision_method: "규칙·최적화 계산(견적 엔진) → 담당자 승인",
         why,
         human_approval: await memberName(tx, q.approved_by),
         action: "견적 발송",
@@ -138,7 +139,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         event_type: "NESTING_PLAN",
         trigger: `생산계획 ${String(p.planNo)} (${(p.orders as string[] | undefined)?.length ?? 0}개 주문)`,
         decision: `최적화 배치 원판 ${sheets}장 (같은 조각·같은 조건 일반 방식 계산 ${baseSheets}장) · 잔재 ${Number(p.remnantsUsed ?? 0)}장 사용`,
-        decision_method: "OPTIMIZATION (Guillotine 다중시도) — 비교 기준은 계산값(SIMULATION)",
+        decision_method: "최적화 계산(여러 배치 시도) — 비교 기준도 계산값(시뮬레이션)",
         why: `활용률 ${(Number(p.utilization ?? 0) * 100).toFixed(1)}% vs 일반 방식 ${(Number(p.baselineUtilization ?? 0) * 100).toFixed(1)}% · 원판 원가 차이(계산) ${save.toLocaleString()}원`,
         human_approval: await memberName(tx, e.actor_member_id),
         action: "재단 계획 확정",
@@ -168,8 +169,8 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         event_type: "QUALITY_REWORK",
         trigger: `검사 불합격 ${Number(p.failed ?? 0)}장 (${e.case_no})`,
         decision: "재제작 지시 (원인·유형 기록)",
-        decision_method: "HUMAN (검사자 판정) + RULE (재작업 자동 생성)",
-        why: ((p.defects as { type: string; cause: string; qty: number }[] | undefined) ?? []).map((d) => `${d.type}/${d.cause} ${d.qty}장`).join(", "),
+        decision_method: "검사자 판정 → 재작업 자동 생성(규칙)",
+        why: ((p.defects as { type: string; cause: string; qty: number }[] | undefined) ?? []).map((d) => `${DEFECT_TYPE[d.type] ?? d.type}(원인 ${DEFECT_CAUSE[d.cause] ?? d.cause}) ${d.qty}장`).join(", "),
         human_approval: await memberName(tx, e.actor_member_id),
         action: "재작업 생성",
         kpi: { failed: p.failed },
@@ -200,7 +201,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
       const row = {
         trigger: `주문 종료 ${e.case_no}`,
         decision: `견적 예상원가 ${est.toLocaleString()}원`,
-        decision_method: "RULE (원가 모델) — 승인 시점 스냅샷",
+        decision_method: "원가 계산식(규칙) — 승인 시점 값과 비교",
         why: "예상(견적 스냅샷)과 실제(LOT 단가·실적 수량·완료 적재)를 같은 항목으로 비교",
         action: "원가 정산",
         result: `실제원가 ${act.toLocaleString()}원 · 차이 ${(act - est >= 0 ? "+" : "") + (act - est).toLocaleString()}원 (${est ? (((act - est) / est) * 100).toFixed(1) : "-"}%)${Number(p.missing ?? 0) ? ` · 미기록 항목 ${p.missing}개` : ""}`,
@@ -231,7 +232,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         event_type: "RUSH_REPLAN",
         trigger: `우선순위 변경 ${e.case_no} (${p.from}→${p.to})`,
         decision: `전체 생산계획 재계산 · 출하일 변경 주문 ${Number(p.impacts ?? 0)}건`,
-        decision_method: "OPTIMIZATION (유한용량 일정 재계산)",
+        decision_method: "최적화 계산(설비 용량을 반영한 일정)",
         why: String(p.reason ?? ""),
         human_approval: await memberName(tx, e.actor_member_id),
         action: "우선순위 적용",

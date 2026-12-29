@@ -24,7 +24,7 @@ interface Party {
 }
 interface QuoteDoc {
   quote: Party & { id: string; rfq_id: string; case_no: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string | null; created_at: string; data_class: string; site_name: string; ship_to: string; include_delivery: boolean };
-  lines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number; label: string; kind: string; plies: { materialId: string }[]; interlayer: string | null; width_mm: number; height_mm: number; edge: string; holes: number; notches: number; cutouts: number }[];
+  lines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number; label: string; kind: string; glass: string; interlayer: string | null; width_mm: number; height_mm: number; edge: string; holes: number; notches: number; cutouts: number }[];
   supplier: Supplier;
   stamp: Stamp | null;
   today: string;
@@ -92,7 +92,7 @@ function PartyTable({ head, rows, testid }: { head: string; rows: [string, strin
 }
 
 function spec(l: QuoteDoc["lines"][number]) {
-  const glass = `${PRODUCT_LABEL[l.kind as keyof typeof PRODUCT_LABEL] ?? l.kind} ${l.plies.map((p) => p.materialId).join("+")}${l.interlayer ? ` (${INTERLAYER_LABEL[l.interlayer as keyof typeof INTERLAYER_LABEL] ?? l.interlayer})` : ""}`;
+  const glass = `${PRODUCT_LABEL[l.kind as keyof typeof PRODUCT_LABEL] ?? l.kind} ${l.glass}${l.interlayer ? ` (${INTERLAYER_LABEL[l.interlayer as keyof typeof INTERLAYER_LABEL] ?? l.interlayer})` : ""}`;
   const work = [EDGE_LABEL[l.edge as keyof typeof EDGE_LABEL], l.holes > 0 && `타공 ${l.holes}`, l.notches > 0 && `따내기 ${l.notches}`, l.cutouts > 0 && `도려내기 ${l.cutouts}`].filter(Boolean).join(" · ");
   return { glass, work };
 }

@@ -122,7 +122,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((tone: ToastT["tone"], text: string) => {
     const id = Date.now() + Math.random();
     setList((l) => [...l.slice(-3), { id, tone, text }]);
-    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), tone === "bad" ? 6500 : 3800);
+    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), Math.min(12_000, Math.max(tone === "bad" ? 6500 : 3800, text.length * 90))); // 긴 안내는 읽을 시간만큼
   }, []);
   return (
     <ToastCtx.Provider value={push}>

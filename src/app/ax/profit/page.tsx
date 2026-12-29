@@ -18,7 +18,7 @@ interface PD {
   orders: { id: string; case_no: string; status: string; supply_amount: number; confirmed_at: string; data_class: string; customer_name: string; segment: string; est_cost: number; est_margin_rate: number; verdict: string; basis: string; actual_cost: number | null; missing: number }[];
   /** 전체 주문 기준 (목록에 보이는 주문이 아니라) */
   total: number;
-  summary: { closed: number; open: number; revenue: number; est: number; actual: number; ratio: number | null };
+  summary: { closed: number; open: number; usable: number; revenue: number; est: number; actual: number; ratio: number | null };
   segments: { segment: string; revenue: number; cost: number }[];
   proposals: { id: string; factor: string; sample_n: number; ratio_mean: number; ratio_sd: number; current_value: number; proposed_value: number; status: string; applied_version: number | null; created_at: string; decided_at: string | null }[];
   accuracy: { dataClass: "DEMO" | "LIVE"; days: number; n: number; excluded: number; parts: { key: string; label: string; perOrder: number; share: number }[]; versions: VersionAccuracy[]; effect: CalibrationEffect };
@@ -63,7 +63,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
     <div className="space-y-5">
       {cls === "DEMO" && <Notice tone="warn" title="데모 데이터">아래 원가·마진은 가상 시나리오 결과입니다. 실제 한별강화의 원가가 아닙니다.</Notice>}
       <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
-        <Stat label="원가 정산 완료 주문" value={d.summary.closed.toLocaleString()} sub={`진행 중 ${d.summary.open.toLocaleString()}건`} />
+        <Stat label="원가 정산 완료 주문" value={d.summary.closed.toLocaleString()} sub={`진행 중 ${d.summary.open.toLocaleString()}건${d.summary.closed > d.summary.usable ? ` · 원가 기록 부족 ${d.summary.closed - d.summary.usable}건은 오른쪽 계산에서 뺌` : ""}`} testid="profit-closed" />
         <Stat label="정산 주문 매출" value={man(s.rev)} sub="공급가 기준" />
         <Stat label="실제 마진" value={pct(s.actMargin)} sub={`견적 때 예상 ${pct(s.estMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
         <Stat label="실제−예상 원가 차이율 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
@@ -248,6 +248,7 @@ function Accuracy({ a }: { a: PD["accuracy"] }) {
 
 function Effect({ e }: { e: CalibrationEffect }) {
   if (e.state === "NONE") return <p className="text-[0.82rem] text-ink-3">아직 적용한 보정이 없습니다. 보정을 적용하면 그 전후 견적의 정확도를 여기서 비교합니다.</p>;
+  if (e.state === "MIXED") return <Notice tone="info" title={`v${e.version}에서 원가 값도 함께 바뀌어 보정 효과로 볼 수 없습니다`}>빗나간 크기 v{e.before.version} {pct(e.before.abs)} → v{e.after.version} {pct(e.after.abs)}. 다음 보정부터 원가표를 그대로 두면 보정만의 효과를 볼 수 있습니다.</Notice>;
   if (e.state === "WAITING") return <Notice tone="info" title={`v${e.version} 보정 적용 — 결과 대기`}>이 버전으로 견적해 정산까지 끝난 주문이 아직 없습니다.</Notice>;
   const change = `빗나간 크기 v${e.before.version} ${pct(e.before.abs)} (${e.before.n}건) → v${e.after.version} ${pct(e.after.abs)} (${e.after.n}건)`;
   if (e.state === "DEMO") return <Notice tone="warn" title="보정 전후 — 데모 기록이라 효과로 쓸 수 없음">{change}</Notice>;

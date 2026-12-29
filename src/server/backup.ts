@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { AppError } from "@/lib/shared/errors";
 import { asSystem } from "./context";
-import { MIGRATIONS, SECURITY_VERSION } from "./migrations";
+import { COST_BASE_BACKFILL, MIGRATIONS, SECURITY_VERSION } from "./migrations";
 import { appMode } from "./mode";
 import type { Tx } from "./sql";
 import { companyCount, resetModeCache } from "./system";
@@ -112,7 +112,9 @@ export function packBackup(b: BackupFile): Buffer {
 }
 
 /** 백업 형식 v1 이후에 생긴 표 — 예전 백업에는 없어도 된다 */
-const LATER_TABLES = new Set(["evidence_processed", "ai_action_log"]);
+const LATER_TABLES = new Set(["evidence_processed", "ai_action_log", "improvement_actions", "notifications", "notification_reads"]);
+/** 이 표들은 처음부터 있었다 — 시험이 '백업 대상 표 = 처음 표 + 나중 표'를 대조한다 (표를 늘리고 여기에 적지 않으면 예전 백업을 못 읽는다) */
+export const isLaterTable = (t: string) => LATER_TABLES.has(t);
 
 export function unpackBackup(buf: Uint8Array): BackupFile {
   let b: BackupFile;
@@ -163,6 +165,8 @@ export async function restoreBackup(b: BackupFile): Promise<{ companyId: string;
     for (const t of IDENTITY) await tx.query(`select setval(pg_get_serial_sequence('${t}', 'seq'), greatest((select coalesce(max(seq), 0) from ${t}), 1))`);
     // 실증 반영 기록이 없는 이전 백업: 복원한 업무 이벤트는 이미 증거에 반영된 것으로 표시 (다시 처리해 증거가 중복되지 않게)
     if (!("evidence_processed" in b.tables)) await tx.query(`insert into evidence_processed (company_id, seq, processed_at) select company_id, seq, now() - interval '1 day' from domain_events on conflict do nothing`);
+    // 원가 설정의 '바탕' 열이 없던 이전 백업: 확인된 원가표가 '확인 전'으로 바뀌지 않게 이전(014)과 같은 규칙으로 채운다
+    for (const q of COST_BASE_BACKFILL) await tx.query(q);
   });
   resetModeCache();
   return { companyId: b.company.id, counts: b.counts };

@@ -69,7 +69,7 @@ const isBlank = (l: LineDraft) => l.widthMm === "" && l.heightMm === "" && l.qty
 function lineOfRow(r: SizeRow, base: PasteDefaults): LineDraft {
   const x = resolveSpec(r, base);
   const process = x.kind === "HEAT_STRENGTHENED" ? ("HS" as const) : ("TEMPER" as const);
-  return { ...emptyLine(), label: r.label, kind: x.kind, plies: x.materialIds.map((materialId) => ({ materialId, process })), interlayer: x.interlayer, widthMm: r.widthMm, heightMm: r.heightMm, qty: r.qty ?? "", edge: x.edge, open: r.qty === null };
+  return { ...emptyLine(), label: r.label, kind: x.kind, plies: x.materialIds.map((materialId) => ({ materialId, process })), interlayer: x.interlayer, widthMm: r.widthMm, heightMm: r.heightMm, qty: r.qty ?? "", edge: x.edge, note: r.memo, open: r.qty === null };
 }
 
 /** 포털 품목 카드에서 고른 품목으로 첫 줄을 채운다 (규격·수량은 비워 둠) */
@@ -336,6 +336,7 @@ function LineCard({ i, l, mats, count, open, onChange, onRemove, onCopy }: { i: 
                 {` · ${PRODUCT_LABEL[l.kind]} · ${[...new Set(l.plies.map((p) => mats.find((m) => m.id === p.materialId)?.name ?? p.materialId))].join(" + ")} · ${EDGE_LABEL[l.edge]}`}
                 {l.holes.length > 0 && ` · 타공 ${l.holes.length}`}
                 {l.notches + l.cutouts > 0 && ` · 따내기 ${l.notches + l.cutouts}`}
+                {l.note && ` · 메모: ${l.note}`}
               </span>
             )}
           </span>
@@ -447,6 +448,11 @@ function LineCard({ i, l, mats, count, open, onChange, onRemove, onCopy }: { i: 
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-4">
         <Toggle checked={l.rotationAllowed} onChange={(v) => onChange({ rotationAllowed: v })} label="90° 회전 배치 허용 (무늬·결 방향 없음)" id={`rot-${i}`} />
+      </div>
+      <div className="mt-3">
+        <Field label="이 품목 메모 (선택)" htmlFor={`ln-${i}`} hint="견적 계산에는 쓰지 않고 담당자와 작업지시서에 그대로 전달합니다.">
+          <Input id={`ln-${i}`} value={l.note} onChange={(e) => onChange({ note: e.target.value })} placeholder="예: 구멍 2개, 도면 참고" maxLength={300} data-testid={`rfq-note-${i}`} />
+        </Field>
       </div>
       </>
       )}

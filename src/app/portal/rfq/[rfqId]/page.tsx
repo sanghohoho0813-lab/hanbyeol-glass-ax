@@ -16,7 +16,7 @@ import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice } f
 
 interface RD {
   rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean; replyBy: string | null };
-  lines: { line_no: number; label: string; kind: string; plies: { materialId: string }[]; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number }[];
+  lines: { line_no: number; label: string; kind: string; glass: string; note: string; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number }[];
   files: { id: string; name: string; size: number }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean; shipPassed?: boolean }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
@@ -165,9 +165,10 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                       {l.line_no}. {l.label || PRODUCT_LABEL[l.kind]} <span className="num font-normal text-ink-3">× {l.qty}장</span>
                     </p>
                     <p className="num text-ink-2">
-                      {l.width_mm}×{l.height_mm}mm · {l.plies.map((p) => p.materialId).join(" + ")} · {PRODUCT_LABEL[l.kind]} · {EDGE_LABEL[l.edge]}
+                      {l.width_mm}×{l.height_mm}mm · {l.glass} · {PRODUCT_LABEL[l.kind]} · {EDGE_LABEL[l.edge]}
                       {l.holes.length > 0 && ` · 타공 ${l.holes.length}`}
                     </p>
+                    {l.note && <p className="wrap-any text-[0.8rem] font-semibold text-ink-2">메모: {l.note}</p>}
                   </li>
                 ))}
               </ul>

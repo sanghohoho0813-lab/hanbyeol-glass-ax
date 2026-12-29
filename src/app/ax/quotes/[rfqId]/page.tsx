@@ -51,6 +51,17 @@ interface Cfg {
   config: { furnace: { bedWidthMm: number; bedLengthMm: number } };
 }
 
+/** 거래처가 품목에 적은 메모 — 가공처럼 원가에 영향을 줄 수 있는 말인데 입력된 가공이 없으면 확인을 부탁한다 (글자 규칙) */
+function LineNote({ note, processed }: { note: string; processed: boolean }) {
+  const maybeWork = !processed && /구멍|타공|홀|노치|따내기|모따기|코너|경첩|힌지|Ø/i.test(note);
+  return (
+    <p className="mt-0.5 wrap-any text-[0.8rem] font-semibold text-ink-2" data-testid="line-note">
+      메모: {note}
+      {maybeWork && <span className="ml-1.5 text-warn">— 견적에 가공이 들어 있지 않습니다. 도면을 확인해 주세요</span>}
+    </p>
+  );
+}
+
 export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: string }> }) {
   const { rfqId } = use(params);
   const q = useQuery<Detail>("rfq.detail", { rfqId });
@@ -181,6 +192,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                         <p className="text-[0.76rem] text-ink-3">
                           {EDGE_LABEL[l.edge]} · 타공 {l.holes.length} · 따내기 {l.notches} · 도려내기 {l.cutouts} · {l.rotation_allowed ? "회전 허용" : "회전 금지"}
                         </p>
+                        {l.note && <LineNote note={l.note} processed={l.holes.length + l.notches + l.cutouts > 0} />}
                       </li>
                     ))}
                   </ul>
