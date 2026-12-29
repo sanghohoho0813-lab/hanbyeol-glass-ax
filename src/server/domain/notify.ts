@@ -68,7 +68,7 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
   switch (e.type) {
     case "RFQ_SUBMITTED": {
       const i = await infoOf(cx, { rfqId: e.entityId });
-      if (i) biz(i, e.type, p.reorder ? "재주문 요청" : "새 견적 요청", join(i.caseNo, i.site, `${Number(p.lines ?? 0)}종`), `/ax/quotes/${i.rfqId}`);
+      if (i) biz(i, e.type, p.reorder ? "재주문 요청" : p.fromFix ? "대안 사양으로 다시 요청" : "새 견적 요청", join(i.caseNo, i.site, `${Number(p.lines ?? 0)}종`), `/ax/quotes/${i.rfqId}`);
       break;
     }
     case "QUOTE_CHANGE_REQUESTED":
@@ -94,7 +94,7 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
     }
     case "RFQ_DECLINED": {
       const i = await infoOf(cx, { rfqId: e.entityId });
-      if (i) cust(i, e.type, "견적 요청에 회신이 왔습니다", join(i.caseNo, i.site, "이 사양으로는 제작이 어렵습니다"), `/portal/rfq/${i.rfqId}`);
+      if (i) cust(i, e.type, "견적 요청에 회신이 왔습니다", join(i.caseNo, i.site, p.offered ? "만들 수 있는 사양을 함께 보냈습니다" : "이 사양으로는 제작이 어렵습니다"), `/portal/rfq/${i.rfqId}`);
       break;
     }
     case "ORDER_CONFIRMED":

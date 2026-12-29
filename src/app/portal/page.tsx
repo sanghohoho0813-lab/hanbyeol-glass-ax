@@ -17,7 +17,7 @@ import { useView } from "@/lib/client/view";
 
 interface Home {
   customer: { id: string; name: string };
-  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; label: string; replyBy: string | null }[];
+  rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; offered: boolean; label: string; replyBy: string | null }[];
   quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; shipPassed?: boolean; revision: number }[];
   orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
@@ -153,7 +153,7 @@ export default function PortalHome() {
                               {ago(r.created_at)} 요청{r.replyBy && <> · 회신 예정 <b className="text-ink-2">{dt(r.replyBy)}</b></>}
                             </span>
                           </span>
-                          <Badge tone={r.status === "DECLINED" ? "bad" : "info"}>{r.label}</Badge>
+                          <Badge tone={r.offered && r.status === "DECLINED" ? "theme" : r.status === "DECLINED" ? "bad" : "info"}>{r.label}</Badge>
                         </PortalLink>
                       </li>
                     ))}

@@ -288,7 +288,7 @@ export default function TodayPage() {
                   지표 정의 보기
                 </Link>
               </div>
-              <div className="grid gap-3 @2xl/main:grid-cols-2 @4xl/main:grid-cols-4">
+              <div className="grid gap-3 @2xl/main:grid-cols-2 @3xl/main:grid-cols-4">
                 {d.kpis.map((k) => (
                   <KpiCard key={k.key} k={k} />
                 ))}

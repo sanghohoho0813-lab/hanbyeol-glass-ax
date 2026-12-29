@@ -9,9 +9,11 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, CircleSlash, Info, Lightbulb, ShieldAlert } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import type { MarginGrade } from "@/lib/engine/salesView";
+import { lineTitle } from "@/lib/engine/specFix";
 import { STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, num, pct, won } from "@/lib/client/format";
 import { GradeBadge, HBars, SB, Section } from "@/components/common";
+import { FIX_CHECK, FixChanges } from "@/components/quote/FixOffer";
 import { NestingView, FurnaceBed } from "@/components/viz/NestingView";
 import { Badge, Card, KV, Notice, Tabs, cx } from "@/components/ui/ui";
 
@@ -47,6 +49,9 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
           </div>
         )}
       </div>
+      {v === "BLOCKED" ? (
+        <BlockedBody r={r} />
+      ) : (
       <div className="grid gap-4 px-5 py-4 @3xl:grid-cols-2">
         <div>
           <p className="mb-2 text-[0.8rem] font-bold text-ink-2">판단 근거</p>
@@ -107,12 +112,76 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
           )}
         </div>
       </div>
+      )}
       {override && (
         <div className="border-t border-line bg-surface-2 px-5 py-2.5 text-[0.78rem] text-ink-2">
           <b>사람이 조정함</b> — {override.byName}: {override.reason} {override.belowFloor && <Badge tone="bad">최저가 미만 · 대표 승인 필요</Badge>}
         </div>
       )}
     </Card>
+  );
+}
+
+/** 제조 불가: 왼쪽은 만들 수 없는 이유(한 번만), 오른쪽은 바꾸면 되는 것 — 결정과 관계없는 배치·일정 숫자는 보여주지 않는다 */
+function BlockedBody({ r }: { r: QuoteResult }) {
+  const many = new Set(r.violations.map((x) => x.lineKey)).size > 1 || r.price.lines.length > 1;
+  const title = (key: string, text: string) => (many && key !== "-" ? `${lineTitle(key)}: ${text}` : text);
+  const list = [...r.violations].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "BLOCK" ? -1 : 1));
+  const f = r.fix;
+  return (
+    <div className="grid gap-5 px-5 py-4 @3xl:grid-cols-2">
+      <div>
+        <p className="mb-2 text-[0.88rem] font-bold">만들 수 없는 이유</p>
+        <ul className="space-y-2" data-testid="decision-reasons">
+          {list.map((x, i) => {
+            const Icon = LEVEL_ICON[x.severity];
+            return (
+              <li key={i} className="flex gap-2 text-[0.86rem]">
+                <Icon size={16} className={cx("mt-0.5 shrink-0", LEVEL_CLS[x.severity])} aria-hidden />
+                <span className="min-w-0 text-ink-2">
+                  {title(x.lineKey, x.message)}
+                  <span className="block text-[0.74rem] text-ink-3">기준: {x.rule}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-3 text-[0.78rem] text-ink-3">안전·필수 제조조건이라 승인으로 넘길 수 없습니다 (제조조건 v{r.configVersion}{r.configStatus === "CONFIRMED" ? "" : " · 가설"}).</p>
+      </div>
+      <div data-testid="decision-fix">
+        <p className="mb-2 text-[0.88rem] font-bold">{f?.solved ? "이렇게 바꾸면 만들 수 있습니다" : f ? "바꿔야 하는 것" : "대안"}</p>
+        {!f && <p className="text-[0.84rem] text-ink-3">계산된 대안이 없습니다. &lsquo;다시 계산&rsquo;을 누르거나 치수·두께·구멍 위치를 거래처와 상의해주세요.</p>}
+        {f && f.changes.length > 0 && <FixChanges changes={f.changes.map((c) => title(c.lineKey, c.text))} testid="decision-fix-changes" />}
+        {f && f.hints.length > 0 && (
+          <div className={f.changes.length ? "mt-3" : undefined}>
+            {f.changes.length > 0 && <p className="mb-1 text-[0.8rem] font-semibold text-warn">나머지는 도면을 보고 사람이 정해야 합니다</p>}
+            <ul className="space-y-1.5 text-[0.84rem] text-ink-2">
+              {f.hints.map((h) => (
+                <li key={h.lineKey + h.text} className="flex gap-2">
+                  <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                  <span>{title(h.lineKey, h.text)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {f?.solved && (
+          <>
+            <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 rounded-xl bg-surface-2 px-4 py-3">
+              <div>
+                <dt className="text-[0.76rem] text-ink-3">바꾼 사양의 추천 공급가</dt>
+                <dd className="num text-[1.15rem] font-extrabold">{won(f.price)}</dd>
+              </div>
+              <div>
+                <dt className="text-[0.76rem] text-ink-3">출하 가능일</dt>
+                <dd className="num text-[1.15rem] font-extrabold">{day(f.shipDate)}</dd>
+              </div>
+            </dl>
+            <p className="mt-2 text-[0.78rem] text-ink-3">{FIX_CHECK} 금액·날짜는 내부 참고용이며 회신에는 들어가지 않습니다.</p>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

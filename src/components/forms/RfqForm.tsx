@@ -51,6 +51,8 @@ interface Draft {
   note: string;
   lines: LineDraft[];
   files: { id: string; name: string; size: number }[];
+  /** 제작 불가 회신에 붙은 대안 사양으로 다시 요청할 때: 원래 요청 */
+  sourceRfqId?: string;
 }
 interface Material {
   id: string;
@@ -78,6 +80,31 @@ export function lineOfKind(kind: Kind): LineDraft {
   return { ...l, kind, plies: plyFor(kind, "CL8") };
 }
 
+/** 제작 불가 회신에 함께 온 대안 사양 → 채워진 요청서 (금액·납기는 다시 정하므로 희망 금액과 지난 희망일은 비운다) */
+export interface FixSource {
+  id: string;
+  case_no: string;
+  site_name: string;
+  ship_to: string;
+  requested_date: string | null;
+  include_delivery: boolean;
+  note: string;
+  customerId?: string;
+}
+type OfferedLine = Omit<LineDraft, "interlayer" | "open"> & { interlayer?: LineDraft["interlayer"] };
+export function draftOfFix(src: FixSource, lines: OfferedLine[], today: string): Partial<Draft> {
+  return {
+    ...(src.customerId ? { customerId: src.customerId } : {}),
+    siteName: src.site_name,
+    shipTo: src.ship_to,
+    requestedDate: src.requested_date && src.requested_date >= today ? src.requested_date : "",
+    includeDelivery: src.include_delivery,
+    note: src.note,
+    sourceRfqId: src.id,
+    lines: lines.map((l) => ({ ...emptyLine(), ...l, interlayer: l.interlayer ?? "PVB_076" })),
+  };
+}
+
 function plyFor(kind: Kind, mat: string, prev?: LineDraft["plies"]): LineDraft["plies"] {
   if (kind === "LAMINATED") return [prev?.[0] ?? { materialId: mat, process: "TEMPER" }, prev?.[1] ?? { materialId: mat, process: "TEMPER" }];
   return [{ materialId: prev?.[0]?.materialId ?? mat, process: kind === "HEAT_STRENGTHENED" ? "HS" : "TEMPER" }];
@@ -94,6 +121,7 @@ export function toArgs(d: Draft, internal: boolean) {
     note: d.note,
     clientKey: d.clientKey,
     fileIds: d.files.map((f) => f.id),
+    ...(d.sourceRfqId ? { sourceRfqId: d.sourceRfqId } : {}),
     lines: d.lines.map((l) => ({
       label: l.label,
       kind: l.kind,
@@ -194,7 +222,8 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
     } catch {
       // 무시
     }
-    setD(newDraft());
+    // 대안 사양·품목 카드로 시작한 요청서는 그 처음 상태로 되돌린다
+    setD({ ...newDraft(), ...initial });
     setProblems([]);
     cmd.setError(null);
   }
@@ -354,7 +383,7 @@ function LineCard({ i, l, mats, count, open, onChange, onRemove, onCopy }: { i: 
       </div>
       {open && (
       <>
-      <div className="mt-3 grid gap-3 @xl/main:grid-cols-2 @4xl/main:grid-cols-4">
+      <div className="mt-3 grid gap-3 @xl/main:grid-cols-2 @3xl/main:grid-cols-4">
         <Field label="제품" htmlFor={`k-${i}`}>
           <Select id={`k-${i}`} value={l.kind} onChange={(e) => onChange({ kind: e.target.value as Kind, plies: plyFor(e.target.value as Kind, l.plies[0]?.materialId ?? "CL8", l.plies) })}>
             {Object.entries(PRODUCT_LABEL).map(([k, v]) => (

@@ -116,7 +116,7 @@ function Quality() {
                   </ul>
                 )}
               </Section>
-              <div className="grid gap-5 @4xl/main:grid-cols-3">
+              <div className="grid gap-5 @3xl/main:grid-cols-3">
                 <Section title="불량 유형">
                   <HBars items={d.byType.map((x) => ({ label: DEFECT_TYPE[x.key] ?? x.key, value: x.n }))} unit="장" tone="bad" />
                 </Section>

@@ -143,3 +143,11 @@ export const exportRows = query({ name: "export.rows", roles: ["ceo", "office", 
   const next = a.offset + r.rows.length;
   return { rows: r.rows, total: r.total, next: r.rows.length && next < r.total ? next : null };
 });
+
+/** 제작 불가 회신 → 대안 사양으로 다시 온 요청의 앞뒤 연결 (거래처 역할이면 행 보안으로 자기 요청만) */
+export async function rfqLinks(tx: Qx["tx"], rfqId: string, sourceId: string | null) {
+  type Link = { id: string; case_no: string; status: string };
+  const followUp = (await tx.query<Link>(`select id, case_no, status from rfqs where source_rfq_id = $1 and status <> 'WITHDRAWN' order by created_at desc, id desc limit 1`, [rfqId]))[0] ?? null;
+  const source = sourceId ? ((await tx.query<Link>(`select id, case_no, status from rfqs where id = $1`, [sourceId]))[0] ?? null) : null;
+  return { followUp, source };
+}

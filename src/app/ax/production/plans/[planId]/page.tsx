@@ -113,7 +113,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
               <Section primary title="배치도" sub={`조각 ${m.pieces}개 · 칼날·트림 반영 실제 좌표`}>
                 <NestingView stocks={p.layout} names={names} max={12} width={240} testid="plan-layout" />
               </Section>
-              <div className="grid gap-5 @4xl/main:grid-cols-2">
+              <div className="grid gap-5 @3xl/main:grid-cols-2">
                 <Section title="포함된 주문 조각">
                   <ul className="divide-y divide-line text-[0.82rem]">
                     {d.items.map((it) => (

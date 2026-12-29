@@ -52,7 +52,7 @@ function Finance() {
           const readyN = d.ready.filter((o) => (o.lines ?? []).some((l) => l.passed > l.shipped)).length;
           return (
             <div className="space-y-5" data-tour="finance-flow">
-              <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
                 <Stat label="출하 가능 주문" value={readyN} sub="검사 합격 · 미출하 수량 있음" onClick={() => setTab("ready")} />
                 <Stat label="출하 예정·운송 중" value={d.counts.moving} onClick={() => setTab("ship")} />
                 {priceOk && <Stat label="출하 후 미청구" value={unbilledN} tone={unbilledN ? "warn" : undefined} onClick={() => setTab("bill")} testid="unbilled" />}

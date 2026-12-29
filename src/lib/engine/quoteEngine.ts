@@ -17,8 +17,9 @@ import { addLast, planMaterials, type MatDemand, type MaterialInput, type Materi
 import { planFurnace, loadShareByRef, type FurnacePiece, type FurnacePlan } from "./furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestResult, type NestStock } from "./nesting";
 import { checkLines } from "./rules";
+import { lineTitle, suggestFix, type SpecFix } from "./specFix";
 import { compareSchedules, schedule, stageWork, type ItemSchedule, type RushImpact, type WorkItem } from "./schedule";
-import { addWorkdays, workdaysBetween } from "./calendar";
+import { addWorkdays, promiseDateOf, workdaysBetween } from "./calendar";
 import { ENGINE_VERSION, areaM2, hash32, round, type CalcStep, type LineSpec, type Material, type RemnantStock, type SheetSku, type Violation } from "./types";
 
 export interface QuoteEngineInput {
@@ -89,7 +90,7 @@ export interface Reason {
 }
 
 export interface Alternative {
-  code: "PRICE_FLOOR" | "MERGE" | "DATE" | "REPRIORITIZE" | "ROTATION" | "REMNANT" | "SHORTAGE" | "SHEET_AGAIN" | "SPLIT" | "SPEC";
+  code: "PRICE_FLOOR" | "MERGE" | "DATE" | "REPRIORITIZE" | "ROTATION" | "REMNANT" | "SHORTAGE" | "SHEET_AGAIN" | "SPLIT" | "SPEC" | "SPEC_FIX" | "SPEC_PART";
   title: string;
   detail: string;
   /** 이 대안의 공급가 (있으면) */
@@ -164,6 +165,8 @@ export interface QuoteResult {
   };
   merge: MergeAnalysis;
   decision: { verdict: Verdict; reasons: Reason[]; alternatives: Alternative[] };
+  /** 제조 불가일 때만: 바꾸면 만들 수 있는 사양 (예전 계산 결과에는 없다) */
+  fix?: QuoteFix;
   calcSteps: CalcStep[];
   limits: string[];
 }
@@ -362,7 +365,8 @@ function nestAll(pieces: NestPiece[], ctx: EngineContext, raw: Record<string, nu
     });
 }
 
-export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): QuoteResult {
+/** seekFix: 제조 불가면 대안 사양까지 찾는다 (대안을 확인하는 안쪽 계산에서는 끈다) */
+export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext, seekFix = true): QuoteResult {
   const cfg = ctx.cfg;
   const mats = materialMap(ctx.materials);
   const steps: CalcStep[] = [];
@@ -461,7 +465,8 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
   if (input.targetPrice) steps.push({ group: "가격", label: "거래처 희망가 마진", formula: "(희망가 − 원가) ÷ 희망가", value: round((marginAtTarget ?? 0) * 100, 1), unit: "%" });
 
   // ── 7) 판단 ──
-  const decision = decide({ input, ctx, violations, blocked, standalone, merge, nesting, keepPlan, reprioritized, impacts, shortage, release, ifOrdered, recommended, floor, basisCost, marginAtTarget, useMerged, mats });
+  const fix = blocked && seekFix ? fixFor(input, ctx, mats, violations) : undefined;
+  const decision = decide({ fix, input, ctx, violations, blocked, standalone, merge, nesting, keepPlan, reprioritized, impacts, shortage, release, ifOrdered, recommended, floor, basisCost, marginAtTarget, useMerged, mats });
 
   return {
     engineVersion: ENGINE_VERSION,
@@ -479,6 +484,7 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
     schedule: { keepPlan, reprioritized, impacts, shortage, releaseDate: release, ifOrdered, requestedDate: input.requestedDate, overloaded: keepRes.overloaded || reRes.overloaded },
     merge,
     decision,
+    fix,
     calcSteps: steps,
     limits: [
       "원판 배치·강화로 적재는 휴리스틱 다중 탐색이며 전역 최적해를 보장하지 않습니다.",
@@ -488,6 +494,17 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
       "향후 접수될 주문과의 통합 가능성은 가격에 반영하지 않습니다.",
     ],
   };
+}
+
+/** 고친 사양을 같은 재고·일정·원가로 다시 계산해, 실제로 만들 수 있을 때만 해결이라고 한다 */
+function fixFor(input: QuoteEngineInput, ctx: EngineContext, mats: Map<string, Material>, violations: Violation[]): QuoteFix | undefined {
+  // 우리 쪽 계산 오류(배치 자동검증 실패)는 거래처 사양으로 고칠 일이 아니다
+  if (violations.some((v) => v.code === "NEST_INTEGRITY" || v.lineKey === "-")) return undefined;
+  const f = suggestFix(input.lines, ctx.cfg, mats, violations.filter((v) => v.code === "NO_SHEET_FITS" || v.code === "FURNACE_OVERSIZE"));
+  if (!f.solved) return f.changes.length || f.hints.length ? f : undefined;
+  const re = runQuoteEngine({ ...input, lines: f.lines }, ctx, false);
+  if (re.blocked) return { ...f, solved: false, hints: re.violations.filter((v) => v.severity === "BLOCK").map((v) => ({ lineKey: v.lineKey, text: v.message })) };
+  return { ...f, price: re.price.recommended, shipDate: promiseDateOf(re.schedule.keepPlan.shipDate, input.requestedDate, ctx.cfg), verdict: re.decision.verdict };
 }
 
 const NEW_ID = "NEW";
@@ -609,7 +626,15 @@ function analyzeMerge(input: QuoteEngineInput, ctx: EngineContext, mats: Map<str
   void newFurnace;
 }
 
+/** 제조 불가일 때: 바꾸면 만들 수 있는 사양과 그 사양의 추천가·출하일 (같은 엔진으로 다시 계산해 확인한 것) */
+export interface QuoteFix extends SpecFix {
+  price?: number;
+  shipDate?: string;
+  verdict?: Verdict;
+}
+
 interface DecideArgs {
+  fix?: QuoteFix;
   input: QuoteEngineInput;
   ctx: EngineContext;
   violations: Violation[];
@@ -640,8 +665,13 @@ function decide(a: DecideArgs): { verdict: Verdict; reasons: Reason[]; alternati
   const blocks = a.violations.filter((v) => v.severity === "BLOCK");
   const warns = a.violations.filter((v) => v.severity === "WARN");
   if (a.blocked) {
-    for (const b of blocks) reasons.push({ code: b.code, level: "BLOCK", text: `${b.lineKey !== "-" ? `[${b.lineKey}] ` : ""}${b.message} (근거: ${b.rule}${b.limit !== undefined ? ` · 한계 ${b.limit}` : ""})` });
-    alts.push({ code: "SPEC", title: "사양 변경 필요", detail: "차단 조건은 승인으로 우회할 수 없습니다. 치수·두께·구멍 위치를 조정해 다시 계산하세요." });
+    for (const b of blocks) reasons.push({ code: b.code, level: "BLOCK", text: `${b.lineKey !== "-" ? `${lineTitle(b.lineKey)} · ` : ""}${b.message}` });
+    const f = a.fix;
+    const say = (xs: { lineKey: string; text: string }[]) => xs.map((x) => `${lineTitle(x.lineKey)} · ${x.text}`).join(" / ");
+    if (f?.solved) alts.push({ code: "SPEC_FIX", title: "이렇게 바꾸면 만들 수 있습니다", detail: say(f.changes), price: f.price, shipDate: f.shipDate });
+    else if (f?.changes.length) alts.push({ code: "SPEC_PART", title: "바꿀 수 있는 것", detail: say(f.changes) });
+    if (f?.hints.length) alts.push({ code: "SPEC", title: "사람이 정해야 하는 것", detail: say(f.hints) });
+    if (!alts.length) alts.push({ code: "SPEC", title: "사양 변경 필요", detail: "이 조건은 승인으로 넘길 수 없습니다. 치수·두께·구멍 위치를 바꿔 다시 계산하세요." });
     return { verdict: "BLOCKED", reasons, alternatives: alts };
   }
   let level: Verdict = "RECOMMEND";
@@ -651,7 +681,7 @@ function decide(a: DecideArgs): { verdict: Verdict; reasons: Reason[]; alternati
   };
   reasons.push({ code: "FEASIBLE", level: "OK", text: `제조가능성 검증 통과 (차단 0건${warns.length ? ` · 경고 ${warns.length}건` : ""})` });
   for (const w of warns) {
-    reasons.push({ code: w.code, level: "WARN", text: `[${w.lineKey}] ${w.message}` });
+    reasons.push({ code: w.code, level: "WARN", text: `${lineTitle(w.lineKey)} · ${w.message}` });
     lower("CONDITIONAL");
   }
   const marginRate = a.recommended > 0 ? (a.recommended - a.basisCost) / a.recommended : 0;
@@ -716,7 +746,7 @@ function decide(a: DecideArgs): { verdict: Verdict; reasons: Reason[]; alternati
     const before = a.nesting.reduce((s, x) => s + x.optimized.metrics.newSheetCost, 0);
     const after = n.reduce((s, x) => s + x.metrics.newSheetCost, 0);
     if (after < before)
-      alts.push({ code: "ROTATION", title: "회전 배치 허용", detail: `결 방향 지정이 없어도 되는 품목(${fixed.map((l) => l.key).join(", ")})의 회전을 허용하면 원판 원가 ${(before - after).toLocaleString()}원 절감`, saving: before - after });
+      alts.push({ code: "ROTATION", title: "회전 배치 허용", detail: `결 방향 지정이 없어도 되는 품목(${fixed.map((l) => lineTitle(l.key)).join(", ")})의 회전을 허용하면 원판 원가 ${(before - after).toLocaleString()}원 절감`, saving: before - after });
   }
   // 대안: 재고 잔재
   const remSave = a.nesting.reduce((s, x) => s + (x.optimized.metrics.newSheetCost - x.withRemnants.metrics.newSheetCost), 0);

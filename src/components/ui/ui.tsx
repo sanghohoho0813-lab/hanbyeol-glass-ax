@@ -223,7 +223,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 
 export function Toggle({ checked, onChange, label, id }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; id?: string }) {
   return (
-    <label htmlFor={id} className="hov inline-flex cursor-pointer select-none items-center gap-2.5 rounded-xl px-1 py-1 text-[0.86rem] text-ink-2">
+    <label htmlFor={id} className="hov inline-flex min-h-[44px] cursor-pointer select-none items-center gap-2.5 rounded-xl px-1 py-1 text-[0.86rem] text-ink-2">
       <span className={cx("relative inline-block h-6 w-11 rounded-full transition-colors", checked ? "bg-cta" : "bg-line-strong")}>
         <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all", checked ? "left-[22px]" : "left-0.5")} />
       </span>

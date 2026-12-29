@@ -62,7 +62,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
   return (
     <div className="space-y-5">
       {cls === "DEMO" && <Notice tone="warn" title="데모 데이터">아래 원가·마진은 가상 시나리오 결과입니다. 실제 한별강화의 원가가 아닙니다.</Notice>}
-      <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
         <Stat label="원가 정산 완료 주문" value={d.summary.closed.toLocaleString()} sub={`진행 중 ${d.summary.open.toLocaleString()}건${d.summary.closed > d.summary.usable ? ` · 원가 기록 부족 ${d.summary.closed - d.summary.usable}건은 오른쪽 계산에서 뺌` : ""}`} testid="profit-closed" />
         <Stat label="정산 주문 매출" value={man(s.rev)} sub="공급가 기준" />
         <Stat label="실제 마진" value={pct(s.actMargin)} sub={`견적 때 예상 ${pct(s.estMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
@@ -119,7 +119,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
         ) : (
           <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
-            <table className="tbl tbl-cards min-w-[860px]" data-cols="3">
+            <table className="tbl tbl-cards min-w-[800px]" data-cols="3">
               <thead>
                 <tr>
                   <th>사건</th>
@@ -130,7 +130,6 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
                   <th className="text-right">실제 원가</th>
                   <th className="text-right">차이</th>
                   <th className="text-right">예상 → 실제 마진</th>
-                  <th>기록 부족</th>
                 </tr>
               </thead>
               <tbody>
@@ -142,9 +141,10 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
                       <td data-c="title">
                         <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} />
                       </td>
-                      <td className="max-w-[180px] truncate font-semibold" data-c="sub">{o.customer_name}</td>
+                      <td className="max-w-[150px] truncate font-semibold" data-c="sub">{o.customer_name}</td>
                       <td data-c="tag">
                         <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
+                        {!!o.missing && <span className="mt-0.5 block whitespace-nowrap text-[0.72rem] font-semibold text-warn">기록 부족 {o.missing}건</span>}
                       </td>
                       <td className="num text-right" data-label="공급가">{won(o.supply_amount)}</td>
                       <td className="num text-right" data-label="예상 원가">
@@ -156,7 +156,6 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
                       <td className="num whitespace-nowrap text-right" data-c="wide" data-label="예상 → 실제 마진">
                         {pct(o.est_margin_rate)} → <b className={cx(am !== null && am < 0.08 && "text-bad")}>{pct(am)}</b>
                       </td>
-                      <td className="text-[0.74rem] text-warn" data-label={o.missing ? "기록 부족" : undefined}>{o.missing ? `${o.missing}건` : ""}</td>
                     </tr>
                   );
                 })}
@@ -167,7 +166,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
           </>
         )}
       </Section>
-      <div className="grid gap-5 @4xl/main:grid-cols-3">
+      <div className="grid gap-5 @3xl/main:grid-cols-3">
         <Section title="업종별 마진" sub="정산 완료는 실제 원가, 진행 중은 예상 원가 기준">
           <HBars items={bySeg} unit="%" />
         </Section>
@@ -193,7 +192,7 @@ function Accuracy({ a }: { a: PD["accuracy"] }) {
       {a.n === 0 ? (
         <Empty title="아직 비교할 정산이 없습니다." sub="주문이 전량 인수되면 예상 원가와 실제 원가를 자동으로 비교합니다." />
       ) : (
-        <div className="grid gap-6 @4xl/main:grid-cols-[1.15fr_1fr]">
+        <div className="grid gap-6 @3xl/main:grid-cols-[1.15fr_1fr]">
           <div>
             <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">항목별 차이 (주문 1건 평균)</h3>
             <div className="mb-1.5 flex justify-between text-[0.7rem] text-ink-3" aria-hidden>

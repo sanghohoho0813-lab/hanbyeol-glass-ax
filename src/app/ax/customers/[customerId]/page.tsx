@@ -101,7 +101,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                 평균 {d.reorder.avgDays}일마다 발주 (최근 {d.reorder.orders}회 · 평균 {man(d.reorder.avgAmount)}) — 마지막 {day(d.reorder.lastDate)}, 예상 {day(d.reorder.nextDate)}. 통계 기반 추정이며 실제 수요와 다를 수 있습니다.
               </Notice>
             )}
-            <div className="mt-4 grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
               <Stat label="발주 매출" value={man(t.revenue)} sub={`주문 ${t.activeOrders.toLocaleString()}건`} />
               <Stat label="견적 전환" value={`${t.won}/${t.sent}`} sub={t.sent ? pct(t.won / t.sent, 0) : "발송 견적 없음"} />
               {d.settled ? <Stat label="실제 마진 (정산 주문)" value={d.settled.revenue ? pct((d.settled.revenue - d.settled.cost) / d.settled.revenue) : "—"} sub={`정산 ${d.settled.n.toLocaleString()}건`} /> : <Stat label="마진" value="대표 전용" sub="영업 화면은 주문별 마진 등급만 표시" />}

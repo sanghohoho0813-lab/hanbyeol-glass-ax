@@ -12,6 +12,7 @@ import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
+import { FIX_CHECK, FixChanges, type Offer } from "@/components/quote/FixOffer";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice } from "@/components/ui/ui";
 
@@ -22,6 +23,10 @@ interface RD {
   quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean; shipPassed?: boolean }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
   order: { id: string; case_no: string; customer_stage: string; status: string } | null;
+  /** 제작 불가 회신에 함께 온 대안 사양 · 앞뒤로 이어진 요청 */
+  offer: Offer | null;
+  followUp: { id: string; case_no: string } | null;
+  source: { id: string; case_no: string } | null;
   today: string;
 }
 
@@ -43,7 +48,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
               <p className="num text-[0.8rem] font-bold text-ink-3">{d.rfq.case_no}</p>
               <h1 className="text-[1.5rem] font-extrabold tracking-tight">{d.rfq.site_name || "견적 요청"}</h1>
               <p className="mt-1 text-[0.84rem] text-ink-3">
-                {dt(d.rfq.created_at)} 요청 · <Badge tone={d.rfq.status === "DECLINED" ? "bad" : d.rfq.status === "QUOTED" ? "theme" : "info"}>{d.rfq.label}</Badge>
+                {dt(d.rfq.created_at)} 요청 · <Badge tone={d.rfq.status === "DECLINED" ? (d.offer && !d.followUp ? "theme" : "bad") : d.rfq.status === "QUOTED" ? "theme" : "info"}>{d.rfq.label}</Badge>
               </p>
             </div>
             {d.order && (
@@ -53,7 +58,48 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                 </PortalLink>
               </Notice>
             )}
-            {d.rfq.status === "DECLINED" && <Notice tone="bad" title="이 사양으로는 제작이 어렵습니다">{d.rfq.decline_reason}</Notice>}
+            {d.source && (
+              <p className="text-[0.84rem] text-ink-3" data-testid="portal-fix-source">
+                <PortalLink href={`/portal/rfq/${d.source.id}`} className="num inline-flex min-h-[44px] items-center font-semibold text-tink underline">
+                  {d.source.case_no}
+                </PortalLink>{" "}
+                회신의 대안 사양으로 다시 요청한 건입니다.
+              </p>
+            )}
+            {d.rfq.status === "DECLINED" && !d.offer && <Notice tone="bad" title="이 사양으로는 제작이 어렵습니다"><span className="whitespace-pre-line wrap-any">{d.rfq.decline_reason}</span></Notice>}
+            {d.rfq.status === "DECLINED" && d.offer && (
+              <Card className="overflow-hidden" data-testid="portal-offer">
+                <div className="border-b border-line px-5 py-4">
+                  <p className="text-[0.8rem] font-bold text-ink-3">요청하신 사양 그대로는 제작이 어렵습니다</p>
+                  <p className="mt-1 whitespace-pre-line wrap-any text-[0.88rem] text-ink-2">{d.rfq.decline_reason}</p>
+                </div>
+                <div className="px-5 py-4">
+                  <h2 className="text-[1.15rem] font-extrabold tracking-tight">이렇게 바꾸면 만들 수 있습니다</h2>
+                  <div className="mt-3">
+                    <FixChanges changes={d.offer.changes} testid="portal-offer-changes" />
+                  </div>
+                  <p className="mt-3 text-[0.8rem] text-ink-3">
+                    {FIX_CHECK} 금액과 출하 가능일은 다시 요청하시면 견적으로 보내드립니다.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {d.followUp ? (
+                      <LinkButton href={href(`/portal/rfq/${d.followUp.id}`)} variant="primary" testid="portal-offer-followup">
+                        다시 보낸 요청 {d.followUp.case_no} 보기
+                      </LinkButton>
+                    ) : (
+                      <ReadOnlyGuard>
+                        <LinkButton href={href(`/portal/request?fix=${d.rfq.id}`)} variant="primary" testid="portal-offer-accept">
+                          바꾼 사양으로 견적 요청
+                        </LinkButton>
+                      </ReadOnlyGuard>
+                    )}
+                    <LinkButton href={href("/portal/inquiries")} variant="ghost">
+                      담당자에게 문의
+                    </LinkButton>
+                  </div>
+                </div>
+              </Card>
+            )}
             {["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(d.rfq.status) && (!qt || qt.status === "CHANGE_REQUESTED") && (
               <Notice tone="info" title={d.rfq.status === "CHANGE_REQUESTED" ? "변경 요청을 반영한 견적을 준비하고 있습니다" : "담당자가 견적을 준비하고 있습니다"}>
                 <span data-testid="portal-reply-by">{d.rfq.replyBy ? <>회신 예정: <b>{dt(d.rfq.replyBy)}</b> (업무시간 기준) · </> : null}견적이 준비되면 이 화면과 포털 홈에 표시됩니다.</span>

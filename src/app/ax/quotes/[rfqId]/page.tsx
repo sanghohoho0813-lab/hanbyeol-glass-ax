@@ -15,9 +15,11 @@ import { day, dt, pct, won } from "@/lib/client/format";
 import { CaseNo, CaseTimeline, DueBadge, GradeBadge, Q, SB, Section, type EventRow } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCard, PriceCard } from "@/components/quote/QuoteAnalysis";
+import { FixChanges, type Offer } from "@/components/quote/FixOffer";
+import { lineTitle } from "@/lib/engine/specFix";
 import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, cx } from "@/components/ui/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice, PageHead, Select, Textarea, Toggle, cx } from "@/components/ui/ui";
 import { Disclose, StepBar } from "@/components/view";
 import { SectionNav } from "@/components/SectionNav";
 import { AiButton } from "@/components/ai/AiAction";
@@ -36,9 +38,9 @@ function quoteStep(d: { rfq: { status: string }; quotes: { status: string }[]; o
 interface Detail {
   routing: { assigneeId: string | null; assigneeName: string | null; replyDueAt: string | null; dueState: string; next: { key: string; label: string; side: string } };
   staff: { id: string; name: string; role: string }[];
-  rfq: Record<string, unknown> & { id: string; case_no: string; status: string; version: number; customer_name: string; customer_id: string; channel: string; site_name: string; ship_to: string; requested_date: string | null; target_price: number | null; include_delivery: boolean; note: string; decline_reason: string; created_at: string; submitted_by_name: string | null };
+  rfq: Record<string, unknown> & { offered_fix?: Offer | null; id: string; case_no: string; status: string; version: number; customer_name: string; customer_id: string; channel: string; site_name: string; ship_to: string; requested_date: string | null; target_price: number | null; include_delivery: boolean; note: string; decline_reason: string; created_at: string; submitted_by_name: string | null };
   lines: { line_no: number; label: string; kind: string; plies: { materialId: string; process: string }[]; interlayer: string | null; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number; rotation_allowed: boolean; note: string }[];
-  files: { id: string; name: string; size: number }[];
+  files: { id: string; name: string; size: number; from_source?: boolean }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number | null; vat: number | null; total: number | null; valid_until: string; ship_date: string; customer_note: string; sent_at: string | null; created_at: string; version: number; created_by_name: string | null; approved_by_name: string | null; decision_note: string }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
   lateFee?: FeeChange | null;
@@ -48,6 +50,9 @@ interface Detail {
   canPrice: boolean;
   /** 발송한 견적의 출하 가능일이 이미 지남 — 그대로는 발주 불가 (서버 판정 · 한국 날짜) */
   shipPassed?: boolean;
+  /** 제작 불가 회신의 대안 사양으로 이어진 요청 (앞·뒤) */
+  source: { id: string; case_no: string } | null;
+  followUp: { id: string; case_no: string } | null;
 }
 interface Cfg {
   config: { furnace: { bedWidthMm: number; bedLengthMm: number } };
@@ -113,7 +118,36 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                 </Link>
               </Notice>
             )}
-            {d.rfq.status === "DECLINED" && <Notice tone="bad" title="제작 불가로 회신함">{d.rfq.decline_reason}</Notice>}
+            {d.source && (
+              <p className="mt-1 text-[0.84rem] text-ink-3" data-testid="fix-source">
+                <Link href={`/ax/quotes/${d.source.id}`} className="num inline-flex min-h-[44px] items-center font-semibold text-tink underline">
+                  {d.source.case_no}
+                </Link>{" "}
+                제작 불가 회신의 대안 사양으로 다시 들어온 요청입니다.
+              </p>
+            )}
+            {d.rfq.status === "DECLINED" && (
+              <Notice tone="bad" title={d.rfq.offered_fix ? "제작 불가 — 대안 사양과 함께 회신함" : "제작 불가로 회신함"}>
+                <p className="whitespace-pre-line wrap-any">{d.rfq.decline_reason}</p>
+                {d.rfq.offered_fix && (
+                  <div className="mt-3 text-ink" data-testid="sent-offer">
+                    <p className="mb-1 text-[0.82rem] font-bold">거래처에 보낸 대안</p>
+                    <FixChanges changes={d.rfq.offered_fix.changes} />
+                    <div className="mt-3">
+                      {d.followUp ? (
+                        <LinkButton href={`/ax/quotes/${d.followUp.id}`} testid="fix-followup">
+                          다시 들어온 요청 {d.followUp.case_no} 보기
+                        </LinkButton>
+                      ) : biz ? (
+                        <LinkButton href={`/ax/quotes/new?fix=${d.rfq.id}`} testid="fix-by-phone">
+                          전화로 동의받음 — 바꾼 사양으로 요청 입력
+                        </LinkButton>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
+              </Notice>
+            )}
             {d.shipPassed && latest && (
               <div className="mt-3" data-testid="quote-ship-passed-notice">
                 {latest.status === "DRAFT" || latest.status === "APPROVED" ? (
@@ -134,19 +168,21 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
             )}
             {/* 목차는 긴 화면 전체(data-nav-scope)의 직계 자식이어야 상단에 붙어 있다 (sticky) */}
             <SectionNav className="mt-3" />
-            <div className="mt-3 grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="mt-3 grid gap-5 @3xl/main:grid-cols-[minmax(0,1fr)_300px] @3xl/main:grid-rows-[auto_1fr] @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
               <div className="@container min-w-0 space-y-5">
                 {!d.canPrice && <Notice tone="info" title="생산 담당 화면">판매가·원가·마진은 대표·사무실만 볼 수 있습니다 (서버에서 제외됨).</Notice>}
                 {r && (
                   <>
                     <DecisionCard r={r} override={d.costing?.override} />
                     {r.decision.verdict !== "BLOCKED" && <PriceCard r={r} />}
-                    <Disclose label="상세 계산 보기" hint={`${r.decision.verdict !== "BLOCKED" ? "단독 vs 통합 생산 원가 · " : ""}원판 배치 · 강화로 일정 · 계산 단계`} testid="quote-more" reveals={["plan-layout"]}>
-                      {r.decision.verdict !== "BLOCKED" && <CostMergeCard r={r} />}
+                    {r.decision.verdict !== "BLOCKED" && (
+                    <Disclose label="상세 계산 보기" hint="단독 vs 통합 생산 원가 · 원판 배치 · 강화로 일정 · 계산 단계" testid="quote-more" reveals={["plan-layout"]}>
+                      <CostMergeCard r={r} />
                       <NestingCard r={r} />
                       <FurnaceScheduleCard r={r} fee={d.lateFee} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
                       <CalcSteps r={r} />
                     </Disclose>
+                    )}
                   </>
                 )}
                 {d.canPrice && !r && (
@@ -156,7 +192,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                   </Card>
                 )}
               </div>
-              <div className="min-w-0 space-y-5">
+              <div className="min-w-0 space-y-5 @3xl/main:row-span-2">
                 <RoutingCard d={d} canEdit={biz} />
                 <Section navLabel="요청 내용" title="요청 내용" sub={`희망 출하 ${day(d.rfq.requested_date)} · ${d.rfq.include_delivery ? "배송 포함" : "거래처 직접 수령"}${d.files.length ? ` · 첨부 ${d.files.length}개` : ""}`}>
                   <KV
@@ -175,6 +211,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                         <li key={f.id}>
                           <a href={`/api/files/${f.id}`} className="hov inline-flex items-center gap-1.5 rounded-lg px-1 text-[0.82rem] font-semibold text-tink hover:underline">
                             <FileDown size={15} aria-hidden /> {f.name}
+                            {f.from_source && <span className="font-normal text-ink-3">(이전 요청)</span>}
                           </a>
                         </li>
                       ))}
@@ -200,6 +237,8 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                     ))}
                   </ul>
                 </Section>
+              </div>
+              <div className="min-w-0 space-y-5">
                 <Disclose label="견적 이력 · 사건 기록 보기" hint="견적 차수별 금액·승인·발송 · 같은 사건번호의 모든 업무 기록" testid="quote-history">
                 {d.canPrice && d.quotes.length > 0 && (
                   <Section title="견적 이력">
@@ -211,7 +250,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                             <SB map={QUOTE_STATUS} v={x.status} />
                           </div>
                           <p className="num mt-1">
-                            {won(x.supply_amount)} · 출하 {day(x.ship_date)} · 유효 {day(x.valid_until)}
+                            {(x.supply_amount ?? 0) > 0 ? <>{won(x.supply_amount)} · 출하 {day(x.ship_date)} · 유효 {day(x.valid_until)}</> : "제조 불가 — 금액 없음"}
                           </p>
                           <p className="text-[0.72rem] text-ink-3">
                             {x.approved_by_name ? `승인 ${x.approved_by_name}` : `작성 ${x.created_by_name ?? "자동 접수"}`}
@@ -255,9 +294,7 @@ function Actions({ d }: { d: Detail }) {
     </CmdButton>
   );
   const decline = rfqOpen && !d.order && (
-    <ReasonButton name="rfq.decline" args={{ rfqId: d.rfq.id, expectedVersion: d.rfq.version }} title="제작 불가 회신" label="거래처에 보낼 사유" body="거래처 포털에 '회신: 제작 불가'와 사유가 표시됩니다. 대안 사양(두께·크기·구멍 위치)을 함께 적으면 재요청으로 이어질 수 있습니다." variant={blocked ? "danger" : "ghost"} icon={<ShieldX size={16} />} done="제작 불가로 회신했습니다." testid="rfq-decline">
-      제작 불가 회신
-    </ReasonButton>
+    <DeclineButton d={d} blocked={blocked} />
   );
   if (!latest) return <>{recompute}</>;
   if (latest.status === "DRAFT")
@@ -339,6 +376,85 @@ function Actions({ d }: { d: Detail }) {
       </LinkButton>
     );
   return <>{recompute}</>;
+}
+
+/**
+ * 제작 불가 회신 — 이유는 계산된 문장으로 미리 채우고, 대안 사양이 있으면 함께 보낸다 (끌 수 있다)
+ * 대안의 금액·출하일은 보내지 않는다: 금액은 다시 요청받아 승인한 견적으로만 나간다.
+ */
+function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const r = d.costing?.result;
+  const fix = blocked && r?.fix?.solved ? r.fix : null;
+  const one = d.lines.length === 1;
+  const why = () =>
+    blocked
+      ? (r?.violations ?? [])
+          .filter((x) => x.severity === "BLOCK" && x.lineKey !== "-")
+          .map((x) => (one ? x.message : `${lineTitle(x.lineKey)}: ${x.message}`))
+          .join("\n")
+          .slice(0, 500)
+      : "";
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [offer, setOffer] = useState(true);
+  async function go() {
+    const res = await cmd.run<{ offered: boolean }>("rfq.decline", { rfqId: d.rfq.id, expectedVersion: d.rfq.version, reason: reason.trim(), offerFix: !!fix && offer });
+    if (!res) return;
+    setOpen(false);
+    toast("ok", res.offered ? "만들 수 있는 사양과 함께 회신했습니다." : "제작 불가로 회신했습니다.");
+  }
+  return (
+    <>
+      <Button
+        variant={fix ? "primary" : blocked ? "secondary" : "ghost"}
+        className={blocked && !fix ? "!text-bad" : undefined}
+        icon={fix ? <Send size={16} /> : <ShieldX size={16} />}
+        onClick={() => {
+          setReason(why());
+          setOffer(true);
+          cmd.setError(null);
+          setOpen(true);
+        }}
+        data-testid="rfq-decline"
+      >
+        {fix ? "대안과 함께 회신" : "제작 불가 회신"}
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={fix ? "대안 사양과 함께 회신" : "제작 불가 회신"}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              닫기
+            </Button>
+            <Button variant={fix && offer ? "primary" : "danger"} busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="rfq-decline-ok">
+              {fix && offer ? "대안과 함께 보내기" : "제작 불가로 회신"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="거래처에 보낼 이유" required htmlFor="decline-reason" hint="거래처 포털에 그대로 보입니다. 고쳐 쓸 수 있습니다.">
+            <Textarea id="decline-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={Math.min(9, Math.max(4, reason.split("\n").length * 2))} maxLength={500} data-testid="rfq-decline-text" />
+          </Field>
+          {fix && (
+            <div className="rounded-xl border border-line p-4">
+              <Toggle checked={offer} onChange={setOffer} label="만들 수 있는 사양을 함께 보내기" id="decline-offer" />
+              <div className={cx("mt-3", !offer && "opacity-50")}>
+                <FixChanges changes={fix.changes.map((c) => (one ? c.text : `${lineTitle(c.lineKey)}: ${c.text}`))} testid="decline-changes" />
+              </div>
+              <p className="mt-3 text-[0.78rem] text-ink-3">거래처는 버튼 한 번으로 이 사양이 채워진 요청서를 열어 다시 보낼 수 있습니다. 금액·출하일은 보내지 않습니다.</p>
+            </div>
+          )}
+          {blocked && !fix && <p className="text-[0.82rem] text-ink-3">자동으로 정할 수 있는 대안이 없습니다. 맞춰야 할 기준을 이유에 적어 주시면 다시 요청받기 쉽습니다.</p>}
+          <ErrorBox error={cmd.error} />
+        </div>
+      </Modal>
+    </>
+  );
 }
 
 /** 출하 가능일이 지난 견적 → 변경 요청으로 기록하고 지금 재고·일정으로 다시 계산 (새 차수 초안 · 승인·발송은 사람이) */

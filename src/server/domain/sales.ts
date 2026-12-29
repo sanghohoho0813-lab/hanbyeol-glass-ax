@@ -9,6 +9,7 @@ import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
 import { checkLines } from "@/lib/engine/rules";
+import { lineTitle } from "@/lib/engine/specFix";
 import { costConfirmed, materialMap, type CostParams } from "@/lib/engine/config";
 import { marginGradeOf } from "@/lib/engine/salesView";
 import { elevated } from "../context";
@@ -45,6 +46,8 @@ const rfqArgs = v.obj({
   clientKey: v.str({ min: 8, max: 80, label: "요청 키", pattern: /^[A-Za-z0-9_\-]+$/ }),
   fileIds: v.dflt(v.arr(v.id("fil_"), { max: 10 }), []),
   sourceOrderId: v.opt(v.id("ord_")),
+  /** 제작 불가 회신에 붙은 대안 사양으로 다시 요청할 때: 원래 요청 */
+  sourceRfqId: v.opt(v.id("rfq_")),
   lines: v.arr(lineArgs, { min: 1, max: 60, label: "품목" }),
 });
 
@@ -94,6 +97,11 @@ export const submitRfq = command({
     if (dup) return { rfqId: dup.id, caseNo: dup.case_no, duplicate: true };
     const cust = await one<{ id: string; status: string }>(cx.tx, `select id, status from customers where id = $1`, [customerId], "거래처");
     if (cust.status === "INACTIVE") throw stateError("거래가 중지된 거래처입니다.");
+    if (a.sourceRfqId) {
+      // 거래처는 행 정책으로 자기 요청만 보인다 · 사무실이 대신 넣을 때도 같은 거래처의 것이어야 한다
+      const src = await one<{ customer_id: string; offered: boolean }>(cx.tx, `select customer_id, offered_fix is not null as offered from rfqs where id = $1`, [a.sourceRfqId], "원래 요청");
+      if (src.customer_id !== customerId || !src.offered) throw stateError("대안 사양을 받은 요청이 아닙니다. 새 견적 요청으로 보내주세요.");
+    }
     const n = await nextNumber(cx.tx, cx.actor.companyId, `case:${yymm(cx.today)}`);
     const caseNo = `HB-${yymm(cx.today)}-${String(n).padStart(4, "0")}`;
     const id = newId("rfq");
@@ -114,6 +122,7 @@ export const submitRfq = command({
       submitted_by: cx.actor.memberId,
       client_key: a.clientKey,
       source_order_id: a.sourceOrderId ?? null,
+      source_rfq_id: a.sourceRfqId ?? null,
       data_class: cx.dataClass,
       created_at: cx.now,
       updated_at: cx.now,
@@ -126,7 +135,7 @@ export const submitRfq = command({
     await cx.audit("rfq", id, null, { caseNo, customerId, lines: a.lines.length, channel }, caseNo);
     // 접수 즉시 담당자·회신 기한 (고객 행동 1회 → 직원 재입력 0회)
     const route = await routeRequest(cx, "RFQ", id, { reason: "NEW" });
-    await cx.emit({ type: "RFQ_SUBMITTED", entityType: "rfq", entityId: id, caseNo, customerId, payload: { channel, lines: a.lines.length, reorder: !!a.sourceOrderId } });
+    await cx.emit({ type: "RFQ_SUBMITTED", entityType: "rfq", entityId: id, caseNo, customerId, payload: { channel, lines: a.lines.length, reorder: !!a.sourceOrderId, fromFix: !!a.sourceRfqId } });
     return { rfqId: id, caseNo, duplicate: false, replyDueAt: route.dueAt };
 });
 
@@ -170,18 +179,44 @@ export const withdrawRfq = command({
     return { ok: true };
 });
 
+/** 거래처에 보내는 대안 사양 — 바뀐 점과 품목만 (추천가·출하일·재고는 넣지 않는다: 금액은 승인된 견적으로만 나간다) */
+export interface OfferedFix {
+  changes: string[];
+  lines: LineArgs[];
+  /** 제조조건이 공장 확인 전(가설)일 때 계산한 것인가 */
+  hypothesis: boolean;
+}
+
+/** 화면이 보낸 값을 믿지 않고, 저장된 마지막 계산에서 가져와 지금 제조조건으로 한 번 더 확인한다 */
+async function offeredFix(cx: Cx, rfqId: string): Promise<OfferedFix> {
+  const q = (await cx.tx.query<{ id: string }>(`select id from quotes where rfq_id = $1 and status = 'DRAFT' order by revision desc limit 1`, [rfqId]))[0];
+  const res = q ? (await elevated(cx.tx, () => cx.tx.query<{ result: QuoteResult }>(`select result from quote_costings where quote_id = $1`, [q.id])))[0]?.result : undefined;
+  const fix = res?.fix;
+  if (!fix?.solved) throw stateError("함께 보낼 대안 사양이 없습니다. '다시 계산'으로 최신 계산을 만든 뒤 보내거나, 대안 없이 회신해주세요.");
+  const cfg = await activeConfig(cx.tx);
+  const mats = materialMap(await loadMaterials(cx.tx));
+  if (checkLines(fix.lines, cfg, mats).some((x) => x.severity === "BLOCK")) throw stateError("제조조건이 바뀌어 이 대안으로는 만들 수 없습니다. '다시 계산'을 누른 뒤 보내주세요.");
+  const rows = await cx.tx.query<{ line_no: number; note: string }>(`select line_no, note from rfq_lines where rfq_id = $1 and line_no < 1000`, [rfqId]);
+  return {
+    hypothesis: cfg.status !== "CONFIRMED",
+    changes: fix.changes.map((c) => (fix.lines.length > 1 ? `${lineTitle(c.lineKey)}: ${c.text}` : c.text)),
+    lines: fix.lines.map((l) => ({ label: l.label ?? "", kind: l.kind, plies: l.plies, interlayer: l.interlayer, widthMm: l.widthMm, heightMm: l.heightMm, qty: l.qty, edge: l.edge, holes: l.holes, notches: l.notches, cutouts: l.cutouts, rotationAllowed: l.rotationAllowed, note: rows.find((x) => `L${x.line_no}` === l.key)?.note ?? "" })),
+  };
+}
+
 export const declineRfq = command({
   name: "rfq.decline",
   roles: ["office", "ceo"],
-  args: v.obj({ rfqId: v.id("rfq_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 500, label: "회신 사유" }) }),
+  args: v.obj({ rfqId: v.id("rfq_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 500, label: "회신 사유" }), offerFix: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
     const r = await one<{ status: string; case_no: string; customer_id: string }>(cx.tx, `select status, case_no, customer_id from rfqs where id = $1 for update`, [a.rfqId], "견적 요청");
     if (["CONVERTED", "WITHDRAWN", "DECLINED"].includes(r.status)) throw stateError("이미 종료된 요청입니다.");
-    await updateVersioned(cx.tx, "rfqs", a.rfqId, a.expectedVersion, { status: "DECLINED", decline_reason: a.reason });
+    const offer = a.offerFix ? await offeredFix(cx, a.rfqId) : null;
+    await updateVersioned(cx.tx, "rfqs", a.rfqId, a.expectedVersion, { status: "DECLINED", decline_reason: a.reason, offered_fix: offer ? JSON.stringify(offer) : null });
     await cx.tx.query(`update quotes set status = 'VOID', version = version + 1, updated_at = now() where rfq_id = $1 and status in ('DRAFT','APPROVED','SENT','ACCEPTED','CHANGE_REQUESTED')`, [a.rfqId]);
-    await cx.audit("rfq", a.rfqId, { status: r.status }, { status: "DECLINED", reason: a.reason }, r.case_no);
-    await cx.emit({ type: "RFQ_DECLINED", entityType: "rfq", entityId: a.rfqId, caseNo: r.case_no, customerId: r.customer_id, payload: { reason: a.reason } });
-    return { ok: true };
+    await cx.audit("rfq", a.rfqId, { status: r.status }, { status: "DECLINED", reason: a.reason, offered: offer?.changes ?? null }, r.case_no);
+    await cx.emit({ type: "RFQ_DECLINED", entityType: "rfq", entityId: a.rfqId, caseNo: r.case_no, customerId: r.customer_id, payload: { reason: a.reason, offered: !!offer } });
+    return { ok: true, offered: !!offer };
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -607,6 +642,7 @@ export const reorder = command({
       clientKey: a.clientKey,
       fileIds: [],
       sourceOrderId: o.id,
+      sourceRfqId: undefined,
       lines: picked.map((l) => ({ label: l.label ?? "", kind: l.kind, plies: l.plies, interlayer: l.interlayer, widthMm: l.widthMm, heightMm: l.heightMm, qty: l.qty, edge: l.edge, holes: l.holes ?? [], notches: l.notches ?? 0, cutouts: l.cutouts ?? 0, rotationAllowed: l.rotationAllowed, note: l.note ?? "" })),
     });
 });

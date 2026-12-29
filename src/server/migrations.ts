@@ -1167,6 +1167,15 @@ alter table sheet_lots drop constraint if exists sheet_lots_company_id_lot_no_ke
 create unique index if not exists sheet_lots_lot_no_live on sheet_lots(company_id, lot_no) where cancelled_at is null
 `,
   },
+  {
+    // 제작 불가 회신에 함께 보낸 대안 사양(거래처에 보이는 내용만) · 그 대안으로 다시 들어온 요청의 출처
+    name: "020_offered_fix",
+    sql: `
+alter table rfqs add column if not exists offered_fix jsonb;
+alter table rfqs add column if not exists source_rfq_id text;
+create index if not exists rfqs_source_rfq on rfqs(source_rfq_id) where source_rfq_id is not null
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1291,7 +1300,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
   customers: ["id", "company_id", "customer_id", "code", "name", "segment", "biz_no", "phone", "email", "address", "region", "grade", "status", "payment_terms_days", "owner_member_id", "note", "data_class", "version", "created_at", "updated_at", "late_fee_pct"],
   orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at", "kpi_due_date", "due_change_cause", "due_prev", "due_note", "due_changed_at"],
   quotes: ["id", "company_id", "rfq_id", "case_no", "customer_id", "revision", "status", "valid_until", "ship_date", "supply_amount", "vat", "total", "terms", "customer_note", "basis", "created_by", "approved_by", "approved_at", "sent_at", "decided_at", "decided_by", "decision_note", "data_class", "version", "created_at", "updated_at"],
-  rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
+  rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "source_rfq_id", "offered_fix", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
   inquiries: ["id", "company_id", "customer_id", "case_no", "subject", "status", "created_by", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
   shipments: ["id", "company_id", "order_id", "customer_id", "shipment_no", "status", "planned_date", "dispatched_at", "delivered_at", "vehicle", "driver", "lines", "delivery_cost", "received_by", "note", "data_class", "version", "created_at"],
   payments: ["id", "company_id", "invoice_id", "customer_id", "amount", "paid_on", "method", "note", "status", "void_reason", "data_class", "created_by", "created_at"],
@@ -1410,7 +1419,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v14";
+export const SECURITY_VERSION = "security_v15";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

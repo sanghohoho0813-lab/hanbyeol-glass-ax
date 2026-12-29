@@ -7,7 +7,7 @@ import { sampleClass } from "./evidence";
 import { COST_POLICY_KEYS } from "@/lib/engine/config";
 import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy } from "@/lib/engine/calibration";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
-import { closeoutRows, PAGE_ARGS, rfqRows } from "./lists";
+import { closeoutRows, PAGE_ARGS, rfqLinks, rfqRows } from "./lists";
 import { outstandingOf } from "../domain/billing";
 import { feeChange } from "@/lib/engine/lateFee";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
@@ -28,11 +28,12 @@ export const rfqList = query({ name: "rfq.list", roles: [...INTERNAL], args: v.o
 export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args: v.obj({ rfqId: v.id("rfq_") }) }).run(async (qx, a) => {
   const priceOk = qx.actor.role !== "production";
   // 원재료 입력가(raw_price)는 대표만 — 영업·생산 DB 역할은 이 열을 읽을 수 없다
-  const rfqCols = costOk(qx.actor.role) ? "r.*" : "r.id, r.company_id, r.case_no, r.customer_id, r.channel, r.status, r.site_name, r.ship_to, r.requested_date, r.target_price, r.include_delivery, r.note, r.decline_reason, r.submitted_by, r.client_key, r.source_order_id, r.assignee_member_id, r.reply_due_at, r.data_class, r.version, r.created_at, r.updated_at";
+  const rfqCols = costOk(qx.actor.role) ? "r.*" : "r.id, r.company_id, r.case_no, r.customer_id, r.channel, r.status, r.site_name, r.ship_to, r.requested_date, r.target_price, r.include_delivery, r.note, r.decline_reason, r.submitted_by, r.client_key, r.source_order_id, r.source_rfq_id, r.offered_fix, r.assignee_member_id, r.reply_due_at, r.data_class, r.version, r.created_at, r.updated_at";
   const rfq = (await qx.tx.query<Record<string, unknown>>(`select ${rfqCols}, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name, ma.name as assignee_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by left join members ma on ma.id = r.assignee_member_id where r.id = $1`, [a.rfqId]))[0];
   if (!rfq) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
   const lines = await qx.tx.query(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
-  const files = await qx.tx.query(`select id, name, mime, size, created_at from files where owner_type = 'RFQ' and owner_id = $1 and deleted_at is null order by created_at`, [a.rfqId]);
+  // 대안 사양으로 다시 온 요청이면 원래 요청에 붙인 도면도 함께 (다시 첨부하게 하지 않는다)
+  const files = await qx.tx.query(`select id, name, mime, size, created_at, owner_id <> $1 as from_source from files where owner_type = 'RFQ' and owner_id = any($2) and deleted_at is null order by created_at`, [a.rfqId, [a.rfqId, rfq.source_rfq_id].filter(Boolean)]);
   const quotes = await qx.tx.query<Record<string, unknown>>(`select q.*, m1.name as created_by_name, m2.name as approved_by_name from quotes q left join members m1 on m1.id = q.created_by left join members m2 on m2.id = q.approved_by where q.rfq_id = $1 order by q.revision desc`, [a.rfqId]);
   const latest = quotes[0];
   const qlines = latest ? await qx.tx.query(`select * from quote_lines where quote_id = $1 order by line_no`, [latest.id]) : [];
@@ -53,6 +54,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   const moves = priceOk ? ((costing?.result as QuoteResult | null | undefined)?.schedule?.impacts ?? []) : [];
   const lateFeeMove = moves.length ? feeChange(moves, await feeTerms(qx.tx, moves.map((m) => m.id))) : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
+  const links = await rfqLinks(qx.tx, a.rfqId, (rfq.source_rfq_id as string | null) ?? null);
   const events = await caseEvents(qx, rfq.case_no as string);
   const status = rfq.status as RfqStatus;
   const routing = {
@@ -64,7 +66,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
   const shipPassed = !!latest && !order && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(latest.status as string) && shipDatePassed(latest.ship_date as string | null, qx.today);
-  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, lateFee: lateFeeMove, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
+  return { ...links, routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, lateFee: lateFeeMove, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {

@@ -21,6 +21,7 @@ import { dashboard, inquiryThread } from "./ops";
 import { IMPROVE_VERDICT_TEXT } from "@/lib/engine/improvement";
 import { improveList } from "./improve";
 import { productionBoard, qualityOverview } from "./production";
+import { lineTitle } from "@/lib/engine/specFix";
 import { rfqDetail } from "./sales";
 
 const DEFECT_TYPE: Record<string, string> = { BREAKAGE: "파손", SCRATCH: "스크래치", DISTORTION: "왜곡(평활도)", DIMENSION: "치수", EDGE: "가장자리", HOLE: "타공", BUBBLE: "기포", DELAMINATION: "접합 박리", COATING: "코팅", OTHER: "기타" };
@@ -100,9 +101,13 @@ async function quoteAnalysis(qx: Qx, rfqId: string): Promise<AiResult> {
     draft = `${rfq.customer_name} 담당자님, 보내드린 ${rfq.case_no} 견적(공급가 ${won(price)} 부가세 별도, 출하 가능일 ${dayText(ship)}${latest?.valid_until ? `, 유효 ${dayText(latest.valid_until)}까지` : ""}) 검토 부탁드립니다. 조정이 필요한 부분이 있으면 말씀해 주세요.`;
     action = { label: "견적 화면", route: `/ax/quotes/${rfqId}` };
   } else if (stage === "DECLINED" || v === "BLOCKED") {
-    topTitle = stage === "DECLINED" ? "제작 불가로 회신한 요청입니다" : "제작 불가로 회신하세요";
-    draft = `${rfq.customer_name} 담당자님, 요청하신 ${rfq.case_no} 건은 현재 저희 가공 조건으로 제작이 어렵습니다. 사유: ${r.decision.reasons.filter((x) => x.level === "BLOCK").map((x) => x.text).join(" / ") || "가공 범위 초과"}. 규격 조정이 가능하시면 다시 검토하겠습니다.`;
-    action = { label: "제작 불가 회신", route: `/ax/quotes/${rfqId}` };
+    // 계산된 대안 사양이 있으면 '안 됩니다'가 아니라 '이렇게 바꾸면 됩니다'로 회신한다 (금액은 넣지 않는다)
+    const many = (r.fix?.lines.length ?? 1) > 1;
+    const fixText = r.fix?.solved ? r.fix.changes.map((c) => `- ${many ? `${lineTitle(c.lineKey)}: ` : ""}${c.text}`).join("\n") : "";
+    topTitle = stage === "DECLINED" ? "제작 불가로 회신한 요청입니다" : fixText ? "제작 불가 — 대안 사양과 함께 회신하세요" : "제작 불가로 회신하세요";
+    const whyText = r.decision.reasons.filter((x) => x.level === "BLOCK").map((x) => x.text).join(" / ") || "가공 범위 초과";
+    draft = `${rfq.customer_name} 담당자님, 요청하신 ${rfq.case_no} 건은 보내주신 사양 그대로는 제작이 어렵습니다. 이유: ${whyText}.${fixText ? `\n아래처럼 바꾸면 만들 수 있습니다.\n${fixText}\n현장에 맞는지 도면으로 확인해 주시면 바꾼 사양으로 견적을 보내드리겠습니다.` : " 규격 조정이 가능하시면 다시 검토하겠습니다."}`;
+    action = { label: fixText && stage !== "DECLINED" ? "대안과 함께 회신" : "제작 불가 회신", route: `/ax/quotes/${rfqId}` };
   } else {
     topTitle = v === "RECOMMEND" ? `${adjusted ? "조정한 견적가" : "추천가"} ${won(price)} · ${dayText(ship)} 출하로 승인·발송` : v === "CONDITIONAL" ? "조건을 확인한 뒤 승인 (대안 참고)" : "근거를 검토한 뒤 결정";
     draft = `${rfq.customer_name} 담당자님, ${rfq.case_no} 견적을 보내드립니다. 공급가 ${won(price)}(부가세 별도), 출하 가능일 ${dayText(ship)}입니다.${late ? ` 희망하신 ${dayText(r.schedule.requestedDate)}보다 늦어지는 점 양해 부탁드립니다.` : ""} 확인 후 포털에서 수락해 주시면 생산 일정에 반영합니다.`;

@@ -9,6 +9,9 @@ import { PROCESS_LABEL, type FactoryConfig, type SizeLimit } from "./config";
 import type { LineSpec, Material, Violation } from "./types";
 import { areaM2 } from "./types";
 
+/** "두께의 2배 이상" — 계산식 대신 말로 */
+const times = (f: number) => (f === 1 ? "유리 두께 이상" : `유리 두께의 ${f}배`);
+
 export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<string, Material>): Violation[] {
   const v: Violation[] = [];
   const add = (code: string, severity: "BLOCK" | "WARN", message: string, rule: string, value?: number | string, limit?: number | string) =>
@@ -50,9 +53,9 @@ export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<str
       add("THICKNESS_UNAVAILABLE", "BLOCK", `${tag}${t}mm는 이 공정(${PROCESS_LABEL[ply.process] ?? ply.process})에서 생산 가능한 두께가 아닙니다`, "공정별 생산 가능 두께", t, list.join("/"));
     const lim: SizeLimit = line.kind === "LAMINATED" ? cfg.sizeLimits.LAMINATED : cfg.sizeLimits[ply.process];
     if (short < lim.minShortMm || long < lim.minLongMm)
-      add("SIZE_MIN", "BLOCK", `${tag}최소 치수 미만 (짧은 변 ${lim.minShortMm} / 긴 변 ${lim.minLongMm}mm 이상)`, `${PROCESS_LABEL[ply.process] ?? ply.process} 최소 치수`, `${short}×${long}`, `${lim.minShortMm}×${lim.minLongMm}`);
+      add("SIZE_MIN", "BLOCK", `${tag}최소 치수보다 작습니다 — 짧은 변 ${lim.minShortMm}mm · 긴 변 ${lim.minLongMm}mm 이상이어야 합니다`, `${PROCESS_LABEL[ply.process] ?? ply.process} 최소 치수`, `${short}×${long}`, `${lim.minShortMm}×${lim.minLongMm}`);
     if (short > lim.maxShortMm || long > lim.maxLongMm)
-      add("SIZE_MAX", "BLOCK", `${tag}최대 치수 초과 (짧은 변 ${lim.maxShortMm} / 긴 변 ${lim.maxLongMm}mm 이하)`, `${line.kind === "LAMINATED" ? "접합" : (PROCESS_LABEL[ply.process] ?? ply.process)} 최대 치수(설비·원판)`, `${short}×${long}`, `${lim.maxShortMm}×${lim.maxLongMm}`);
+      add("SIZE_MAX", "BLOCK", `${tag}최대 치수보다 큽니다 — 짧은 변 ${lim.maxShortMm}mm · 긴 변 ${lim.maxLongMm}mm 이하여야 합니다`, `${line.kind === "LAMINATED" ? "접합" : (PROCESS_LABEL[ply.process] ?? ply.process)} 최대 치수(설비·원판)`, `${short}×${long}`, `${lim.maxShortMm}×${lim.maxLongMm}`);
     else if (short > lim.maxShortMm * cfg.sizeLimits.nearLimitRatio || long > lim.maxLongMm * cfg.sizeLimits.nearLimitRatio)
       add("SIZE_NEAR_LIMIT", "WARN", `${tag}설비 한계에 가까운 대형판 — 휨·왜곡 위험 검토`, "대형판 경고", `${short}×${long}`, `${Math.round(lim.maxShortMm * cfg.sizeLimits.nearLimitRatio)}×${Math.round(lim.maxLongMm * cfg.sizeLimits.nearLimitRatio)}`);
     if (ply.process !== "ANNEALED" && t <= cfg.sizeLimits.thinMaxMm && area > cfg.sizeLimits.thinLargeAreaM2)
@@ -60,16 +63,16 @@ export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<str
 
     // 구멍 (강화·배강도 판은 열처리 전에 가공해야 하며, 열처리 후 추가 가공 불가)
     const h = cfg.holes;
-    if (line.holes.length > h.maxPerPiece) add("HOLE_COUNT", "BLOCK", `${tag}구멍 수 ${line.holes.length}개 — 판당 ${h.maxPerPiece}개 이하`, "구멍 수 한계", line.holes.length, h.maxPerPiece);
+    if (line.holes.length > h.maxPerPiece) add("HOLE_COUNT", "BLOCK", `${tag}구멍 ${line.holes.length}개 — 판당 ${h.maxPerPiece}개 이하여야 합니다`, "구멍 수 한계", line.holes.length, h.maxPerPiece);
     line.holes.forEach((hole, k) => {
       const r = hole.diameterMm / 2;
       const name = `${tag}구멍 ${k + 1}`;
       if (hole.diameterMm < t * h.minDiameterFactor)
-        add("HOLE_DIAMETER", "BLOCK", `${name}: 지름 ${hole.diameterMm}mm < 두께 ${t}mm × ${h.minDiameterFactor}`, "구멍 지름 ≥ 두께", hole.diameterMm, t * h.minDiameterFactor);
+        add("HOLE_DIAMETER", "BLOCK", `${name} 지름 ${hole.diameterMm}mm — ${t * h.minDiameterFactor}mm 이상이어야 합니다 (${times(h.minDiameterFactor)})`, "구멍 지름 ≥ 두께", hole.diameterMm, t * h.minDiameterFactor);
       const edge = Math.min(hole.xMm - r, hole.yMm - r, line.widthMm - hole.xMm - r, line.heightMm - hole.yMm - r);
-      if (edge < 0) add("HOLE_OUTSIDE", "BLOCK", `${name}: 구멍이 판 밖으로 벗어남`, "주문정보 검증", `(${hole.xMm},${hole.yMm})`);
+      if (edge < 0) add("HOLE_OUTSIDE", "BLOCK", `${name} 위치가 판 밖입니다`, "주문정보 검증", `(${hole.xMm},${hole.yMm})`);
       else if (ply.process !== "ANNEALED" && edge < t * h.minEdgeFactor)
-        add("HOLE_EDGE", "BLOCK", `${name}: 판 모서리까지 ${Math.round(edge)}mm < 두께 × ${h.minEdgeFactor} (${t * h.minEdgeFactor}mm)`, "구멍-모서리 거리", Math.round(edge), t * h.minEdgeFactor);
+        add("HOLE_EDGE", "BLOCK", `${name}에서 판 모서리까지 ${Math.round(edge)}mm — ${t * h.minEdgeFactor}mm 이상 떨어져야 합니다 (${times(h.minEdgeFactor)})`, "구멍-모서리 거리", Math.round(edge), t * h.minEdgeFactor);
       const corners = [
         [0, 0],
         [line.widthMm, 0],
@@ -83,7 +86,7 @@ export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<str
         const o = line.holes[j];
         const gap = Math.hypot(hole.xMm - o.xMm, hole.yMm - o.yMm) - r - o.diameterMm / 2;
         if (gap < t * h.minSpacingFactor)
-          add("HOLE_SPACING", "BLOCK", `${tag}구멍 ${k + 1}·${j + 1} 사이 ${Math.max(0, Math.round(gap))}mm < 두께 × ${h.minSpacingFactor}`, "구멍 간격", Math.max(0, Math.round(gap)), t * h.minSpacingFactor);
+          add("HOLE_SPACING", "BLOCK", `${tag}구멍 ${k + 1}·${j + 1} 사이 ${Math.max(0, Math.round(gap))}mm — ${t * h.minSpacingFactor}mm 이상 떨어져야 합니다 (${times(h.minSpacingFactor)})`, "구멍 간격", Math.max(0, Math.round(gap)), t * h.minSpacingFactor);
       }
     });
     if (ply.process === "HS" && (line.holes.length || line.cutouts))
@@ -92,9 +95,9 @@ export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<str
 
   // ── 판 전체 ──
   if (ratio > cfg.sizeLimits.maxAspectRatio)
-    add("ASPECT_MAX", "BLOCK", `가로세로 비 ${ratio.toFixed(1)} > ${cfg.sizeLimits.maxAspectRatio} — 열처리 휨 위험`, "가로세로 비 한계", ratio.toFixed(1), cfg.sizeLimits.maxAspectRatio);
+    add("ASPECT_MAX", "BLOCK", `긴 변이 짧은 변의 ${ratio.toFixed(1)}배 — ${cfg.sizeLimits.maxAspectRatio}배 이하여야 합니다 (열처리할 때 휨)`, "가로세로 비 한계", ratio.toFixed(1), cfg.sizeLimits.maxAspectRatio);
   else if (ratio > cfg.sizeLimits.warnAspectRatio)
-    add("ASPECT_WARN", "WARN", `가로세로 비 ${ratio.toFixed(1)} — 휨 검토`, "가로세로 비 경고", ratio.toFixed(1), cfg.sizeLimits.warnAspectRatio);
+    add("ASPECT_WARN", "WARN", `긴 변이 짧은 변의 ${ratio.toFixed(1)}배 — 휨 검토`, "가로세로 비 경고", ratio.toFixed(1), cfg.sizeLimits.warnAspectRatio);
   if (line.kind === "LAMINATED") {
     const ts = line.plies.map((p) => materials.get(p.materialId)?.thicknessMm ?? 0);
     if (Math.max(...ts) - Math.min(...ts) > 4) add("LAM_THICKNESS_MIX", "WARN", "접합 판 두께 차이가 큼 — 접합 품질 검토", "접합 구성 경고", ts.join("+"));

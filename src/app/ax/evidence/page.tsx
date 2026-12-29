@@ -216,7 +216,7 @@ function Evidence() {
             )}
             {tab === "basis" && <AiUsage ai={d.ai} demo={d.sampleClass === "DEMO"} />}
             {tab === "setup" && (
-            <div className="grid gap-5 @4xl/main:grid-cols-2">
+            <div className="grid gap-5 @3xl/main:grid-cols-2">
               <Section
                 title="도입 전 기준값"
                 sub="현장 기록으로 측정한 값만 입력 — 측정 방법·출처·기간·표본을 함께 남깁니다"

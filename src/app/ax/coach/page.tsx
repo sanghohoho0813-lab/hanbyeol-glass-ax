@@ -73,7 +73,7 @@ export default function CoachPage() {
               d.missions.length === 0 ? (
                 <Empty title="오늘 추천할 일이 없습니다." sub="급한 견적·계획·재작업·청구가 없으면 미션이 만들어지지 않습니다." />
               ) : (
-                <ul className="grid gap-3 @4xl/main:grid-cols-3">
+                <ul className="grid gap-3 @3xl/main:grid-cols-3">
                   {d.missions.map((m, i) => (
                     <li key={m.id} className={cx("rise flex flex-col rounded-2xl border p-4", `rise-${i + 1}`, m.status === "VERIFIED" ? "border-ok/30 bg-ok-soft/50" : m.status === "ADOPTED" ? "border-active/40 bg-active-soft/40" : "border-line bg-surface-2")} data-testid="mission">
                       <div className="flex items-start justify-between gap-2">

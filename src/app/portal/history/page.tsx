@@ -41,6 +41,8 @@ interface Rfq {
   label: string;
   site_name: string;
   created_at: string;
+  /** 제작 불가 회신에 대안 사양이 함께 왔고 아직 다시 요청하지 않음 */
+  offered: boolean;
   lines: number;
   pieces: number;
   q_status: string | null;
@@ -133,7 +135,7 @@ function HistoryBody({ d, tab, setTab, limit, more, busy }: { d: H; tab: Tab; se
 
 function RfqRow({ r, today }: { r: Rfq; today: string }) {
   const left = r.toDecide && !r.shipPassed ? validLeftLabel(r.q_valid, today) : null;
-  const tone = r.toDecide ? (r.shipPassed ? "warn" : "theme") : r.status === "DECLINED" ? "bad" : r.open ? "info" : "neutral";
+  const tone = r.toDecide ? (r.shipPassed ? "warn" : "theme") : r.status === "DECLINED" ? (r.offered ? "theme" : "bad") : r.open ? "info" : "neutral";
   return (
     <li>
       <PortalLink href={`/portal/rfq/${r.id}`} className={`hov hov-lift press block rounded-[var(--radius-card)] border bg-surface p-4 ${r.toDecide ? "border-2 border-[var(--t-active)]/40" : "border-line"}`} testid="history-rfq">
