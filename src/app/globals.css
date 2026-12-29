@@ -393,6 +393,24 @@ html[data-motion="reduce"] *::after {
   .tbl-cards[data-cols="3"] tr {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  /* 숫자만 나란히 놓는 표: 한 줄에 다섯 칸 (재고·예약·주문 몫·여유·들어올 것) */
+  .tbl-cards[data-cols="5"] tr {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    column-gap: 0.5rem;
+  }
+  .tbl-cards[data-cols="5"] td[data-c="title"] {
+    grid-column: span 3;
+  }
+  .tbl-cards[data-cols="5"] td[data-c="tag"] {
+    grid-column: span 2;
+  }
+  .tbl-cards[data-cols="5"] td.num {
+    font-size: 0.84rem;
+  }
+  .tbl-cards[data-cols="5"] td[data-label]::before {
+    font-size: 0.68rem;
+    white-space: nowrap;
+  }
   .tbl-cards tr:last-child {
     border-bottom: 0;
   }

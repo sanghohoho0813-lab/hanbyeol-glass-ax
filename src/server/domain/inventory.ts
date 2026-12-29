@@ -25,7 +25,7 @@ export async function skuBalance(tx: Tx, skuId: string): Promise<{ onHand: numbe
 
 async function assertBalance(tx: Tx, skuId: string) {
   const b = await skuBalance(tx, skuId);
-  if (b.onHand < 0 || b.reserved < 0 || b.available < 0) throw new AppError("STATE", `원판 재고가 맞지 않게 됩니다 (${skuId}: 보유 ${b.onHand} · 예약 ${b.reserved}). 재고를 먼저 확인해주세요.`, { skuId, ...b });
+  if (b.onHand < 0 || b.reserved < 0 || b.available < 0) throw new AppError("STATE", `원판 재고가 맞지 않게 됩니다 (보유 ${b.onHand}장 · 계획이 잡은 것 ${b.reserved}장). 재고를 먼저 확인해주세요.`, { skuId, ...b });
 }
 
 interface MoveOpts {
@@ -130,8 +130,10 @@ export const receiveLot = command({
     const dup = await cx.tx.query(`select id from sheet_lots where lot_no = $1 and cancelled_at is null`, [a.lotNo]);
     if (dup.length) throw new AppError("DUPLICATE", "같은 LOT 번호가 이미 입고되었습니다.");
     const id = newId("lot");
+    // 발주에 적은 공급사를 다시 묻지 않는다
+    const supplier = a.supplier || (a.purchaseId ? ((await cx.tx.query<{ supplier: string }>(`select supplier from sheet_orders where id = $1`, [a.purchaseId]))[0]?.supplier ?? "") : "");
     // 단가 출처: 대표가 넣은 실제 단가(ENTERED) / 원판 규격의 기준 단가(SKU_DEFAULT — 규격 단가가 확인 전이면 실적 원가로 쓰지 않음)
-    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier: a.supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, price_source: a.unitCost === undefined ? "SKU_DEFAULT" : "ENTERED", data_class: cx.dataClass, sheet_order_id: a.purchaseId ?? null, created_by: cx.actor.memberId, created_at: cx.now });
+    await insertRow(cx.tx, "sheet_lots", { id, company_id: cx.actor.companyId, sku_id: a.skuId, lot_no: a.lotNo, supplier, received_on: a.receivedOn, qty_received: a.qty, unit_cost: unitCost, price_source: a.unitCost === undefined ? "SKU_DEFAULT" : "ENTERED", data_class: cx.dataClass, sheet_order_id: a.purchaseId ?? null, created_by: cx.actor.memberId, created_at: cx.now });
     const purchase = a.purchaseId ? await applyReceipt(cx, a.purchaseId, a.skuId, a.qty, a.over) : null;
     await addMove(cx, { skuId: a.skuId, kind: "RECEIPT", dOnHand: a.qty, dReserved: 0, refType: "lot", refId: id, lotId: id });
     await cx.audit("sheet_lot", id, null, { ...a, unitCost: a.unitCost === undefined ? "기준 단가" : a.unitCost });

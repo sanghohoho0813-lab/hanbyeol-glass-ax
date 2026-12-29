@@ -165,7 +165,7 @@ function Evidence() {
               ))}
             </div>
 
-            <Section title="KPI 계약" sub="대시보드·리포트·AX 코치가 같은 정의를 씁니다">
+            <Section title="지표 정의" sub="대시보드·리포트·AX 코치가 같은 정의를 씁니다">
               <div className="-mx-5 overflow-x-auto border-t border-line">
                 <table className="tbl tbl-cards min-w-[960px]">
                   <thead>

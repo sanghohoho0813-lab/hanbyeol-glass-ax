@@ -162,7 +162,7 @@ describe("견적·수주 판단 엔진", () => {
 
   it("통합 생산의 출하일은 대상 주문의 원판이 들어오는 날까지 기다린다", () => {
     const cand = { orderId: "o1", caseNo: "HB-2611-0001", label: "가상 거래처 A", promisedDate: "2026-12-10", lines: [line({ key: "C1", widthMm: 700, heightMm: 500, qty: 14 })] };
-    const work = (release?: string) => [{ id: "o1", caseNo: "HB-2611-0001", label: "가상", due: "2026-12-10", priority: 5, release, stages: [{ stage: "CUT" as const, sec: 600 }] }];
+    const work = (release?: string) => [{ id: "o1", caseNo: "HB-2611-0001", label: "가상", due: "2026-12-10", priority: 5, release: release ?? TODAY, stages: [{ stage: "CUT" as const, sec: 600 }] }];
     const run = (release?: string) => runQuoteEngine(input([line({ widthMm: 1500, heightMm: 1100, qty: 7 })], { requestedDate: "2026-12-11" }), ctx({ mergeCandidates: [cand], openWork: work(release) }));
     expect(run().merge.mergedShipDate! < "2026-12-09").toBe(true);
     expect(run("2026-12-09").merge.mergedShipDate! > "2026-12-09").toBe(true);

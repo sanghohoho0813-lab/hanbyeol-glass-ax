@@ -185,7 +185,8 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
 
             {/* 목차는 긴 화면 전체(data-nav-scope)의 직계 자식이어야 상단에 붙어 있다 (sticky) */}
             <SectionNav className="mt-3" />
-            <div className="mt-3 grid gap-5 @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
+            {/* 넓은 화면: 왼쪽 = 만드는 일 + 이력, 오른쪽 = 금액·첨부·출하. 이력은 길어지므로 왼쪽 빈자리에 (DOM 순서는 휴대폰과 같게 맨 끝) */}
+            <div className="mt-3 grid gap-5 @3xl/main:grid-cols-[minmax(0,1fr)_300px] @3xl/main:grid-rows-[auto_1fr] @5xl/main:grid-cols-[minmax(0,1fr)_340px]">
               <div className="@container min-w-0 space-y-5">
                 <Section
                   primary
@@ -309,7 +310,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                 {d.canCost && d.closeout && <CloseoutCard c={d.closeout} orderId={o.id} />}
               </div>
 
-              <div className="min-w-0 space-y-5">
+              <div className="min-w-0 space-y-5 @3xl/main:row-span-2">
                 {d.canPrice && (
                   <Section primary title="금액">
                     <KV
@@ -384,6 +385,8 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     </ul>
                   )}
                 </Section>
+              </div>
+              <div className="min-w-0">
                 <Disclose label="사건 기록 보기" hint="같은 사건번호의 요청 → 견적 → 생산 → 출하 기록" testid="order-timeline">
                   <CaseTimeline events={d.events} />
                 </Disclose>

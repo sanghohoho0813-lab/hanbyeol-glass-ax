@@ -1,5 +1,6 @@
 "use client";
 /** 화면 공통 조합 부품: 조회 상태 처리 · 상태 배지 · 금액 · 간단 차트 · KPI 카드 · 사건 타임라인 */
+import { periodText } from "@/lib/shared/dateText";
 import Link from "next/link";
 import { useId, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
@@ -132,7 +133,7 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
             <p className="text-ink-3">원가 기반 지표 — 값과 도입 전 기준값은 대표 화면에서 확인</p>
           ) : k.baseline ? (
             <p className="text-ink-2">
-              도입 전 기준값 {fmt(k.baseline.value)} <span className="text-ink-3">({k.baseline.period} · {k.baseline.sampleN}건{k.baseline.dataClass !== "LIVE" ? " · 데모 기준값 — 비교에 쓰지 않음" : ""})</span>
+              도입 전 기준값 {fmt(k.baseline.value)} <span className="text-ink-3">({periodText(k.baseline.period)} · {k.baseline.sampleN}건{k.baseline.dataClass !== "LIVE" ? " · 데모 기준값 — 비교에 쓰지 않음" : ""})</span>
             </p>
           ) : (
             <p className="text-ink-3">도입 전 기준값이 없음 → 개선율 표시 안 함</p>

@@ -1,6 +1,6 @@
 /** 원판 소요·발주: 모자란 원판 안내 → 발주 기록 → 예정일 변경 → 입고 → 주문의 출하 예상이 따라간다 · 휴대폰 같은 경로 · 거래처 차단 */
 import { devices, expect, test, type Page } from "@playwright/test";
-import { api, loginAs, noHorizontalOverflow, prefs } from "./helpers";
+import { api, cmd, loginAs, noHorizontalOverflow, prefs } from "./helpers";
 
 const SKU = "CL6-3660x2440";
 type Needs = {
@@ -104,6 +104,43 @@ test("휴대폰: 같은 탭에서 발주 기록·예정일 변경·취소까지 
   await expect(row).toHaveCount(0, { timeout: 20_000 });
   await noHorizontalOverflow(page);
   await ctx.close();
+});
+
+test("원판 재고 화면의 입고: 기다리는 발주와 잇고, 잘못 적은 입고는 취소하면 발주가 되살아난다", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "production");
+  const n = await needs(page);
+  const made = await cmd<{ purchaseId: string }>(page, "purchase.order", { skuId: "CL12-3660x2440", qty: 3, expectedOn: n.arrivalIfToday, supplier: "입고 취소 시험" });
+  expect(made.status, JSON.stringify(made.body)).toBe(200);
+  const stock = async () => (await needs(page)).skus.find((s) => s.skuId === "CL12-3660x2440")!;
+  const before = await stock();
+  expect(before.incoming).toBe(3);
+
+  await page.goto("/ax/optimize");
+  await page.getByRole("tab", { name: /원판 재고/ }).click();
+  await page.getByTestId("stock-receive").click();
+  const dlg = page.getByRole("dialog");
+  // 발주를 고르기 전에는 규격·공급사를 묻지 않는다 (발주에 이미 있다)
+  await expect(dlg.getByLabel(/원판 규격/)).toHaveCount(0);
+  await dlg.getByLabel(/어느 발주/).selectOption(made.body.result.purchaseId);
+  await expect(dlg.getByLabel(/원판 규격/)).toHaveCount(0);
+  await dlg.getByLabel(/LOT/).fill("E2E-UNDO-1");
+  await dlg.getByLabel(/수량/).fill("4");
+  await expect(dlg.getByText("발주보다 많이 들어왔습니다")).toBeVisible();
+  await dlg.getByLabel(/수량/).fill("3");
+  await expect(dlg.getByText("발주보다 많이 들어왔습니다")).toHaveCount(0);
+  await dlg.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(dlg).toBeHidden({ timeout: 20_000 });
+  expect(await stock()).toMatchObject({ onHand: before.onHand + 3, incoming: 0 });
+
+  const row = page.getByRole("row").filter({ hasText: "E2E-UNDO-1" });
+  await expect(row).toContainText("입고 취소 시험");
+  await row.getByTestId("receipt-cancel").click();
+  await page.getByRole("dialog").getByRole("textbox").fill("다른 규격을 잘못 적음");
+  await page.getByTestId("receipt-cancel-ok").click();
+  await expect(page.getByRole("dialog")).toBeHidden({ timeout: 20_000 });
+  expect(await stock()).toMatchObject({ onHand: before.onHand, incoming: 3 });
+  await cmd(page, "purchase.cancel", { purchaseId: made.body.result.purchaseId, reason: "시험 정리" });
 });
 
 test("거래처 계정은 원판 소요·발주를 조회할 수 없다", async ({ page, context }) => {

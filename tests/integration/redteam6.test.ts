@@ -189,11 +189,12 @@ describe("입고 기록 — 두 번 세지 않고, 잘못 적으면 되돌린다
   });
 
   it("입고 취소: 재고·발주·출하 예정일이 입고 전으로 돌아가고, 기록은 남고, 같은 LOT 번호로 다시 적을 수 있다", async () => {
-    const p = await c<{ purchaseId: string }>("office", "purchase.order", { skuId: SKU, qty: 3, expectedOn: "2026-12-03" });
+    const p = await c<{ purchaseId: string }>("office", "purchase.order", { skuId: SKU, qty: 3, expectedOn: "2026-12-03", supplier: "시험 공급사" });
     const before = skuOf(await needs());
     const lot = `R6-UNDO-${++seq}`;
     const a = await recv({ lotNo: lot, qty: 3, purchaseId: p.purchaseId });
     expect((await needs()).purchases.some((x) => x.id === p.purchaseId)).toBe(false);
+    expect((await rows<{ supplier: string }>(`select supplier from sheet_lots where id = $1`, [a.lotId]))[0].supplier).toBe("시험 공급사"); // 발주에 적은 공급사를 다시 묻지 않는다
     await expect(c("custA", "inventory.cancelReceipt", { lotId: a.lotId, reason: "권한 시험" })).rejects.toThrow(/권한/);
     await c("production", "inventory.cancelReceipt", { lotId: a.lotId, reason: "수량 오타" });
     expect(skuOf(await needs())).toMatchObject({ onHand: before.onHand, incoming: before.incoming });
@@ -255,7 +256,7 @@ describe("추천을 따랐는지 — 원판 발주도 '실행함'으로 잡는�
     const o = await order({ qty: 2, due: "2026-12-01", widthMm: 1860 });
     const { missionCandidates } = await import("@/server/domain/evidence");
     const m = (await ctx.asSystem((tx) => missionCandidates(tx, "production", TODAY, ids.members.production.id, NOW))).find((x) => x.kind === "LATE_RISK" && x.targetId === o)!;
-    expect(m.reason).toMatch(/12월 1일 \(화\).*장 발주 필요/);
+    expect(m.reason).toMatch(/12월\s1일\s\(화\).*장 발주 필요/);
     expect(m.route).toBe("/ax/optimize?tab=needs");
     await rows(
       `insert into coach_missions (id, company_id, member_id, day, kind, target_type, target_id, case_no, title, reason, expected_effect, route, verify_event, status, data_class, shown_at) values ('msn_r6late1',$1,$2,$3,$4,$5,$6,$7,'t','t','t',$8,$9,'SHOWN','DEMO',$10)`,

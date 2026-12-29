@@ -209,7 +209,7 @@ export default function TodayPage() {
               </Section>
             </div>
 
-            <div className="grid gap-5 @4xl/main:grid-cols-3">
+            <div className="grid gap-5 @3xl/main:grid-cols-3">
               <Section title="공정 부하 (앞으로 7일)" sub="저장된 생산 일정 기준 · 강화로 하루 가용시간 대비">
                 <HBars
                   items={d.loadNext.map((l) => ({ label: STAGE_LABEL[l.stage] ?? l.stage, value: Math.round(l.sec / 3600), sub: l.stage === "TEMPER" ? `/ 하루 ${Math.round(d.furnaceCapacitySecPerDay / 3600)}시간` : undefined }))}
@@ -238,7 +238,7 @@ export default function TodayPage() {
             </div>
 
             {priceOk && (
-              <div className="grid gap-5 @4xl/main:grid-cols-[1.2fr_1fr]">
+              <div className="grid gap-5 @3xl/main:grid-cols-[1.2fr_1fr]">
                 <Section title="월별 출하 매출" sub="출하 기준 공급가 합계 (청구·입금과 별도)">
                   <VBars items={[...d.revenue].reverse().map((r) => ({ label: r.month.slice(2), value: r.revenue }))} format={(v) => man(v)} />
                 </Section>
@@ -285,10 +285,10 @@ export default function TodayPage() {
                   <p className="text-[0.78rem] text-ink-3">정의·표본·제외 기준은 실증·성과 화면에 있습니다. {d.sampleClass === "DEMO" && "이 배포의 수치는 데모 데이터입니다."}</p>
                 </div>
                 <Link href="/ax/evidence" className="hov text-[0.8rem] font-semibold text-tink hover:underline">
-                  KPI 계약 보기
+                  지표 정의 보기
                 </Link>
               </div>
-              <div className="grid gap-3 @2xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+              <div className="grid gap-3 @2xl/main:grid-cols-2 @4xl/main:grid-cols-4">
                 {d.kpis.map((k) => (
                   <KpiCard key={k.key} k={k} />
                 ))}

@@ -7,5 +7,8 @@ export function dayText(v: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? "");
   if (!m) return "미정";
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return `${Number(m[2])}월 ${Number(m[3])}일 (${DOW[d.getUTCDay()]})`;
+  // 날짜 안의 칸은 줄바꿈되지 않는 칸 — "1월 / 4일 (월)"처럼 두 줄로 갈라지지 않게
+  return `${Number(m[2])}월\u00a0${Number(m[3])}일\u00a0(${DOW[d.getUTCDay()]})`;
 }
+/** 기간 문구 속 날짜 — "2026-09-01~2026-10-01" → "2026.9.1~2026.10.1" (연도가 필요한 기준값·기간 표시용) */
+export const periodText = (s: string) => s.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_x, y: string, m: string, d: string) => `${y}.${Number(m)}.${Number(d)}`);

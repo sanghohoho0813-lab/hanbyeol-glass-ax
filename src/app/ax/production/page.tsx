@@ -248,15 +248,20 @@ function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
 }
 
 function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
-  const waiting = d.loads.filter((l) => l.status === "PLANNED");
-  const ready = waiting.filter((l) => l.plan_status === "CUT");
+  const [all, setAll] = useState(false);
+  // 지금 할 수 있는 것(재단이 끝난 로드)부터 — 나머지는 접어 두고 몇 회인지 알려준다
+  const planned = d.loads.filter((l) => l.status === "PLANNED");
+  const ready = planned.filter((l) => l.plan_status === "CUT");
+  const waiting = [...ready, ...planned.filter((l) => l.plan_status !== "CUT")];
+  const FIRST = Math.max(6, Math.min(ready.length, 10));
+  const rest = waiting.length - FIRST;
   return (
     <Section primary title="강화로 대기" sub={`재단이 끝난 로드 ${ready.length}회 · 재단 전 예약 ${waiting.length - ready.length}회`} tour="furnace-queue">
       {waiting.length === 0 ? (
         <Empty title="대기 중인 강화로 작업이 없습니다." />
       ) : (
         <ul className="space-y-2">
-          {waiting.slice(0, 12).map((l) => (
+          {(all ? waiting : waiting.slice(0, FIRST)).map((l) => (
             <li key={l.id} className={cx("flex items-center justify-between gap-3 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-dashed border-line-strong bg-surface-2")}>
               <div className="min-w-0 flex-1 text-[0.82rem]">
                 <p className="font-semibold">
@@ -278,7 +283,11 @@ function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
           ))}
         </ul>
       )}
-      {waiting.length > 12 && <p className="mt-2 text-[0.76rem] text-ink-3">외 {waiting.length - 12}회</p>}
+      {rest > 0 && (
+        <Button size="sm" variant="ghost" className="mt-2 w-full" onClick={() => setAll(!all)} aria-expanded={all} data-testid="furnace-more">
+          {all ? "접기" : `나머지 ${rest}회 보기`}
+        </Button>
+      )}
     </Section>
   );
 }
@@ -359,7 +368,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                   <td className="num" data-label="예상 출하">
                     <span className={cx("whitespace-nowrap", o.late && "font-bold text-bad")}>{o.forecast_ship ? day(o.forecast_ship) : o.no_sheet > 0 ? "계산 불가" : "보류 중"}</span>
                     {o.late && o.late_days > 0 && <span className="block whitespace-nowrap text-[0.74rem] font-bold text-bad">{o.late_days}일 늦음</span>}
-                    {(o.material_on || o.no_sheet > 0) && <span className="mt-0.5 block"><SheetWait on={o.material_on} toOrder={o.sheets_to_order} noSheet={o.no_sheet} /></span>}
+                    {(o.material_on || o.no_sheet > 0) && <span className="mt-0.5 block whitespace-nowrap"><SheetWait compact on={o.material_on} toOrder={o.sheets_to_order} noSheet={o.no_sheet} /></span>}
                     {o.planned_ship_date !== o.forecast_ship && o.forecast_ship && <span className="block whitespace-nowrap text-[0.72rem] text-ink-3">{o.planned_ship_date ? `계획 ${day(o.planned_ship_date)}` : "계획 전"}</span>}
                   </td>
                   <td className="num text-right" data-label="우선순위">{o.priority}</td>

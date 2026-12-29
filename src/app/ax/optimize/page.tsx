@@ -252,11 +252,15 @@ function Sheets({ d }: { d: Inv }) {
   const isCeo = me?.role === "ceo";
   const glass = useGlass();
   const mat = useMemo(() => new Map(d.materials.map((m) => [m.id, m.name])), [d.materials]);
+  // 재고가 없는 규격은 접어 둔다 — 없다고 다 문제는 아니다 (모자란 것은 '원판 소요·발주'가 주문 기준으로 알려준다)
+  const [all, setAll] = useState(false);
+  const empty = d.skus.filter((s) => s.onHand === 0 && s.reserved === 0);
+  const shown = all ? d.skus : d.skus.filter((s) => !empty.includes(s));
   return (
     <div className="space-y-5">
       <Section
         title="원판 규격별 재고"
-        sub="재고 = 입고 − 소비 ± 조정 (원장에서 계산) · 가용 = 재고 − 생산계획 예약"
+        sub="재고 = 입고 − 소비 ± 조정 (원장에서 계산) · 가용 = 재고 − 생산계획 예약 · 주문에 모자란 장수는 '원판 소요·발주'에서 봅니다"
         right={
           canEdit && (
             <CmdForm
@@ -274,9 +278,9 @@ function Sheets({ d }: { d: Inv }) {
                 ...(d.purchases.length
                   ? [{ k: "purchaseId", label: "어느 발주의 원판인가요?", type: "select" as const, options: [["", "골라주세요"], ...d.purchases.map((p): [string, string] => [p.id, `${glass.sku(p.sku_id)} · ${p.left}장 · ${day(p.expected_on)} 예정`]), ["NONE", "발주와 무관한 입고"]] as [string, string][] }]
                   : []),
-                { k: "skuId", label: "원판 규격", show: (v) => !d.purchases.some((p) => p.id === v.purchaseId), type: "select", options: d.skus.map((s) => [s.id, `${mat.get(s.materialId) ?? s.materialId} ${s.widthMm}×${s.heightMm}`]) },
+                { k: "skuId", label: "원판 규격", show: (v) => !d.purchases.length || v.purchaseId === "NONE", type: "select", options: d.skus.map((s) => [s.id, `${mat.get(s.materialId) ?? s.materialId} ${s.widthMm}×${s.heightMm}`]) },
                 { k: "lotNo", label: "LOT 번호", type: "text" },
-                { k: "supplier", label: "공급사", type: "text", optional: true },
+                { k: "supplier", label: "공급사", type: "text", optional: true, show: (v) => !d.purchases.length || v.purchaseId === "NONE" },
                 { k: "receivedOn", label: "입고일", type: "date", today: true },
                 { k: "qty", label: "수량(장)", type: "number" },
                 { k: "over", label: "발주보다 많이 들어왔습니다", type: "toggle", show: (v) => d.purchases.some((p) => p.id === v.purchaseId && Number(v.qty) > p.left) },
@@ -302,7 +306,7 @@ function Sheets({ d }: { d: Inv }) {
               </tr>
             </thead>
             <tbody>
-              {d.skus.map((s) => (
+              {shown.map((s) => (
                 <tr key={s.id} className="hov-row">
                   <td className="font-semibold" data-c="title">{mat.get(s.materialId) ?? s.materialId}</td>
                   <td className="num" data-c="tag">
@@ -310,7 +314,7 @@ function Sheets({ d }: { d: Inv }) {
                   </td>
                   <td className="num text-right" data-label="재고">{s.onHand}</td>
                   <td className="num text-right text-ink-3" data-label="예약">{s.reserved}</td>
-                  <td className={cx("num text-right font-bold", s.available <= 0 ? "text-bad" : s.available < 5 ? "text-warn" : "")} data-label="가용">{s.available}</td>
+                  <td className={cx("num text-right font-bold", s.available <= 0 && "text-ink-3")} data-label="가용">{s.available}</td>
                   {isCeo && <td className="num text-right" data-label="기준 단가">{won(s.unitCost)}</td>}
                   <td className="text-right" data-c="act">
                     {(me?.role === "ceo" || me?.role === "production") && (
@@ -328,6 +332,11 @@ function Sheets({ d }: { d: Inv }) {
             </tbody>
           </table>
         </div>
+        {empty.length > 0 && (
+          <Button size="sm" variant="ghost" className="mt-2 w-full" onClick={() => setAll(!all)} aria-expanded={all} data-testid="stock-empty-toggle">
+            {all ? "재고 없는 규격 접기" : `재고 없는 규격 ${empty.length}종 보기`}
+          </Button>
+        )}
       </Section>
       <Section title="입고 LOT" sub={isCeo ? "재단 시 먼저 들어온 LOT부터 소비(FIFO) — 실제 원가 정산에 LOT 단가 사용" : "재단 시 먼저 들어온 LOT부터 소비(FIFO) · 단가는 대표 전용"}>
         <div className="-mx-5 overflow-x-auto border-t border-line">

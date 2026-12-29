@@ -270,7 +270,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
 
       <Section title="규격별 여유" sub="여유 = 재고 − 생산계획 예약 − 아직 계획 전인 확정 주문 몫. 새 견적은 이 여유 장수로 부족을 판단합니다." testid="needs-free">
         <div className="-mx-5 overflow-x-auto border-t border-line">
-          <table className="tbl tbl-cards min-w-[640px]" data-cols="3">
+          <table className="tbl tbl-cards min-w-[640px]" data-cols="5">
             <thead>
               <tr>
                 <th>재질</th>
@@ -290,7 +290,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
                   <td className="num text-right" data-label="재고">{s.onHand}</td>
                   <td className="num text-right text-ink-3" data-label="예약">{s.reserved}</td>
                   <td className="num text-right text-ink-3" data-label="주문 몫">{s.fromStock}</td>
-                  <td className={cx("num text-right font-bold", s.toOrder > 0 ? "text-bad" : "")} data-label="여유">{s.toOrder > 0 ? `${s.toOrder}장 부족` : s.available - s.fromStock}</td>
+                  <td className={cx("num text-right font-bold", s.toOrder > 0 ? "text-bad" : "")} data-label={s.toOrder > 0 ? "부족" : "여유"}>{s.toOrder > 0 ? <>{s.toOrder}장<span className="hidden @2xl/main:inline"> 부족</span></> : s.available - s.fromStock}</td>
                   <td className="num text-right" data-label="들어올 것">{s.incoming || "—"}</td>
                 </tr>
               ))}
