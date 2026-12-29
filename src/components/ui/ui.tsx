@@ -15,7 +15,7 @@ const VAR: Record<Variant, string> = {
   danger: "bg-bad text-white hover:brightness-110",
   soft: "bg-active-soft text-tink hover:brightness-[0.97]",
 };
-const SIZE = { sm: "h-9 px-3 text-[0.82rem] rounded-xl gap-1.5", md: "h-11 px-4 text-[0.9rem] rounded-xl gap-2", lg: "h-13 px-6 text-[1rem] rounded-2xl gap-2" };
+const SIZE = { sm: "min-h-[44px] px-3 text-[0.82rem] rounded-xl gap-1.5", md: "h-11 px-4 text-[0.9rem] rounded-xl gap-2", lg: "h-13 px-6 text-[1rem] rounded-2xl gap-2" };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: keyof typeof SIZE; busy?: boolean; icon?: ReactNode }>(function Button({ variant = "primary", size = "md", busy, icon, className, children, disabled, ...rest }, ref) {
   return (

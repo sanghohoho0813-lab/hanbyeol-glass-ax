@@ -74,7 +74,7 @@ const WORDS: Record<string, string> = {
   "/ax/quotes": "주문 수주 발주 rfq",
   "/ax/production": "작업지시 재단 강화로 일정",
   "/ax/quality": "검사 불량 파손 재제작",
-  "/ax/optimize": "네스팅 재단 배치 수율 재고",
+  "/ax/optimize": "네스팅 재단 배치 수율 재고 원판 발주 소요 부족 입고",
   "/ax/profit": "마진 이익 정산",
   "/ax/coach": "추천 ai 할 일",
   "/ax/evidence": "kpi 지표 성과",

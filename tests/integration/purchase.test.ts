@@ -146,9 +146,10 @@ describe("새 견적", () => {
     expect(n.available).toBe(n.fromStock);
     expect(n.available).toBeGreaterThan(0);
     const cid = ids.members.custA.customerId!;
-    const line = { kind: "TEMPERED", plies: [{ materialId: "CL6", process: "TEMPER" }], widthMm: 1500, heightMm: 2200, qty: 2, edge: "GROUND" };
+    const line = { kind: "TEMPERED", plies: [{ materialId: "CL6", process: "TEMPER" }], widthMm: 1500, heightMm: 2200, qty: 2, edge: "SEAMED" };
     const quote = async () => {
       const r = await c<{ rfqId: string }>("office", "rfq.submit", { customerId: cid, channel: "PHONE", clientKey: `pu-quote-${++seq}`, lines: [line] });
+      await c("office", "quote.compute", { rfqId: r.rfqId, expectedVersion: (await rows<{ version: number }>(`select version from rfqs where id = $1`, [r.rfqId]))[0].version });
       const x = (await rows<{ result: { schedule: { shortage: { short: number; available: number; fromIncoming: number; label: string }[]; releaseDate: string }; decision: { reasons: { code: string; text: string }[] } } }>(`select qc.result from quote_costings qc join quotes q on q.id = qc.quote_id where q.rfq_id = $1`, [r.rfqId]))[0];
       return x.result;
     };

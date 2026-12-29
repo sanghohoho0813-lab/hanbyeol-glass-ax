@@ -88,7 +88,7 @@ export default function CoachPage() {
                       {m.status === "EXPIRED" && <p className="mt-1 text-[0.74rem] text-ink-3">{m.dismissed_reason}</p>}
                       <div className="mt-auto flex flex-wrap gap-2 pt-3">
                         {["SHOWN", "ADOPTED"].includes(m.status) && (
-                          <Link href={m.route} onClick={() => m.status === "SHOWN" && void runCommand("coach.adopt", { missionId: m.id }).catch(() => {})} className="hov press inline-flex h-9 items-center gap-1 rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white" data-testid="mission-go">
+                          <Link href={m.route} onClick={() => m.status === "SHOWN" && void runCommand("coach.adopt", { missionId: m.id }).catch(() => {})} className="hov press inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white" data-testid="mission-go">
                             처리하러 가기 <ArrowRight size={15} />
                           </Link>
                         )}

@@ -2,7 +2,7 @@
 /** 원판 소요·발주 — 확정 주문 전체에서 모자란 원판, 들어올 원판, 원판을 기다리는 주문 (내부 화면 · 단가 없음) */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { CalendarClock, PackageCheck, PackagePlus, Truck, Undo2 } from "lucide-react";
+import { CalendarClock, PackageCheck, PackagePlus, Truck } from "lucide-react";
 import { day } from "@/lib/client/format";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { Section } from "@/components/common";
@@ -72,6 +72,10 @@ export function MaterialNeeds({ d }: { d: Needs }) {
   };
   const need = d.skus.filter((s) => s.toOrder > 0).sort((a, b) => b.alreadyLate - a.alreadyLate || (a.orderBy ?? "9999").localeCompare(b.orderBy ?? "9999") || b.toOrder - a.toOrder);
   const left = d.purchases.reduce((t, p) => t + p.left, 0);
+  // 새로 발주해야 하는 주문은 위 목록에 이미 있다 — 여기는 발주를 마치고 기다리는 주문만
+  const coming = d.waiting.filter((o) => o.sheets === 0);
+  const used = d.skus.filter((s) => s.onHand || s.reserved || s.fromStock || s.incoming || s.toOrder);
+  const unused = d.skus.filter((s) => !used.includes(s));
   const options = d.skus.map((s): [string, string] => [s.skuId, name(s.skuId)]);
   return (
     <div className="space-y-5">
@@ -88,7 +92,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
           <ul className="space-y-3">
             {need.map((s) => (
               <li key={s.skuId} className="rounded-2xl border border-line p-4" data-testid={`need-${s.skuId}`}>
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[0.98rem] font-bold">
                       {s.materialName} <span className="num font-semibold text-ink-3">{s.widthMm}×{s.heightMm}</span>
@@ -97,7 +101,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
                       확정 주문에 필요 <b className="num">{s.fromStock + s.fromIncoming + s.toOrder}장</b> · 재고로 {s.fromStock}장{s.fromIncoming > 0 && ` · 들어올 원판으로 ${s.fromIncoming}장`}
                     </p>
                   </div>
-                  <div className="text-right">
+                  <div className="shrink-0 text-right">
                     <p className="num text-[1.3rem] font-extrabold leading-tight text-warn">{s.toOrder}장</p>
                     <p className="text-[0.72rem] text-ink-3">{s.toOrderTogether < s.toOrder ? `함께 재단하면 ${s.toOrderTogether}장` : "발주 필요"}</p>
                   </div>
@@ -152,7 +156,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
                     name="purchase.cancel"
                     title="발주 취소"
                     variant="ghost"
-                    button={<><Undo2 size={15} /> 취소</>}
+                    button="취소"
                     fixed={{ purchaseId: p.id, expectedVersion: p.version }}
                     intro={<>{name(p.sku_id)} — 아직 들어오지 않은 {p.left}장을 취소로 기록합니다. 공급사 연락은 따로 해주세요.</>}
                     okLabel="취소로 기록"
@@ -162,8 +166,8 @@ export function MaterialNeeds({ d }: { d: Needs }) {
                   />
                   <CmdForm
                     name="purchase.update"
-                    title="입고 예정일 바꾸기"
-                    button={<><CalendarClock size={15} /> 예정일 바꾸기</>}
+                    title="입고 예정일 변경"
+                    button={<><CalendarClock size={15} /> 예정일 변경</>}
                     fixed={{ purchaseId: p.id, expectedVersion: p.version }}
                     done={(r) => ({ tone: "ok", text: `입고 예정일을 ${day((r as { expectedOn: string }).expectedOn)}로 바꿨습니다.${moved((r as { moved: number }).moved)}` })}
                     fields={[
@@ -177,6 +181,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
                     title="원판 입고"
                     variant="primary"
                     button={<><PackageCheck size={15} /> 입고 기록</>}
+                    okLabel="입고 기록"
                     fixed={{ purchaseId: p.id, skuId: p.sku_id }}
                     intro={<>{name(p.sku_id)} — 실제로 들어온 장수를 적어주세요. 일부만 들어왔으면 나머지는 계속 기다립니다.</>}
                     done={(r) => {
@@ -198,15 +203,17 @@ export function MaterialNeeds({ d }: { d: Needs }) {
         )}
       </Section>
 
-      {d.waiting.length > 0 && (
-        <Section title={`원판을 기다리는 주문 ${d.waiting.length}건`} sub="원판이 다 모이는 날부터 만들 수 있습니다. 출하 예상도 그 날짜로 계산합니다." testid="needs-waiting">
+      {coming.length > 0 && (
+        <Section title={`발주한 원판을 기다리는 주문 ${coming.length}건`} sub="원판이 다 들어오는 날부터 만드는 것으로 출하 예상을 계산했습니다." testid="needs-waiting">
           <ul className="divide-y divide-line">
-            {d.waiting.map((o) => (
+            {coming.map((o) => (
               <li key={o.id}>
                 <Link href={`/ax/orders/${o.id}`} className="hov hov-row press flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5 text-[0.86rem]">
                   <span className="min-w-0">
                     <b className="num whitespace-nowrap">{o.case_no}</b> · {o.customer_name}
-                    <span className="block text-[0.78rem] text-ink-3">{o.sheets > 0 ? `${o.sheets}장 발주 필요` : `발주한 원판 ${o.from_incoming}장을 기다림`} · {day(o.material_on)}부터 시작 가능{o.sheets > 0 && " (오늘 발주하면)"}</span>
+                    <span className="block text-[0.78rem] text-ink-3">
+                      {o.from_incoming}장 · {day(o.material_on)}부터 시작 가능
+                    </span>
                   </span>
                   <span className="flex items-center gap-2 text-[0.82rem]">
                     <span className="num whitespace-nowrap">출하 예상 {day(o.forecast_ship)}</span>
@@ -234,7 +241,7 @@ export function MaterialNeeds({ d }: { d: Needs }) {
               </tr>
             </thead>
             <tbody>
-              {d.skus.map((s) => (
+              {used.map((s) => (
                 <tr key={s.skuId}>
                   <td className="font-semibold" data-c="title">{s.materialName}</td>
                   <td className="num" data-c="tag">{s.widthMm}×{s.heightMm}</td>
@@ -248,6 +255,11 @@ export function MaterialNeeds({ d }: { d: Needs }) {
             </tbody>
           </table>
         </div>
+        {unused.length > 0 && (
+          <p className="mt-3 text-[0.8rem] text-ink-3">
+            재고도 주문도 없는 규격 {unused.length}종은 뺐습니다: {unused.map((s) => `${s.materialName} ${s.widthMm}×${s.heightMm}`).join(", ")}
+          </p>
+        )}
       </Section>
 
       <Notice tone="info" title="이 계산이 하는 일과 하지 않는 일">

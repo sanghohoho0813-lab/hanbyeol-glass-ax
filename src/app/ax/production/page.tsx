@@ -225,7 +225,7 @@ function PlansCard({ d, canPlan }: { d: Board; canPlan: boolean }) {
                     </CmdButton>
                   )}
                   {p.status === "RELEASED" && (
-                    <Link href={`/ax/production/plans/${p.id}#cut`} className="hov press inline-flex h-9 items-center rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white">
+                    <Link href={`/ax/production/plans/${p.id}#cut`} className="hov press inline-flex min-h-[44px] items-center rounded-xl bg-cta px-3 text-[0.82rem] font-semibold text-white">
                       재단 완료 기록
                     </Link>
                   )}
