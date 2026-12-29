@@ -31,8 +31,13 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
   const toast = useToast();
   const [v, setV] = useState(() => initOf(fields));
   const shown = fields.filter((f) => !f.show || f.show(v));
-  const { open, close, openFresh } = useFreshOpen(initOf(fields), () => setV(initOf(fields)));
+  const { open, close, openFresh } = useFreshOpen(initOf(fields), () => (setV(initOf(fields)), setMissing([])));
+  const [missing, setMissing] = useState<string[]>([]);
   async function go(extra: Record<string, unknown> = {}) {
+    // 고르는 칸을 비워 두면 서버까지 보내지 않고 그 칸에 바로 알려준다 ('대상 번호가 올바르지 않습니다' 같은 말 대신)
+    const empty = shown.filter((f) => f.type === "select" && !f.optional && v[f.k] === "").map((f) => f.k);
+    setMissing(empty);
+    if (empty.length) return;
     const args: Record<string, unknown> = { ...fixed, ...extra };
     for (const f of shown) {
       const x = v[f.k];
@@ -75,7 +80,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
             const val = v[f.k];
             if (f.type === "toggle") return <Toggle key={f.k} id={id} checked={!!val} onChange={(x) => setV({ ...v, [f.k]: x })} label={f.label} />;
             return (
-              <Field key={f.k} label={f.label} required={!f.optional} hint={f.hint} error={fe[f.k]} htmlFor={id}>
+              <Field key={f.k} label={f.label} required={!f.optional} hint={f.hint} error={missing.includes(f.k) && val === "" ? "골라주세요" : fe[f.k]} htmlFor={id}>
                 {f.type === "select" ? (
                   <Select id={id} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })}>
                     {f.options?.map(([k, t]) => (

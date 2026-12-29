@@ -31,6 +31,7 @@ interface Order {
   confirmed_at: string;
   promised_date: string | null;
   planned_ship_date: string | null;
+  ship_unknown: boolean;
   due_changed_at: string | null;
   lines: { lineNo: number; description: string; qty: number; unitPrice: number }[] | null;
 }

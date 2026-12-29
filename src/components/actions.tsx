@@ -7,17 +7,18 @@ import { Button, ErrorBox, Field, Input, Textarea } from "@/components/ui/ui";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "soft";
 
-export function CmdButton({ name, args, children, variant = "secondary", size = "md", icon, confirm, done, onDone, disabled, title, testid }: { name: string; args: unknown; children: ReactNode; variant?: Variant; size?: "sm" | "md" | "lg"; icon?: ReactNode; confirm?: { title: string; body: ReactNode; ok?: string }; done?: string; onDone?: (r: unknown) => void; disabled?: boolean; title?: string; testid?: string }) {
+export function CmdButton({ name, args, children, variant = "secondary", size = "md", icon, confirm, done, onDone, disabled, title, testid }: { name: string; args: unknown; children: ReactNode; variant?: Variant; size?: "sm" | "md" | "lg"; icon?: ReactNode; confirm?: { title: string; body: ReactNode; ok?: string }; done?: string | ((r: unknown) => { tone: "ok" | "warn"; text: string }); onDone?: (r: unknown) => void; disabled?: boolean; title?: string; testid?: string }) {
   const cmd = useCommand();
   const toast = useToast();
   const [open, setOpen] = useState(false);
   async function go() {
-    const r = await cmd.run(name, args);
+    const r = await cmd.run(name, args, confirm ? undefined : (e) => toast("bad", e.message));
     if (r !== null) {
       setOpen(false);
-      if (done) toast("ok", done);
+      const d = typeof done === "function" ? done(r) : done ? { tone: "ok" as const, text: done } : null;
+      if (d) toast(d.tone, d.text);
       onDone?.(r);
-    } else if (!confirm && cmd.error) toast("bad", cmd.error.message);
+    }
   }
   return (
     <>

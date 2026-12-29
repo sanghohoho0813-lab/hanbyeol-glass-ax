@@ -1,6 +1,6 @@
 /** 원판 소요·발주 — 확정 주문 전체의 원판 부족, 언제까지 발주해야 하는지, 들어올 원판 (단가 없음 · 거래처는 볼 수 없음) */
 import { addWorkdays, workdaysBetween } from "@/lib/engine/calendar";
-import { arrivalIfOrderedToday, planMaterials } from "@/lib/engine/material";
+import { arrivalIfOrderedToday, cutTogether, planMaterials } from "@/lib/engine/material";
 import { v } from "@/lib/shared/v";
 import { query } from "../kernel";
 import { activeConfig, materialInput, materials, sheetStock, shipForecast, skus } from "../domain/common";
@@ -58,6 +58,7 @@ export const materialNeeds = query({ name: "material.needs", roles: ["ceo", "off
   const recent = await tx.query<{ id: string; sku_id: string; supplier: string; qty: number; received_qty: number; ordered_on: string; expected_on: string; status: string }>(`select id, sku_id, supplier, qty, received_qty, ordered_on, expected_on, status from sheet_orders where status <> 'ORDERED' order by updated_at desc limit 8`);
   const suppliers = new Map((await tx.query<{ sku_id: string; supplier: string }>(`select distinct on (sku_id) sku_id, supplier from (select sku_id, supplier, created_at from sheet_orders where supplier <> '' union all select sku_id, supplier, created_at from sheet_lots where supplier <> '') s order by sku_id, created_at desc`)).map((r) => [r.sku_id, r.supplier]));
   const waiting = [...plan.orders.values()].filter((o) => o.release);
+  // 맞는 규격이 없는 조각이 남은 주문은 원판이 들어와도 시작할 수 없다 → '기다리는 주문'이 아니라 '맞는 규격 없음'에만
   const heads = new Map((await tx.query<{ id: string; case_no: string; promised_date: string | null; customer_name: string }>(`select o.id, o.case_no, o.promised_date, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.id = any($1)`, [[...new Set([...waiting.map((o) => o.orderId), ...plan.noSheet.map((x) => x.orderId), ...waiting.flatMap((o) => o.claims.flatMap((c) => c.sharedWith ?? []))])]])).map((r) => [r.id, r]));
 
   const needOrder = (orderId: string, sheets: number, shared: string[] = []): NeedOrder | null => {
@@ -108,6 +109,7 @@ export const materialNeeds = query({ name: "material.needs", roles: ["ceo", "off
   });
   // 원판을 기다리는 주문: 발주가 필요하거나 입고 예정분을 기다림
   const wait = waiting
+    .filter((o) => !o.unplaced)
     .map((o) => ({ ...needOrder(o.orderId, o.toOrder)!, material_on: o.release!, from_incoming: o.claims.filter((c) => c.from === "INCOMING").reduce((t, c) => t + c.sheets, 0) }))
     .filter((x) => x.id)
     .sort((a, b) => a.material_on.localeCompare(b.material_on) || a.case_no.localeCompare(b.case_no));
@@ -120,7 +122,7 @@ export const materialNeeds = query({ name: "material.needs", roles: ["ceo", "off
     purchases: purchases.map((p) => ({ ...p, left: Math.max(0, p.qty - p.received_qty), overdue: p.expected_on < today })),
     recent,
     // 같은 재질을 한꺼번에 재단하면 — 규격 구성이 바뀔 수 있어 재질별로 (더 적게 살 때만)
-    together: plan.together,
+    together: cutTogether(input, plan.toOrder),
     noSheet: plan.noSheet.map((x) => ({ id: x.orderId, case_no: heads.get(x.orderId)?.case_no ?? "", customer_name: heads.get(x.orderId)?.customer_name ?? "", promised_date: heads.get(x.orderId)?.promised_date ?? null, materialName: mats.find((m) => m.id === x.materialId)?.name ?? x.materialId, pieces: x.pieces })),
     toOrderSkus: rows.filter((r) => r.toOrder > 0).length,
     toOrderSheets: rows.reduce((t, r) => t + r.toOrder, 0),

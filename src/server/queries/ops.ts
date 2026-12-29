@@ -8,7 +8,7 @@ import { KPI_CONTRACTS } from "@/lib/engine/kpi";
 import { lateFee } from "@/lib/engine/lateFee";
 import { query } from "../kernel";
 import { appMode } from "../mode";
-import { activeConfig, activeCost, availableRemnants, glassNames, materialPlan, shipForecast } from "../domain/common";
+import { activeConfig, activeCost, availableRemnants, glassNames, materialPlan, atRisk, shipForecast } from "../domain/common";
 import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
 import { costOk, marginGradeSql, redactKpis } from "./redact";
@@ -86,11 +86,12 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   // 늦는 주문 전체로 건수·지체상금을 세고 화면에는 약속일이 이른 8건 (금액은 생산 담당에게 주지 않는다)
   const material = await materialPlan(tx, cfg, today);
   const forecast = await shipForecast(tx, today, cfg, undefined, material);
-  const lateIds = [...forecast].filter(([, f]) => f.lateDays > 0).map(([id]) => id);
+  const lateIds = [...forecast].filter(([, f]) => atRisk(f)).map(([id]) => id);
   const lateAll = lateIds.length ? await tx.query<{ id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string; supply_amount: number; late_fee_pct: number | null }>(`select o.id, o.case_no, o.promised_date, o.planned_ship_date, o.status, c.name as customer_name, o.supply_amount, c.late_fee_pct from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id`, [lateIds]) : [];
   const lateRows = lateAll.map(({ supply_amount, late_fee_pct, ...o }) => {
     const f = forecast.get(o.id)!;
-    return { ...o, forecast_ship: f.ship!, late_days: f.lateDays, ...(priceOk ? { supply_amount, late_fee: lateFee({ amount: Number(supply_amount), pctPerDay: late_fee_pct }, f.lateDays) } : {}) };
+    // 맞는 규격이 없으면 며칠 늦을지 알 수 없다 → 지체상금도 말하지 않는다
+    return { ...o, forecast_ship: f.ship, late_days: f.lateDays, no_sheet: f.noSheet, ...(priceOk ? { supply_amount, late_fee: f.noSheet ? undefined : lateFee({ amount: Number(supply_amount), pctPerDay: late_fee_pct }, f.lateDays) } : {}) };
   });
   const lateRisk = lateRows.slice(0, 8);
   const lateSum = { count: lateRows.length, ...(priceOk ? { fee: lateRows.reduce((s, o) => s + (o.late_fee ?? 0), 0), feeUnknown: lateRows.filter((o) => o.late_fee === null).length } : {}) };

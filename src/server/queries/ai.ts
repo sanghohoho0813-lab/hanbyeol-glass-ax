@@ -148,7 +148,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
   const lateOrders = b.orders.filter((o) => o.late);
   const id = "PRODUCTION_MERGE_ANALYSIS" as const;
   if (!groups.length)
-    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
+    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : o.no_sheet > 0 ? "계산 불가(맞는 원판 규격 없음)" : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
   const [mat, g] = groups[0];
   const loadsWaiting = (b.loads as { status: string }[]).filter((l) => l.status === "PLANNED").length;
   return {
@@ -159,7 +159,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
       ...groups.slice(0, 4).map(([m, x]) => ({ text: `${m}: 주문 ${x.orders.length}건 · 조각 ${x.pieces}장${x.orders.some((o) => o.late) ? " · 지연 위험 있음" : ""}`, basis: "같은 재질끼리 원판 배치를 함께 계산하면 원판·강화로 횟수를 줄일 여지가 있음 (계산 결과로 확인)" })),
       { text: `강화로 적재 대기 ${loadsWaiting}회`, basis: "계획된 강화로 로드" },
     ],
-    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`),
+    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 지금 기준 예상 출하 ${o.forecast_ship ? dayText(o.forecast_ship) : o.no_sheet > 0 ? "계산 불가(맞는 원판 규격 없음)" : "미정(보류)"} · 약속 ${dayText(o.promised_date)}보다 늦음`),
     missing: [],
     actions: [{ label: "생산계획 화면에서 이 주문들 선택 → 계획 수립", route: "/ax/production" }, ...lateOrders.slice(0, 1).map((o) => ({ label: `${o.case_no} 긴급 처리 영향 보기`, route: `/ax/production?rush=${o.id}` }))],
     sources: ["계획 전 주문·재질·납기 (생산계획 화면과 같은 데이터)"],
@@ -208,7 +208,7 @@ async function inquiryDraft(qx: Qx, inquiryId: string): Promise<AiResult> {
   const inq = t.inquiry as { subject: string; case_no: string | null; customer_name: string };
   const last = [...(t.messages as { author_side: string; body: string }[])].reverse().find((m) => m.author_side === "CUSTOMER");
   const id = "INQUIRY_REPLY_DRAFT" as const;
-  const order = inq.case_no ? (await qx.tx.query<{ status: string; customer_stage: string; planned_ship_date: string | null; promised_date: string | null; due_changed_at: string | null }>(`select status, customer_stage, planned_ship_date, promised_date, due_changed_at from orders where case_no = $1 limit 1`, [inq.case_no]))[0] : undefined;
+  const order = inq.case_no ? (await qx.tx.query<{ status: string; customer_stage: string; planned_ship_date: string | null; ship_unknown: boolean; promised_date: string | null; due_changed_at: string | null }>(`select status, customer_stage, planned_ship_date, ship_unknown, promised_date, due_changed_at from orders where case_no = $1 limit 1`, [inq.case_no]))[0] : undefined;
   const text = String(last?.body ?? inq.subject);
   const facts: AiResult["reasons"] = [];
   let body: string;

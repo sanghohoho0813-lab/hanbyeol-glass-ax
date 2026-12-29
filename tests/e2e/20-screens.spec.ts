@@ -1,6 +1,6 @@
 /** 화면 다듬기 재발 방지: 문장 속 날짜 · 노트북 폭 배치 · 강화로 전체 보기 · 휴대폰 재고표 */
 import { devices, expect, test } from "@playwright/test";
-import { api, loginAs, noHorizontalOverflow, prefs } from "./helpers";
+import { api, cmd, loginAs, noHorizontalOverflow, prefs } from "./helpers";
 
 for (const who of ["ceo", "office", "production", "customer:0"] as const)
   test(`화면에 2026-12-30 같은 원본 날짜가 나오지 않는다 — ${who}`, async ({ page, context }) => {
@@ -84,4 +84,30 @@ test("휴대폰 재고표: 규격 하나가 두 줄 안에 들어오고 재고 �
   expect(await page.locator("main table").first().locator("tbody tr").count()).toBeGreaterThan(n);
   await noHorizontalOverflow(page);
   await ctx.close();
+});
+
+test("서버가 거절하면 버튼을 처음 눌렀을 때 바로 이유가 보인다 · 고르지 않은 칸은 그 자리에서 알려준다", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "production");
+  await page.goto("/ax/production");
+  const again = page.getByRole("button", { name: /다시 계산/ }).first();
+  await expect(again).toBeVisible();
+  await page.route("**/api/commands", (r) => r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "STATE", error: "원판 부족: 투명 6mm 3660×2440 3장" }) }));
+  await again.click();
+  await expect(page.getByRole("status").filter({ hasText: "원판 부족: 투명 6mm 3660×2440 3장" })).toBeVisible();
+  await page.unroute("**/api/commands");
+  // 막힌 것이 없으면 결과 문장이 나온다
+  await again.click();
+  await expect(page.getByText("전체 일정을 다시 계산했습니다.").first()).toBeVisible();
+
+  // 기다리는 발주가 있으면 어느 발주인지 골라야 한다
+  const nextWeek = new Date(Date.now() + 9 * 3600_000 + 7 * 86400_000).toISOString().slice(0, 10);
+  const made = await cmd<{ purchaseId: string }>(page, "purchase.order", { skuId: "CL12-3660x2440", qty: 1, expectedOn: nextWeek, supplier: "빈칸 시험" });
+  expect(made.status, JSON.stringify(made.body)).toBe(200);
+  await page.goto("/ax/optimize?tab=sheets");
+  await page.getByTestId("stock-receive").click();
+  await page.getByTestId("stock-receive-ok").click();
+  await expect(page.getByRole("dialog").getByText("골라주세요", { exact: true }).last()).toBeVisible();
+  await expect(page.getByRole("dialog")).not.toContainText("대상 번호가 올바르지 않습니다");
+  await cmd(page, "purchase.cancel", { purchaseId: made.body.result.purchaseId, expectedVersion: 1, reason: "시험 정리" });
 });

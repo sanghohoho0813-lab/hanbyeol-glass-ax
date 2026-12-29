@@ -21,7 +21,7 @@ import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { billedShipment } from "./billing";
-import { shipForecast, type ShipForecast } from "./common";
+import { atRisk, shipForecast, type ShipForecast } from "./common";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
 
@@ -468,12 +468,12 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
       for (const o of unplanned) out.push({ kind: "PLAN_NEEDED", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 생산계획 수립`, reason: `약속 출하일 ${dayText(o.promised_date)} · ${o.customer}`, expectedEffect: "원판 배치·통합 생산으로 원가 절감 (KPI-1)", route: `/ax/production?select=${o.id}`, verifyEvent: "PLAN_BUILT", score: 1500 - (o.promised_date ? calendarDaysBetween(today, o.promised_date) * 40 : 0) });
     // 대시보드는 이미 계산한 예상을 넘긴다 (같은 배치를 두 번 계산하지 않게)
     const forecast = known ?? (await shipForecast(tx, today));
-    const lateIds = [...forecast].filter(([, f]) => f.lateDays > 0).map(([id]) => id);
+    const lateIds = [...forecast].filter(([, f]) => atRisk(f)).map(([id]) => id);
     const late = lateIds.length ? await tx.query<{ id: string; case_no: string; customer: string; promised_date: string; supply: number }>(
       `select o.id, o.case_no, c.name as customer, o.promised_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id limit 10`,
       [lateIds],
     ) : [];
-    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${dayText(o.promised_date)} → 지금 기준 예상 출하 ${dayText(forecast.get(o.id)!.ship)} · ${o.customer}${forecast.get(o.id)!.sheetsToOrder ? ` · 원판 ${forecast.get(o.id)!.sheetsToOrder}장 발주 필요` : forecast.get(o.id)!.materialOn ? ` · 원판 입고 ${dayText(forecast.get(o.id)!.materialOn)} 대기` : ""}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: forecast.get(o.id)!.sheetsToOrder ? "/ax/optimize?tab=needs" : `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED|SHEET_ORDERED|SHEET_ORDER_MOVED", score: 3000 + o.supply / 1000 });
+    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${dayText(o.promised_date)} → ${forecast.get(o.id)!.noSheet ? "맞는 원판 규격이 없어 출하일 계산 불가" : `지금 기준 예상 출하 ${dayText(forecast.get(o.id)!.ship)}`} · ${o.customer}${forecast.get(o.id)!.sheetsToOrder ? ` · 원판 ${forecast.get(o.id)!.sheetsToOrder}장 발주 필요` : forecast.get(o.id)!.materialOn ? ` · 원판 입고 ${dayText(forecast.get(o.id)!.materialOn)} 대기` : ""}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: forecast.get(o.id)!.sheetsToOrder ? "/ax/optimize?tab=needs" : `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED|SHEET_ORDERED|SHEET_ORDER_MOVED", score: 3000 + o.supply / 1000 });
     if (role === "production") {
       const released = await tx.query<{ id: string; plan_no: string; planned_date: string }>(`select id, plan_no, planned_date from cut_plans where status = 'RELEASED' order by planned_date limit 5`);
       for (const p of released) out.push({ kind: "CUT_PENDING", targetType: "cut_plan", targetId: p.id, caseNo: p.plan_no, title: `${p.plan_no} 재단 완료 기록`, reason: `작업일 ${dayText(p.planned_date)} · 원판 소비·잔재를 기록해야 실제 원가가 남습니다`, expectedEffect: "실제 원판 사용원가(KPI-1) 실측", route: `/ax/production?plan=${p.id}`, verifyEvent: "CUT_DONE", score: 1800 });

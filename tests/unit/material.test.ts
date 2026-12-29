@@ -1,14 +1,18 @@
 /** 원판 소요 배분: 같은 원판을 두 번 세지 않는다 · 급한 주문이 먼저 · 재고 → 입고 예정 → 새 발주 */
 import { describe, expect, it } from "vitest";
 import { DEMO_FACTORY_CONFIG as cfg } from "@/lib/engine/config";
-import { addLast, arrivalIfOrderedToday, planMaterials, usableOn, type MatDemand, type MaterialInput } from "@/lib/engine/material";
+import { addLast, arrivalIfOrderedToday, cutTogether, planMaterials, usableOn, type MatDemand, type MaterialInput } from "@/lib/engine/material";
 
 const TODAY = "2026-11-30"; // 월
 const sku = { id: "S1", materialId: "M", widthMm: 3300, heightMm: 2134, unitCost: 1000 };
 const piece = (n: number, w = 1500, h = 2000) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, ref: "l", materialId: "M", w, h, rotatable: false }));
 // 1500×2000 조각은 원판 한 장에 두 장
 const demand = (orderId: string, sheets: number, more: Partial<MatDemand> = {}): MatDemand => ({ orderId, priority: 5, due: "2026-12-10", materialId: "M", pieces: piece(sheets * 2), ...more });
-const run = (p: Partial<MaterialInput>) => planMaterials({ demands: [], planShorts: [], skus: [sku], available: { S1: 0 }, remnants: [], incoming: [], cfg, today: TODAY, ...p });
+const run = (p: Partial<MaterialInput>) => {
+  const input: MaterialInput = { demands: [], planShorts: [], skus: [sku], available: { S1: 0 }, remnants: [], incoming: [], cfg, today: TODAY, ...p };
+  const plan = planMaterials(input);
+  return { ...plan, together: cutTogether(input, plan.toOrder) };
+};
 
 describe("원판 소요 배분", () => {
   it("재고 10장을 두 주문이 저마다 '있다'고 세지 않는다 · 급한 주문이 먼저 쓴다", () => {
@@ -139,6 +143,38 @@ describe("원판 소요 배분", () => {
       for (const o of r.orders.values()) expect(o.release === null, `${t} ${o.orderId}`).toBe(o.claims.every((c) => c.from === "STOCK"));
       expect(r.toOrder.reduce((x, y) => x + y.sheets, 0)).toBe(sum((c) => c.from === "ORDER"));
     }
+  });
+  it("남은 재고나 입고 예정이 있는 규격을 새로 사라고 하지 않는다 (양보로 바뀐 몫도 남은 것부터 채운다)", () => {
+    const S2 = { ...sku, id: "S2", widthMm: 3660, heightMm: 2440 };
+    // 급한 주문이 6장 자리의 재고로 옮겨 가면서 원래 잡았던 입고 예정분을 돌려놓는 경우 (독립 검토에서 나온 재현)
+    const r = run({
+      skus: [sku, S2],
+      demands: [
+        demand("A", 1, { priority: 0, pieces: piece(6, 1620, 2070).map((x) => ({ ...x, rotatable: true })) }),
+        demand("B", 1, { pieces: piece(5, 1920, 1890).map((x) => ({ ...x, rotatable: true })) }),
+      ],
+      available: { S1: 0, S2: 4 },
+      incoming: [
+        { id: "i1", skuId: "S2", qty: 6, date: "2026-12-24" },
+        { id: "i2", skuId: "S1", qty: 5, date: "2026-12-24" },
+      ],
+    });
+    expect(r.toOrder).toEqual([]);
+    let seed = 11;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    let ordered = 0;
+    for (let t = 0; t < 600; t++) {
+      const available = { S1: rnd(6), S2: rnd(6) };
+      const incoming = Array.from({ length: rnd(5) }, (_, i) => ({ id: `i${i}`, skuId: rnd(2) ? "S1" : "S2", qty: 1 + rnd(6), date: `2026-12-${String(1 + rnd(28)).padStart(2, "0")}` }));
+      const demands = Array.from({ length: 2 + rnd(4) }, (_, i) => demand(`o${i}`, 1, { priority: rnd(3) ? 5 : 0, due: `2026-12-${String(5 + rnd(20)).padStart(2, "0")}`, pieces: piece(1 + rnd(8), 1200 + rnd(9) * 100, 1500 + rnd(9) * 100).map((x) => ({ ...x, rotatable: true })) }));
+      const x = run({ skus: [sku, S2], available, incoming, demands });
+      for (const o of x.toOrder) {
+        ordered++;
+        expect(x.free[o.skuId], `${t} ${o.skuId} 재고가 남았는데 발주`).toBe(0);
+        expect(x.freeIncoming.filter((i) => i.skuId === o.skuId), `${t} ${o.skuId} 입고 예정이 남았는데 발주`).toEqual([]);
+      }
+    }
+    expect(ordered).toBeGreaterThan(50); // 시험이 실제로 발주가 필요한 경우를 충분히 지났는지
   });
   it("같은 입력이면 같은 답 (들어온 순서와 상관없이)", () => {
     const ds = [demand("a", 3), demand("b", 5), demand("c", 2)];

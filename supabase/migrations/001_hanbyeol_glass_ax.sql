@@ -1176,6 +1176,16 @@ alter table sheet_lots drop constraint if exists sheet_lots_company_id_lot_no_ke
 
 create unique index if not exists sheet_lots_lot_no_live on sheet_lots(company_id, lot_no) where cancelled_at is null;
 
+-- 020_offered_fix
+alter table rfqs add column if not exists offered_fix jsonb;
+
+alter table rfqs add column if not exists source_rfq_id text;
+
+create index if not exists rfqs_source_rfq on rfqs(source_rfq_id) where source_rfq_id is not null;
+
+-- 021_ship_unknown
+alter table orders add column if not exists ship_unknown boolean not null default false;
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1972,7 +1982,7 @@ revoke all on sheet_lots from hb_customer;
 revoke all on inventory_moves from hb_customer;
 revoke all on remnants from hb_customer;
 revoke all on rfqs from hb_customer;
-grant select (id, company_id, case_no, customer_id, channel, status, site_name, ship_to, requested_date, target_price, include_delivery, note, decline_reason, submitted_by, client_key, source_order_id, reply_due_at, data_class, version, created_at, updated_at) on rfqs to hb_customer;
+grant select (id, company_id, case_no, customer_id, channel, status, site_name, ship_to, requested_date, target_price, include_delivery, note, decline_reason, submitted_by, client_key, source_order_id, source_rfq_id, offered_fix, reply_due_at, data_class, version, created_at, updated_at) on rfqs to hb_customer;
 grant insert, update, delete on rfqs to hb_customer;
 revoke all on rfq_lines from hb_customer;
 grant select, insert, update, delete on rfq_lines to hb_customer;
@@ -1983,7 +1993,7 @@ revoke all on quote_lines from hb_customer;
 grant select, insert, update, delete on quote_lines to hb_customer;
 revoke all on quote_costings from hb_customer;
 revoke all on orders from hb_customer;
-grant select (id, company_id, case_no, quote_id, rfq_id, customer_id, po_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, supply_amount, vat, total, confirmed_at, cancel_reason, cancelled_at, cancel_requested, amend_count, closed_at, data_class, version, created_at, updated_at, due_prev, due_note, due_changed_at) on orders to hb_customer;
+grant select (id, company_id, case_no, quote_id, rfq_id, customer_id, po_no, status, customer_stage, promised_date, planned_ship_date, ship_unknown, site_name, ship_to, supply_amount, vat, total, confirmed_at, cancel_reason, cancelled_at, cancel_requested, amend_count, closed_at, data_class, version, created_at, updated_at, due_prev, due_note, due_changed_at) on orders to hb_customer;
 grant insert, update, delete on orders to hb_customer;
 revoke all on order_lines from hb_customer;
 grant select, insert, update, delete on order_lines to hb_customer;

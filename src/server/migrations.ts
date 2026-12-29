@@ -1176,6 +1176,13 @@ alter table rfqs add column if not exists source_rfq_id text;
 create index if not exists rfqs_source_rfq on rfqs(source_rfq_id) where source_rfq_id is not null
 `,
   },
+  {
+    // 맞는 원판 규격이 없어 출하일을 말할 수 없는 주문 — 거래처 화면이 약속일을 '예정일'로 계속 보여 주지 않게 (이유는 거래처에 주지 않는다)
+    name: "021_ship_unknown",
+    sql: `
+alter table orders add column if not exists ship_unknown boolean not null default false
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1298,7 +1305,7 @@ const MEMBER_READABLE = ["id", "company_id", "email", "name", "title", "role", "
 /** 표별 전체 열 (열 단위 권한을 만들 때 사용 — 표에 열을 추가하면 여기도 추가해야 거래처가 읽을 수 있다) */
 const TABLE_COLUMNS: Record<string, string[]> = {
   customers: ["id", "company_id", "customer_id", "code", "name", "segment", "biz_no", "phone", "email", "address", "region", "grade", "status", "payment_terms_days", "owner_member_id", "note", "data_class", "version", "created_at", "updated_at", "late_fee_pct"],
-  orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at", "kpi_due_date", "due_change_cause", "due_prev", "due_note", "due_changed_at"],
+  orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "ship_unknown", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at", "kpi_due_date", "due_change_cause", "due_prev", "due_note", "due_changed_at"],
   quotes: ["id", "company_id", "rfq_id", "case_no", "customer_id", "revision", "status", "valid_until", "ship_date", "supply_amount", "vat", "total", "terms", "customer_note", "basis", "created_by", "approved_by", "approved_at", "sent_at", "decided_at", "decided_by", "decision_note", "data_class", "version", "created_at", "updated_at"],
   rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "source_rfq_id", "offered_fix", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
   inquiries: ["id", "company_id", "customer_id", "case_no", "subject", "status", "created_by", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
@@ -1418,7 +1425,7 @@ export const APP_TABLES = [
   "error_log",
 ];
 
-/** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
+/** 정책(아래 SQL)을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 (표·열을 추가하는 마이그레이션은 값을 안 올려도 다시 적용된다) */
 export const SECURITY_VERSION = "security_v15";
 
 /** error_log는 별도 정책(추가만) */
@@ -1474,13 +1481,16 @@ export async function runMigrations(db: Tx & { transaction?: <R>(fn: (tx: Tx) =>
     await tx.query(`select pg_advisory_xact_lock(7240512)`);
     await tx.query(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
     const done = new Set((await tx.query<{ name: string }>(`select name from schema_migrations`)).map((r) => r.name));
+    let changed = false;
     for (const m of MIGRATIONS) {
       if (done.has(m.name)) continue;
+      changed = true;
       for (const st of statements(m.sql)) await tx.query(st);
       await tx.query(`insert into schema_migrations (name) values ($1) on conflict (name) do nothing`, [m.name]);
     }
-    // 보안 정책은 버전이 바뀔 때만 다시 적용 (서버리스 첫 요청마다 수백 문장을 돌리지 않게)
-    if (!done.has(SECURITY_VERSION)) {
+    // 보안 정책은 버전이 바뀌었거나 표 구조가 바뀐 때만 다시 적용 (서버리스 첫 요청마다 수백 문장을 돌리지 않게).
+    // 구조가 바뀌면 반드시: 열 단위로 권한을 준 표는 새 열을 내부 역할이 읽지 못해, 쓰던 운영 DB에서만 화면이 막힌다
+    if (changed || !done.has(SECURITY_VERSION)) {
       for (const st of [...securitySql(SECURED), ...extraPolicySql()]) await tx.query(st);
       await tx.query(`insert into schema_migrations (name) values ($1) on conflict (name) do nothing`, [SECURITY_VERSION]);
     }

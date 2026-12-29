@@ -39,13 +39,23 @@ export interface Cx {
   audit(entityType: string, entityId: string, before: unknown, after: unknown, caseNo?: string | null): Promise<void>;
   /** 명령 이름 */
   command: string;
+  /** 이 명령이 무언가를 바꾸기 전, 오늘 기준 예상 출하 (planning: "RESCHEDULE" 명령만) — 이 일 때문에 늦어진 주문인지 가리는 기준 */
+  shipsBefore?: Map<string, { ship: string | null; late: boolean }>;
 }
+
+/**
+ * 생산·원판·일정을 건드리는 명령의 준비 단계.
+ * LOCK: 회사 단위 잠금을 다른 행보다 먼저 잡는다 (두 명령이 서로 상대의 주문 행을 기다리며 멈추지 않게 · 낡은 일정으로 덮어쓰지 않게)
+ * RESCHEDULE: 잠금 + 바뀌기 전 예상 출하일 기록 (끝에 rescheduleAll을 부르는 명령)
+ */
+export type Planning = "LOCK" | "RESCHEDULE";
 
 export interface CommandDef<A = unknown, R = unknown> {
   name: string;
   roles: Role[];
   /** 데모 배포에서만 */
   demoOnly?: boolean;
+  planning?: Planning;
   args: Parser<A>;
   run(cx: Cx, args: A): Promise<R>;
 }
@@ -69,7 +79,7 @@ export interface Qx {
  *   export const x = command({ name, roles, args }).run(async (cx, a) => { ... });
  * 검증기에서 인자 타입을 먼저 확정한 뒤 실행 함수를 타입 검사한다 (인라인 검증기 추론 실패 방지).
  */
-export function command<A>(meta: { name: string; roles: Role[]; demoOnly?: boolean; args: Parser<A> }) {
+export function command<A>(meta: { name: string; roles: Role[]; demoOnly?: boolean; planning?: Planning; args: Parser<A> }) {
   return { run: <R>(fn: (cx: Cx, args: A) => Promise<R>): CommandDef<A, R> => ({ ...meta, run: fn }) };
 }
 export function query<A>(meta: { name: string; roles: Role[]; args: Parser<A> }) {
@@ -83,6 +93,12 @@ type AfterHook = (cx: Cx) => Promise<void>;
 const afterHooks: AfterHook[] = [];
 export function registerAfterHook(h: AfterHook) {
   if (!afterHooks.includes(h)) afterHooks.push(h);
+}
+
+/** 생산·일정 명령의 준비 단계 — 같은 이유로 등록식 (domain/reschedule.ts) */
+let planningHook: ((cx: Cx, kind: Planning) => Promise<void>) | null = null;
+export function registerPlanningHook(h: NonNullable<typeof planningHook>) {
+  planningHook = h;
 }
 
 export interface ExecMeta {
@@ -138,9 +154,14 @@ export async function executeCommand<A, R>(def: CommandDef<A, R>, actor: Actor, 
         );
       },
     };
+    if (def.planning) {
+      if (!planningHook) throw new Error("planning hook이 등록되지 않았습니다");
+      await planningHook(cx, def.planning);
+    }
     const result = await def.run(cx, args);
     for (const h of afterHooks) await h(cx);
-    const events = cx.events.map((e) => e.type);
+    // 거래처에는 자기 일만 돌려준다 (발주 하나가 다른 주문의 지연 위험을 남겨도 그 사실을 알리지 않는다)
+    const events = cx.events.filter((e) => actor.role !== "customer" || e.customerId === actor.customerId).map((e) => e.type);
     await elevated(tx, () => tx.query(`insert into command_log (company_id, idem_key, member_id, command, request_hash, response, created_at) values ($1,$2,$3,$4,$5,$6,$7)`, [
       actor.companyId,
       meta.idemKey,

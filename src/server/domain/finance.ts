@@ -16,7 +16,7 @@ import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, yymmdd, type Cx } from "../kernel";
 import { routeRequest } from "./intake";
 import { activeConfig, activeCost, materials as loadMaterials, recomputeOrder, type OrderLineRow } from "./common";
-import { addMove, lockInventory, reservedFor } from "./inventory";
+import { addMove, reservedFor } from "./inventory";
 import { rescheduleAll } from "./reschedule";
 import type { Tx } from "../sql";
 
@@ -31,6 +31,7 @@ async function plannedShipQty(tx: Tx, orderId: string, excludeId?: string): Prom
 
 export const createShipment = command({
   name: "shipment.create",
+  planning: "LOCK",
   roles: ["office", "production", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), plannedDate: v.date("출하 예정일"), lines: shipLines, vehicle: v.dflt(v.str({ max: 60 }), ""), driver: v.dflt(v.str({ max: 60 }), ""), note: v.dflt(v.str({ max: 500 }), "") }),
 }).run(async (cx, a) => {
@@ -56,6 +57,7 @@ export const createShipment = command({
 
 export const dispatchShipment = command({
   name: "shipment.dispatch",
+  planning: "LOCK",
   roles: ["office", "production", "ceo"],
   args: v.obj({ shipmentId: v.id("shp_"), expectedVersion: v.int({ min: 1 }), vehicle: v.opt(v.str({ max: 60 })), driver: v.opt(v.str({ max: 60 })), deliveryCost: v.opt(v.int({ min: 0, max: 10_000_000, label: "실제 운송비" })) }),
 }).run(async (cx, a) => {
@@ -75,6 +77,7 @@ export const dispatchShipment = command({
 
 export const deliverShipment = command({
   name: "shipment.deliver",
+  planning: "LOCK",
   roles: ["office", "production", "ceo", "customer"],
   args: v.obj({ shipmentId: v.id("shp_"), expectedVersion: v.int({ min: 1 }), receivedBy: v.dflt(v.str({ max: 60, label: "인수자" }), "") }),
 }).run(async (cx, a) => {
@@ -97,6 +100,7 @@ export const deliverShipment = command({
 
 export const cancelShipment = command({
   name: "shipment.cancel",
+  planning: "LOCK",
   roles: ["office", "production", "ceo"],
   args: v.obj({ shipmentId: v.id("shp_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "사유" }) }),
 }).run(async (cx, a) => {
@@ -441,6 +445,7 @@ export const decideCalibration = command({
 
 export const holdOrder = command({
   name: "order.hold",
+  planning: "RESCHEDULE",
   roles: ["office", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), hold: v.bool(), reason: v.dflt(v.str({ max: 300 }), "") }),
 }).run(async (cx, a) => {
@@ -462,10 +467,10 @@ export const holdOrder = command({
 
 export const cancelOrder = command({
   name: "order.cancel",
+  planning: "RESCHEDULE",
   roles: ["office", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "취소 사유" }) }),
 }).run(async (cx, a) => {
-  await lockInventory(cx.tx, cx.actor.companyId);
   const o = await one<{ status: string; case_no: string; customer_id: string }>(cx.tx, `select status, case_no, customer_id from orders where id = $1 for update`, [a.orderId], "주문");
   if (["CANCELLED", "CLOSED"].includes(o.status)) throw stateError("이미 취소·종료된 주문입니다.");
   const shipped = await cx.tx.query(`select id from shipments where order_id = $1 and status in ('DISPATCHED','DELIVERED')`, [a.orderId]);
@@ -498,6 +503,7 @@ export const cancelOrder = command({
 
 export const restoreOrder = command({
   name: "order.restore",
+  planning: "RESCHEDULE",
   roles: ["office", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "복구 사유" }) }),
 }).run(async (cx, a) => {

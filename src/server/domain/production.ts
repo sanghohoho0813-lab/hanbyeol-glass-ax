@@ -16,7 +16,7 @@ import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, type Cx } from "../kernel";
 import { lineViolations } from "@/lib/engine/lineQty";
 import { activeConfig, activeCost, availableRemnants, glassNames, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, remainingWork, shipDates, shipForecast, skus as loadSkus, TO_SHIP_STATUSES, type OrderLineRow } from "./common";
-import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
+import { addMove, consumeSheets, reservedFor, skuBalance, skuLabel } from "./inventory";
 import { rescheduleAll } from "./reschedule";
 import type { Tx } from "../sql";
 
@@ -33,10 +33,10 @@ function nestOptsOf(cfg: Awaited<ReturnType<typeof activeConfig>>, useRemnants: 
 
 export const buildPlan = command({
   name: "plan.build",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ orderIds: v.arr(v.id("ord_"), { min: 1, max: 40, label: "주문" }), plannedDate: v.opt(v.date("작업일")), useRemnants: v.dflt(v.bool(), true) }),
 }).run(async (cx, a) => {
-    await lockInventory(cx.tx, cx.actor.companyId);
     const cfg = await activeConfig(cx.tx);
     const mats = await loadMaterials(cx.tx);
     const mm = materialMap(mats);
@@ -171,10 +171,10 @@ async function planRow(tx: Tx, id: string) {
 
 export const releasePlan = command({
   name: "plan.release",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ planId: v.id("cpl_"), expectedVersion: v.int({ min: 1 }) }),
 }).run(async (cx, a) => {
-    await lockInventory(cx.tx, cx.actor.companyId);
     const p = await planRow(cx.tx, a.planId);
     if (p.status !== "PLANNED") throw stateError("계획 상태에서만 작업 지시할 수 있습니다.");
     // 부족분 추가 예약 시도
@@ -183,7 +183,7 @@ export const releasePlan = command({
       const need = cnt - have;
       if (need <= 0) continue;
       const avail = (await skuBalance(cx.tx, skuId)).available;
-      if (avail < need) throw stateError(`원판 부족: ${skuId} ${need - Math.max(0, avail)}장 — 입고 후 작업 지시할 수 있습니다.`, { skuId, need, available: avail });
+      if (avail < need) throw stateError(`원판 부족: ${await skuLabel(cx.tx, skuId)} ${need - Math.max(0, avail)}장 — 입고 후 작업 지시할 수 있습니다.`, { skuId, need, available: avail });
       await addMove(cx, { skuId, kind: "RESERVE", dOnHand: 0, dReserved: need, refType: "cut_plan", refId: a.planId });
     }
     await updateVersioned(cx.tx, "cut_plans", a.planId, a.expectedVersion, { status: "RELEASED", released_at: cx.now }, { touch: false });
@@ -194,10 +194,10 @@ export const releasePlan = command({
 
 export const cancelPlan = command({
   name: "plan.cancel",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ planId: v.id("cpl_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "취소 사유" }) }),
 }).run(async (cx, a) => {
-    await lockInventory(cx.tx, cx.actor.companyId);
     const p = await planRow(cx.tx, a.planId);
     if (!["PLANNED", "RELEASED"].includes(p.status)) throw stateError("재단 전 계획만 취소할 수 있습니다.");
     for (const skuId of Object.keys(p.metrics.sheetsBySku)) {
@@ -219,6 +219,7 @@ const qtyLines = v.arr(v.obj({ orderLineId: v.id("orl_"), good: v.int({ min: 0, 
 /** 재단 완료: 원판 소비(FIFO LOT)·잔재 사용/생성·재단 실적 */
 export const cutDone = command({
   name: "plan.cutDone",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({
     planId: v.id("cpl_"),
@@ -230,7 +231,6 @@ export const cutDone = command({
     note: v.dflt(v.str({ max: 500 }), ""),
   }),
 }).run(async (cx, a) => {
-    await lockInventory(cx.tx, cx.actor.companyId);
     const p = await planRow(cx.tx, a.planId);
     if (p.status !== "RELEASED") throw stateError(p.status === "CUT" ? "이미 재단 완료한 계획입니다." : "작업 지시된 계획만 재단 완료할 수 있습니다.");
     const items = await cx.tx.query<{ order_line_id: string; pieces: number; order_id: string }>(`select i.order_line_id, i.pieces, ol.order_id from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [a.planId]);
@@ -284,6 +284,7 @@ export const cutDone = command({
 /** 강화로 1회 가동 완료 */
 export const loadDone = command({
   name: "load.done",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ loadId: v.id("fld_"), expectedVersion: v.int({ min: 1 }), lines: v.opt(qtyLines), note: v.dflt(v.str({ max: 500 }), "") }),
 }).run(async (cx, a) => {
@@ -385,6 +386,7 @@ async function assertStageLimit(tx: Tx, orderId: string, stage: "CUT" | "TEMPER"
 /** 공정 실적 직접 기록 (접합 등 계획 단위가 아닌 공정, 또는 계획 없이 수기 실적) */
 export const recordResult = command({
   name: "result.record",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), stage: v.oneOf(["CUT", "TEMPER", "LAMINATE"] as const, "공정"), lines: qtyLines, workMinutes: v.dflt(v.int({ min: 0, max: 10000 }), 0), note: v.dflt(v.str({ max: 500 }), "") }),
 }).run(async (cx, a) => {
@@ -404,6 +406,7 @@ export const recordResult = command({
 /** 실적 정정: 기존 기록은 보존(SUPERSEDED) + 새 기록 → 집계 재계산 */
 export const correctResult = command({
   name: "result.correct",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ resultId: v.id("prs_"), lines: qtyLines, reason: v.str({ min: 2, max: 300, label: "정정 사유" }) }),
 }).run(async (cx, a) => {
@@ -464,6 +467,7 @@ export const CAUSE_LABEL: Record<string, string> = { MATERIAL: "원판", CUTTING
 
 export const recordInspection = command({
   name: "inspection.record",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), lines: inspLines, note: v.dflt(v.str({ max: 500 }), "") }),
 }).run(async (cx, a) => {
@@ -533,6 +537,7 @@ async function reworkUnitCosts(cx: Cx, orderId: string): Promise<(lineNo: number
 
 export const correctInspection = command({
   name: "inspection.correct",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ inspectionId: v.id("ins_"), lines: inspLines, reason: v.str({ min: 2, max: 300, label: "정정 사유" }) }),
 }).run(async (cx, a) => {
@@ -596,6 +601,7 @@ export const correctInspection = command({
 
 export const updateRework = command({
   name: "rework.update",
+  planning: "LOCK",
   roles: ["production", "ceo"],
   args: v.obj({ reworkId: v.id("rwk_"), expectedVersion: v.int({ min: 1 }), decision: v.opt(v.oneOf(["REMAKE", "REPAIR", "SCRAP"] as const, "처리 방법")), status: v.opt(v.oneOf(["OPEN", "IN_PROGRESS", "DONE", "CANCELLED"] as const, "상태")), actualCost: v.opt(v.int({ min: 0, max: 100_000_000 })) }),
 }).run(async (cx, a) => {
@@ -616,13 +622,18 @@ export const updateRework = command({
 
 export const recomputeSchedule = command({
   name: "schedule.recompute",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo", "office"],
   args: v.obj({}),
-}).run((cx) => rescheduleAll(cx));
+}).run(async (cx) => {
+  const s = await rescheduleAll(cx);
+  return { ...s, moved: s.impacts.length };
+});
 
 /** 긴급 주문: 우선순위를 바꾸고 전체 재계산 → 다른 주문 영향 반환 */
 export const setPriority = command({
   name: "order.setPriority",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo", "office"],
   args: v.obj({ orderId: v.id("ord_"), expectedVersion: v.int({ min: 1 }), priority: v.int({ min: 0, max: 9, label: "우선순위" }), reason: v.str({ min: 2, max: 300, label: "사유" }) }),
 }).run(async (cx, a) => {
@@ -648,6 +659,7 @@ export function kpiDueAfter(o: { promised: string | null; kpiDue: string | null 
 
 export const changeDue = command({
   name: "order.changeDue",
+  planning: "RESCHEDULE",
   roles: ["office", "ceo"],
   args: v.obj({
     orderId: v.id("ord_"),

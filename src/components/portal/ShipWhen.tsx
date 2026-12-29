@@ -7,7 +7,7 @@ export function ShipWhen({ o, today }: { o: Parameters<typeof shipOutlook>[0]; t
   if (s.kind === "CANCELLED") return <>취소됨</>;
   if (s.kind === "DONE") return <>출하 완료</>;
   if (s.kind === "HOLD") return <b className="text-warn">출하 일정 미정</b>;
-  if (s.kind === "PAST") return <b className="text-warn">출하 일정 확인 중</b>;
+  if (s.kind === "PAST" || s.kind === "CHECKING") return <b className="text-warn">출하 일정 확인 중</b>;
   return (
     <span data-testid="ship-when">
       출하 예정 {day(s.date)}

@@ -191,7 +191,8 @@ function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
     if (r) {
       setEdit({});
       setNote("");
-      toast("ok", `제조조건 v${r.version}을 저장했습니다.`);
+      const m = movedText(`제조조건 v${r.version}을 저장했습니다.`, r);
+      toast(m.tone, m.text);
     }
   }
   return (

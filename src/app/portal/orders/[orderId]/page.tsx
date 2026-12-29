@@ -17,7 +17,7 @@ import { Badge, Card, KV, LinkButton, Meter, Notice } from "@/components/ui/ui";
 
 interface OD {
   today: string;
-  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; due_prev: string | null; due_note: string; due_changed_at: string | null; step: number; steps: string[] };
+  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; ship_unknown: boolean; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; due_prev: string | null; due_note: string; due_changed_at: string | null; step: number; steps: string[] };
   lines: { id: string; line_no: number; description: string; qty: number; unit_price: number; amount: number; cut_qty: number; passed_qty: number; shipped_qty: number }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; delivered_at: string | null; vehicle: string; received_by: string; lines: { orderLineId: string; qty: number }[]; version: number }[];
   invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; paid: number }[];
@@ -34,6 +34,13 @@ function ShipLine({ o, today }: { o: OD["order"]; today: string }) {
       <span data-testid="ship-hold">
         출하 일정 <b className="text-warn">미정</b>
         <span className="ml-2">보류가 풀리면 새 일정을 안내해 드립니다</span>
+      </span>
+    );
+  if (s.kind === "CHECKING")
+    return (
+      <span data-testid="ship-checking">
+        출하 일정 <b className="text-warn">확인 중</b>
+        <span className="ml-2">담당자가 일정을 확인해 연락드립니다</span>
       </span>
     );
   if (s.kind === "PAST")

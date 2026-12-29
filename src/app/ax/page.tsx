@@ -39,7 +39,7 @@ interface Dash {
   role: string;
   queue: Record<string, number>;
   pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; margin_grade: MarginGrade | null }[];
-  lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string; status: string; customer_name: string; late_days: number; late_fee?: number | null }[];
+  lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string | null; no_sheet: number; status: string; customer_name: string; late_days: number; late_fee?: number | null }[];
   /** 늦는 주문 전체 (목록은 약속일이 이른 8건) */
   lateSum: { count: number; fee?: number; feeUnknown?: number };
   dueSoon: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string | null; status: string; customer_name: string }[];
@@ -188,7 +188,7 @@ export default function TodayPage() {
                             <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
                           </p>
                           <p className="text-[0.74rem] text-ink-3">
-                            약속 {day(o.promised_date)} → 예상 <b className="text-bad">{day(o.forecast_ship)}</b> ({o.late_days}일 늦음{!o.planned_ship_date && " · 계획 전"})
+                            약속 {day(o.promised_date)} → {o.no_sheet > 0 ? <b className="text-bad">맞는 원판 규격이 없어 출하일 계산 불가</b> : <>예상 <b className="text-bad">{day(o.forecast_ship)}</b> ({o.late_days}일 늦음)</>}
                           </p>
                           {o.late_fee !== undefined && <p className="num text-[0.74rem] text-ink-2">{o.late_fee === null ? "지체상금 조건 미입력" : o.late_fee === 0 ? "지체상금 없음" : `예상 지체상금 ${won(o.late_fee)}`}</p>}
                         </div>

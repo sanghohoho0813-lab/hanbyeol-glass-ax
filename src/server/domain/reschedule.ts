@@ -1,36 +1,60 @@
 /** 일정 다시 계산 → 저장 — 생산·출하·원판 입고가 함께 쓴다 (서로 부르는 파일이 돌지 않게 따로 둔다) */
 import { STAGES } from "@/lib/engine/schedule";
-import { newId, type Cx } from "../kernel";
+import { newId, registerPlanningHook, type Cx } from "../kernel";
+import { elevated } from "../context";
 import { activeConfig, materials, remainingWork, shipDates } from "./common";
+import { lockInventory } from "./lock";
 
-/** 이번 일로 약속일을 넘기게 된 주문 (전에는 지킬 수 있었던 것) */
+/** 약속일을 넘기게 됐는데 아직 알리지 않은 주문 */
 export interface NewlyLate {
   orderId: string;
   caseNo: string;
   due: string;
+  /** 이번 일 때문인가 — false면 이 일을 하기 전에 이미 늦어져 있던 것 (날이 지났거나 진행이 바뀌어서 — 엉뚱한 일을 탓하지 않는다) */
+  caused: boolean;
   /** null = 맞는 원판 규격이 없어 날짜를 말할 수 없음 */
   ship: string | null;
 }
 
-/**
- * 열린 주문 전체의 공정 일정을 다시 계산해 production_jobs·출하 예정일 저장, 변경 전후 비교 반환.
- * 저장한 출하 예정일은 거래처 화면에도 나온다 → 약속일을 넘기게 된 주문은 조용히 바뀌지 않게 내부에 알린다 (why: 무엇 때문에).
- */
-export async function rescheduleAll(cx: Cx, why = "일정 다시 계산") {
+/** 지금 기준 열린 주문 전체의 예상 출하 (저장하지 않음) */
+async function shipsNow(cx: Cx) {
   const cfg = await activeConfig(cx.tx);
   const work = await remainingWork(cx.tx, cfg, await materials(cx.tx), cx.today);
-  const late: NewlyLate[] = [];
-  if (!work.length) return { impacts: [], items: [], late };
   const res = shipDates(work, cfg, cx.today);
-  const impacts: { caseNo: string; before: string | null; after: string | null; due?: string; late: boolean }[] = [];
-  for (const it of res.items) {
+  const items = res.items.map((it) => {
     const o = work.find((x) => x.id === it.id)!;
     // 만들 것이 끝난 주문은 잡아 둔 출하일을 지킨다 (다른 계획을 세울 때마다 하루씩 밀리지 않게). 약속보다 늦게 잡혀 있던 날짜는 지키지 않는다 — 이미 지난 날짜면 다음 근무일로
     // 들어갈 원판 규격이 없는 주문은 만들 수 없다 → 날짜를 적지 않는다
     const ship = o.noSheet ? null : !it.slots.length && o.plannedShip && o.plannedShip > it.shipDate && (!it.due || o.plannedShip <= it.due) ? o.plannedShip : it.shipDate;
-    if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: !it.onTime });
-    if (it.due && !(o.plannedShip && o.plannedShip > it.due) && (ship === null ? o.plannedShip !== null : ship > it.due)) late.push({ orderId: it.id, caseNo: o.caseNo, due: it.due, ship });
-    await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
+    return { it, o, ship, late: !!it.due && (ship === null || ship > it.due) };
+  });
+  return { items, overloaded: res.overloaded };
+}
+
+registerPlanningHook(async (cx, kind) => {
+  await lockInventory(cx.tx, cx.actor.companyId);
+  // 거래처의 발주 확정도 다른 주문의 일정을 바꾼다 → 서버가 내부 권한으로 계산하고, 결과는 거래처에 돌려주지 않는다
+  if (kind !== "RESCHEDULE") return;
+  const now = cx.actor.role === "customer" ? await elevated(cx.tx, () => shipsNow(cx)) : await shipsNow(cx);
+  cx.shipsBefore = new Map(now.items.map((x) => [x.it.id, { ship: x.ship, late: x.late }]));
+});
+
+/**
+ * 열린 주문 전체의 공정 일정을 다시 계산해 production_jobs·출하 예정일 저장, 변경 전후 비교 반환.
+ * 저장한 출하 예정일은 거래처 화면에도 나온다 → 약속일을 넘기게 된 주문은 조용히 바뀌지 않게 내부에 알린다.
+ * except: 이 일로 새로 생긴 주문처럼, 늦는다는 것을 다른 알림이 이미 말해 주는 주문
+ * 저장된 날짜는 며칠 전 값일 수 있다 → '이 일 때문'(why)인지는 명령을 시작할 때 오늘 기준으로 다시 계산한 값(cx.shipsBefore)과 견줘서만 말한다.
+ */
+export async function rescheduleAll(cx: Cx, why = "일정 다시 계산", except?: string) {
+  if (!cx.shipsBefore) throw new Error(`${cx.command}: rescheduleAll을 부르는 명령은 planning: "RESCHEDULE"이어야 합니다`);
+  const { items, overloaded } = await shipsNow(cx);
+  const late: NewlyLate[] = [];
+  const impacts: { caseNo: string; before: string | null; after: string | null; due?: string; late: boolean }[] = [];
+  for (const { it, o, ship, late: isLate } of items) {
+    if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: isLate });
+    const told = o.shipUnknown || (!!it.due && !!o.plannedShip && o.plannedShip > it.due);
+    if (isLate && !told && it.id !== except) late.push({ orderId: it.id, caseNo: o.caseNo, due: it.due!, ship, caused: !cx.shipsBefore.get(it.id)?.late });
+    await cx.tx.query(`update orders set planned_ship_date = $2, ship_unknown = $3 where id = $1`, [it.id, ship, ship === null]);
     await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
     if (o.noSheet) continue;
     // 일정에 남은 공정 = 아직 만들 것이 있다 → 재제작이 생기면 '완료'가 아니라 다시 '진행' (완료인데 미래 날짜로 보이던 문제)
@@ -45,6 +69,6 @@ export async function rescheduleAll(cx: Cx, why = "일정 다시 계산") {
       );
     }
   }
-  for (const l of late) await cx.emit({ type: "ORDER_LATE_RISK", entityType: "order", entityId: l.orderId, caseNo: l.caseNo, payload: { due: l.due, ship: l.ship, reason: why } });
-  return { impacts, late, items: res.items.map((i) => ({ caseNo: i.caseNo, shipDate: i.shipDate, due: i.due, onTime: i.onTime, lateDays: i.lateDays })), overloaded: res.overloaded };
+  for (const l of late) await cx.emit({ type: "ORDER_LATE_RISK", entityType: "order", entityId: l.orderId, caseNo: l.caseNo, payload: { due: l.due, ship: l.ship, reason: l.caused ? why : "오늘 기준으로 다시 계산한 결과" } });
+  return { impacts, late, items: items.map(({ it, ship, late: isLate }) => ({ caseNo: it.caseNo, shipDate: ship, due: it.due, onTime: !isLate, lateDays: it.lateDays })), overloaded };
 }

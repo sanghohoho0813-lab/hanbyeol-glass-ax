@@ -19,7 +19,7 @@ interface Home {
   customer: { id: string; name: string };
   rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; offered: boolean; label: string; replyBy: string | null }[];
   quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; shipPassed?: boolean; revision: number }[];
-  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
+  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; ship_unknown: boolean; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
   openInquiries: number;
   today: string;
@@ -34,7 +34,7 @@ export default function PortalHome() {
       {(d) => {
         const toDecide = d.quotes.filter((x) => x.status === "SENT" && !x.expired);
         // 보류·출하 예정이 약속일보다 늦은 주문을 먼저 (간편 보기에서 앞 2건만 바로 보여도 놓치지 않게)
-        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : ["PAST", "LATER"].includes(shipOutlook(o, d.today).kind) ? 1 : 2);
+        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : ["PAST", "CHECKING", "LATER"].includes(shipOutlook(o, d.today).kind) ? 1 : 2);
         const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status)).sort((a, b) => attention(a) - attention(b));
         const pending = d.rfqs.filter((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status));
         const declined = d.rfqs.filter((r) => r.status === "DECLINED");

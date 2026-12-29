@@ -7,6 +7,7 @@ import { shipDatePassed, SHIP_PASSED_MESSAGE, STALE_DRAFT_MESSAGE } from "@/lib/
 import { addDays, promiseDateOf } from "@/lib/engine/calendar";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
+import { rescheduleAll } from "./reschedule";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
 import { checkLines } from "@/lib/engine/rules";
 import { lineTitle } from "@/lib/engine/specFix";
@@ -529,6 +530,7 @@ export const rejectQuote = command({
 
 export const confirmOrder = command({
   name: "order.confirm",
+  planning: "RESCHEDULE",
   roles: ["customer", "office", "ceo"],
   args: v.obj({ quoteId: v.id("quo_"), poNo: v.dflt(v.str({ max: 60, label: "발주 번호" }), ""), siteName: v.opt(v.str({ max: 120 })), shipTo: v.opt(v.str({ max: 200 })), note: v.dflt(v.str({ max: 1000 }), "") }),
 }).run(async (cx, a) => {
@@ -611,7 +613,10 @@ export const confirmOrder = command({
     await cx.tx.query(`update rfqs set status = 'CONVERTED', version = version + 1, updated_at = now() where id = $1`, [q.rfq_id]);
     await cx.audit("order", orderId, prevOrder ? { amendedFrom: prevOrder.id } : null, { quoteId: q.id, supply: totals.supply_amount, poNo: a.poNo }, q.case_no);
     await cx.emit({ type: prevOrder ? "ORDER_AMENDED" : "ORDER_CONFIRMED", entityType: "order", entityId: orderId, caseNo: q.case_no, customerId: q.customer_id, payload: { quoteId: q.id, supply: totals.supply_amount, promisedDate: q.ship_date } });
-    return { orderId, caseNo: q.case_no, duplicate: false };
+    // 새 주문이 원판·설비를 나눠 쓰기 시작하면 다른 주문의 출하 예정일이 바뀔 수 있다 → 바로 다시 계산하고 담당자에게 알린다 (거래처에는 돌려주지 않는다)
+    const again = () => rescheduleAll(cx, `${prevOrder ? "주문 변경" : "새 주문 확정"} ${q.case_no}`, orderId);
+    const s = cx.actor.role === "customer" ? await elevated(cx.tx, again) : await again();
+    return { orderId, caseNo: q.case_no, duplicate: false, ...(cx.actor.role === "customer" ? {} : { moved: s.impacts.filter((x) => x.caseNo !== q.case_no).length, late: s.late }) };
 });
 
 /** 과거 주문을 그대로 다시 요청 (간편 재주문) — 사양 복사 후 새 견적 요청 */

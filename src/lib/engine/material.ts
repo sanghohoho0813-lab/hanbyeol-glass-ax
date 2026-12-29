@@ -8,7 +8,8 @@
  *  - 순서: 우선순위 → 약속일 → 주문 id (공정 일정과 같은 순서). 세워 둔 계획의 부족분도 같은 줄에 선다.
  *  - 양보: 어차피 다른 원판을 기다릴 주문이 잡은 재고는, 그 재고면 바로 시작할 수 있는 다른 주문에 넘긴다 (넘겨준 주문의 시작일은 그대로).
  *    같은 규격끼리 맞바꾸면 살 장수도 그대로다. 다른 규격 재고로 만들 수 있을 때는 그 주문만 다시 배치하므로 살 규격이 바뀔 수 있다.
- *  - 주문마다 따로 재단한다고 보고 나눈다. 여러 주문을 한꺼번에 재단하면 더 적게 들 수 있어 '함께 재단' 장수를 재질별로 따로 계산해 함께 보여준다.
+ *  - 남은 재고·입고 예정이 있는 규격은 새로 사라고 하지 않는다 (양보로 바뀐 몫도 재고 → 입고 예정 → 발주 순으로 다시 채운다).
+ *  - 주문마다 따로 재단한다고 보고 나눈다. 여러 주문을 한꺼번에 재단하면 더 적게 들 수 있어 '함께 재단' 장수는 cutTogether로 재질별로 따로 계산한다.
  *  - 등록된 원판 규격에 들어가지 않는 조각은 '맞는 규격 없음'으로 따로 센다 (모자라지 않는 것처럼 보이지 않게).
  *  - 값은 수량만 — 단가·금액은 다루지 않는다.
  *
@@ -82,8 +83,6 @@ export interface MaterialPlan {
   freeRemnants: RemnantStock[];
   /** 규격별 새 발주 필요 장수 (주문마다 따로 재단) */
   toOrder: { skuId: string; materialId: string; sheets: number }[];
-  /** 재질별: 한꺼번에 재단하면 새로 발주할 원판 구성 — 더 적게 들 때만 (규격이 바뀔 수 있어 규격별로 비교하지 않는다) */
-  together: { materialId: string; mix: { skuId: string; sheets: number }[] }[];
   /** 맞는 원판 규격이 없는 주문 */
   noSheet: { orderId: string; materialId: string; pieces: number }[];
   units: Unit[];
@@ -147,8 +146,7 @@ export function planMaterials(input: MaterialInput): MaterialPlan {
   const key = (q: Queued) => ("plan" in q ? `0|${q.plan.orderIds.join(",")}|${q.plan.skuId}` : `1|${q.demand.orderId}|${q.demand.materialId}`);
   queue.sort((a, b) => a.priority - b.priority || (a.due ?? "9999").localeCompare(b.due ?? "9999") || key(a).localeCompare(key(b)));
   const end = allocate(start, queue, input);
-  const res = summarize(end, input);
-  return { ...res, together: cutTogether(input, res.toOrder) };
+  return summarize(end, input);
 }
 
 /**
@@ -157,7 +155,7 @@ export function planMaterials(input: MaterialInput): MaterialPlan {
 export function addLast(base: MaterialPlan, demands: MatDemand[], input: MaterialInput): MaterialPlan {
   const start: State = { free: { ...base.free }, incoming: byDate(base.freeIncoming), remnants: base.freeRemnants, units: base.units.map((u) => ({ ...u, claims: u.claims.map((c) => ({ ...c })) })) };
   const end = allocate(start, demands.filter((d) => d.pieces.length).map((demand) => ({ priority: demand.priority, due: demand.due, demand })), input);
-  return { ...summarize(end, input), together: base.together };
+  return summarize(end, input);
 }
 
 interface State {
@@ -172,32 +170,35 @@ const nestStocks = (materialId: string, skus: SheetSku[], count: (skuId: string)
   ...skus.filter((s) => s.materialId === materialId).map((s): NestStock => ({ kind: "SHEET", id: s.id, materialId, w: s.widthMm, h: s.heightMm, unitCost: s.unitCost, available: count(s.id) })),
 ];
 
+/** 남은 것에서 가져온다: 재고 → 입고 예정(빠른 날부터) → 새 발주 */
+function take(st: State, input: MaterialInput, orderDate: string, skuId: string, sheets: number): SheetClaim[] {
+  const out: SheetClaim[] = [];
+  let left = sheets;
+  if (left > 0 && (st.free[skuId] ?? 0) > 0) {
+    const t = Math.min(left, st.free[skuId]);
+    st.free[skuId] -= t;
+    left -= t;
+    out.push({ skuId, sheets: t, from: "STOCK", date: input.today });
+  }
+  for (const inc of st.incoming) {
+    if (left <= 0) break;
+    if (inc.skuId !== skuId || inc.qty <= 0) continue;
+    const t = Math.min(left, inc.qty);
+    inc.qty -= t;
+    left -= t;
+    out.push({ skuId, sheets: t, from: "INCOMING", date: usableOn(inc.date, input.today, input.cfg) });
+  }
+  if (left > 0) out.push({ skuId, sheets: left, from: "ORDER", date: orderDate });
+  return out;
+}
+
 function allocate(st: State, queue: Queued[], input: MaterialInput): State {
   const { cfg, today, skus } = input;
   const opts = nestOf(cfg);
   const orderDate = arrivalIfOrderedToday(today, cfg);
   const matOf = (skuId: string) => [...skus, ...(input.retired ?? [])].find((s) => s.id === skuId)?.materialId ?? "";
   const incomingOf = (skuId: string) => sumOf(st.incoming, (i) => (i.skuId === skuId ? i.qty : 0));
-  const claim = (skuId: string, sheets: number): SheetClaim[] => {
-    const out: SheetClaim[] = [];
-    let left = sheets;
-    if (left > 0 && (st.free[skuId] ?? 0) > 0) {
-      const t = Math.min(left, st.free[skuId]);
-      st.free[skuId] -= t;
-      left -= t;
-      out.push({ skuId, sheets: t, from: "STOCK", date: today });
-    }
-    for (const inc of st.incoming) {
-      if (left <= 0) break;
-      if (inc.skuId !== skuId || inc.qty <= 0) continue;
-      const t = Math.min(left, inc.qty);
-      inc.qty -= t;
-      left -= t;
-      out.push({ skuId, sheets: t, from: "INCOMING", date: usableOn(inc.date, today, cfg) });
-    }
-    if (left > 0) out.push({ skuId, sheets: left, from: "ORDER", date: orderDate });
-    return out;
-  };
+  const claim = (skuId: string, sheets: number) => take(st, input, orderDate, skuId, sheets);
   for (const q of queue) {
     if ("plan" in q) {
       st.units.push({ orderIds: q.plan.orderIds, materialId: matOf(q.plan.skuId), claims: claim(q.plan.skuId, q.plan.sheets), unplaced: 0 });
@@ -211,7 +212,6 @@ function allocate(st: State, queue: Queued[], input: MaterialInput): State {
     st.units.push({ orderIds: [d.orderId], materialId: d.materialId, claims: Object.entries(r.metrics.sheetsBySku).flatMap(([skuId, n]) => claim(skuId, n)), unplaced: r.unplaced.length, demand: d, remnants });
   }
   yieldStock(st, input, orderDate);
-  st.incoming.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   return st;
 }
 
@@ -281,6 +281,9 @@ function renest(st: State, input: MaterialInput, orderDate: string, mine: Unit[]
   const n = nestOptimized(u.demand.pieces, nestStocks(u.materialId, input.skus, (id) => pool[id] ?? 0, rems), nestOf(input.cfg));
   const need = Object.entries(n.metrics.sheetsBySku).filter(([, k]) => k > 0);
   if (n.unplaced.length || need.some(([id, k]) => k > (pool[id] ?? 0))) return false;
+  // 해 보고, 누구라도 시작일이 늦어지면 없던 일로 한다
+  const before = new Map(st.units.flatMap((v) => v.orderIds).map((o) => [o, startOfOrder(o)]));
+  const saved = { free: { ...st.free }, incoming: st.incoming.map((i) => ({ ...i })), remnants: st.remnants, claims: st.units.map((v) => v.claims.map((c) => ({ ...c }))), mine: u.remnants };
   // 원래 잡았던 것은 돌려놓고
   for (const c of u.claims) {
     if (c.from === "STOCK") st.free[c.skuId] = (st.free[c.skuId] ?? 0) + c.sheets;
@@ -318,8 +321,16 @@ function renest(st: State, input: MaterialInput, orderDate: string, mine: Unit[]
   const used = new Set(n.stocks.filter((x) => x.kind === "REMNANT").map((x) => x.stockId));
   u.remnants = rems.filter((x) => used.has(x.id));
   st.remnants = rems.filter((x) => !used.has(x.id));
-  for (const v of st.units) v.claims = merge(v.claims);
-  return true;
+  // 넘겨주고 비운 자리는 '새 발주'가 아니라 남은 재고·입고 예정부터 채운다 (돌려놓은 것이 남아 있는데 또 사라고 하지 않게)
+  st.incoming.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  for (const v of st.units) v.claims = merge(v.claims.flatMap((c) => (c.from === "ORDER" ? take(st, input, orderDate, c.skuId, c.sheets) : [c])));
+  if ([...before].every(([o, d]) => startOfOrder(o) <= d)) return true;
+  st.free = saved.free;
+  st.incoming = saved.incoming;
+  st.remnants = saved.remnants;
+  u.remnants = saved.mine;
+  st.units.forEach((v, i) => (v.claims = saved.claims[i]));
+  return false;
 }
 const RANK = { STOCK: 0, INCOMING: 1, ORDER: 2 } as const;
 function merge(claims: SheetClaim[]): SheetClaim[] {
@@ -334,7 +345,7 @@ function merge(claims: SheetClaim[]): SheetClaim[] {
   return [...m.values()].sort((a, b) => a.skuId.localeCompare(b.skuId) || RANK[a.from] - RANK[b.from] || a.date.localeCompare(b.date));
 }
 
-function summarize(st: State, input: MaterialInput): Omit<MaterialPlan, "together"> {
+function summarize(st: State, input: MaterialInput): MaterialPlan {
   const { cfg, today } = input;
   const orderDate = arrivalIfOrderedToday(today, cfg);
   const orders = new Map<string, OrderMaterial>();
@@ -368,8 +379,11 @@ function summarize(st: State, input: MaterialInput): Omit<MaterialPlan, "togethe
   };
 }
 
-/** 같은 재질을 한꺼번에 재단한다면 (계획 부족분은 이미 배치가 정해져 있어 재고·입고 예정에서 먼저 뺀다) */
-function cutTogether(input: MaterialInput, separate: MaterialPlan["toOrder"]): MaterialPlan["together"] {
+/**
+ * 같은 재질을 한꺼번에 재단한다면 새로 발주할 원판 구성 — 더 적게 들 때만 (규격이 바뀔 수 있어 규격별로 비교하지 않는다).
+ * 계획 부족분은 이미 배치가 정해져 있어 재고·입고 예정에서 먼저 뺀다. 배치 계산이 무거워 소요 화면에서만 부른다.
+ */
+export function cutTogether(input: MaterialInput, separate: MaterialPlan["toOrder"]): { materialId: string; mix: { skuId: string; sheets: number }[] }[] {
   const { skus } = input;
   const all = new Map([...skus, ...(input.retired ?? [])].map((s) => [s.id, s]));
   const area = (mix: { skuId: string; sheets: number }[]) => sumOf(mix, (x) => x.sheets * areaOf(all.get(x.skuId)));
@@ -378,7 +392,7 @@ function cutTogether(input: MaterialInput, separate: MaterialPlan["toOrder"]): M
   for (const p of input.planShorts) if (p.orderIds.length && p.sheets > 0) planned.set(p.skuId, (planned.get(p.skuId) ?? 0) + p.sheets);
   const have = (id: string) => Math.max(0, input.available[id] ?? 0) + sumOf(input.incoming, (i) => (i.skuId === id ? Math.max(0, i.qty) : 0));
   const pool = (id: string) => Math.max(0, have(id) - (planned.get(id) ?? 0));
-  const out: MaterialPlan["together"] = [];
+  const out: ReturnType<typeof cutTogether> = [];
   // 따로 재단해도 모자라지 않은 재질은 함께 재단해도 모자라지 않다
   for (const m of [...new Set(separate.map((x) => x.materialId))].sort()) {
     const ds = input.demands.filter((d) => d.materialId === m && d.pieces.length).sort((a, b) => a.orderId.localeCompare(b.orderId));

@@ -122,6 +122,7 @@ const SCHEDULE_KEYS = ["shipLagDays", "purchaseLeadDays", "promiseBufferDays"] a
 
 export const updateFactoryConfig = command({
   name: "config.factory",
+  planning: "RESCHEDULE",
   roles: ["ceo"],
   args: v.obj({ patch: v.record(v.record(v.num({ min: 0, max: 1_000_000 }), { maxKeys: 40 }), { maxKeys: 20 }), status: v.oneOf(["HYPOTHESIS", "CONFIRMED"] as const, "확인 상태"), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
 }).run(async (cx, a) => {
@@ -159,7 +160,9 @@ export const updateFactoryConfig = command({
   await insertRow(cx.tx, "factory_configs", { id: newId("fcf"), company_id: cx.actor.companyId, version_no: version, status: a.status, config: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("factory_config", String(version), { version: cur.version_no }, { version, patch: a.patch, status: a.status, note: a.note });
   await cx.emit({ type: "FACTORY_CONFIG_CHANGED", entityType: "factory_config", entityId: String(version), payload: { version, status: a.status } });
-  return { version };
+  // 작업 시간·휴무일·조달 기간이 바뀌면 모든 주문의 출하 예정일이 달라진다
+  const s = await rescheduleAll(cx, "생산 기준 변경");
+  return { version, moved: s.impacts.length, late: s.late };
 });
 
 export const updateCostParams = command({
@@ -191,6 +194,7 @@ export const updateCostParams = command({
 
 export const upsertSku = command({
   name: "sku.upsert",
+  planning: "RESCHEDULE",
   // 원판 규격·기준 단가는 대표만 (단가가 들어 있으므로)
   roles: ["ceo"],
   // priceConfirmed: 실제 매입 단가(거래명세서·견적서)로 확인한 값이면 true — 아니면 가설(데모·추정) 단가로 표시

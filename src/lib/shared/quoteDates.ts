@@ -31,16 +31,19 @@ export function validLeftLabel(validUntil: string | null | undefined, today: str
  * 거래처 화면의 출하 예정일 안내 — 지난 날짜를 '출하 예정일'로 계속 보여 주지 않는다.
  * 내부의 '지금 기준 예상'은 담당자가 확인하기 전 값이라 거래처에 보내지 않고, 확인 중이라고만 알린다.
  * - 보류 중이면 날짜를 약속하지 않는다 (HOLD)
+ * - 계산할 수 없는 상태(ship_unknown)면 약속일을 '예정일'로 계속 보여 주지 않고 확인 중이라고만 한다 (CHECKING) — 이유는 내부 화면에서 본다
+ * - 생산계획을 세우기 전(CONFIRMED)에는 더 일찍 끝날 것 같아도 약속일로 안내한다 (주문이 들어올 때마다 날짜가 앞뒤로 흔들리지 않게)
  * - 새 출하일에 합의했으면 그 날짜가 기준이다: 공장에서 더 일찍 끝나도 '예정일'을 앞당겨 적지 않는다
  * 거래처가 보는 모든 화면(홈·거래 내역·주문 상세)이 이 함수 하나를 쓴다.
  */
-export type ShipOutlook = { kind: "CANCELLED" | "DONE" | "HOLD" | "PAST" | "LATER" | "OK"; date: string | null };
-export function shipOutlook(o: { status: string; customer_stage: string; promised_date: string | null; planned_ship_date: string | null; due_changed_at?: Date | string | null }, today: string): ShipOutlook {
+export type ShipOutlook = { kind: "CANCELLED" | "DONE" | "HOLD" | "CHECKING" | "PAST" | "LATER" | "OK"; date: string | null };
+export function shipOutlook(o: { status: string; customer_stage: string; promised_date: string | null; planned_ship_date: string | null; ship_unknown?: boolean; due_changed_at?: Date | string | null }, today: string): ShipOutlook {
   if (o.status === "CANCELLED") return { kind: "CANCELLED", date: null };
-  const agreed = o.due_changed_at && o.promised_date && (!o.planned_ship_date || o.planned_ship_date < o.promised_date) ? o.promised_date : null;
+  const agreed = (o.due_changed_at || o.status === "CONFIRMED") && o.promised_date && (!o.planned_ship_date || o.planned_ship_date < o.promised_date) ? o.promised_date : null;
   const date = agreed ?? o.planned_ship_date ?? o.promised_date;
   if (["SHIPPED", "CLOSED"].includes(o.status) || o.customer_stage === "DELIVERED") return { kind: "DONE", date };
   if (o.status === "ON_HOLD" || o.customer_stage === "ON_HOLD") return { kind: "HOLD", date: null };
+  if (o.ship_unknown) return { kind: "CHECKING", date: null };
   if (date && date < today) return { kind: "PAST", date };
   if (o.planned_ship_date && o.promised_date && o.planned_ship_date > o.promised_date) return { kind: "LATER", date };
   return { kind: "OK", date };

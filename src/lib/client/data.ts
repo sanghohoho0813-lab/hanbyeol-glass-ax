@@ -144,7 +144,7 @@ export function useCommand() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const keyRef = useRef<string | null>(null);
-  const run = useCallback(async <T = unknown,>(name: string, args: unknown): Promise<T | null> => {
+  const run = useCallback(async <T = unknown,>(name: string, args: unknown, onError?: (e: ApiError) => void): Promise<T | null> => {
     setBusy(true);
     setError(null);
     keyRef.current ??= newKey();
@@ -155,6 +155,8 @@ export function useCommand() {
     } catch (e) {
       const err = e as ApiError;
       setError(err);
+      // 화면에 오류 자리가 없는 버튼은 여기서 바로 알린다 (run 뒤에 error를 읽으면 아직 이전 값이라 첫 실패가 보이지 않는다)
+      onError?.(err);
       // 네트워크가 아닌 오류(검증·충돌 등)는 다음 시도에 새 키 사용
       if (!err.network) keyRef.current = null;
       return null;

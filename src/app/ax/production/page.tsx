@@ -1,6 +1,7 @@
 "use client";
 /** 생산계획 — 계획 전 주문 묶기(통합 생산) · 원판·잔재 배치 계획 · 작업 지시 · 강화로 대기 · 공정 부하 · 긴급 주문 영향 미리보기 */
 import Link from "next/link";
+import { movedText } from "@/lib/client/moved";
 import { useGlass } from "@/lib/client/glass";
 import { SheetWait } from "@/components/inventory/SheetWait";
 import { LateFeeChange } from "@/components/LateFee";
@@ -57,7 +58,7 @@ function Production() {
         right={
           <>
             {canPlan && <AiButton actionId="PRODUCTION_MERGE_ANALYSIS" />}
-            <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done="전체 일정을 다시 계산했습니다.">
+            <CmdButton name="schedule.recompute" args={{}} icon={<RefreshCw size={16} />} done={(r) => movedText("전체 일정을 다시 계산했습니다.", r)}>
               일정 다시 계산
             </CmdButton>
           </>
@@ -390,7 +391,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
 }
 
 function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () => void; order?: Board["orders"][number] }) {
-  const q = useQuery<{ before?: { shipDate: string; lateDays: number }; after?: { shipDate: string; lateDays: number }; impacts: { id: string; caseNo: string; label: string; due?: string; before: string; after: string; slipDays: number; becameLate: boolean }[]; fee?: FeeChange }>("schedule.rushPreview", { orderId });
+  const q = useQuery<{ noSheet?: number; before?: { shipDate: string; lateDays: number }; after?: { shipDate: string; lateDays: number }; impacts: { id: string; caseNo: string; label: string; due?: string; before: string; after: string; slipDays: number; becameLate: boolean }[]; fee?: FeeChange }>("schedule.rushPreview", { orderId });
   const slipped = (q.data?.impacts ?? []).filter((i) => i.slipDays > 0);
   // 올려도 날짜가 같으면 '좋아짐'처럼 초록으로 보여 주지 않는다
   const gain = !!q.data?.before && !!q.data.after && q.data.after.shipDate < q.data.before.shipDate;
@@ -400,6 +401,12 @@ function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () =
         <LoadingBlock rows={4} />
       ) : q.error ? (
         <ErrorBox error={q.error} retry={() => void q.refetch()} />
+      ) : q.data?.noSheet ? (
+        <div data-testid="rush-no-sheet">
+          <Notice tone="bad" title="맞는 원판 규격이 없어 출하일을 계산할 수 없습니다">
+            사용 중인 원판 규격 어디에도 들어가지 않는 조각이 {q.data.noSheet}개 있습니다. 순서를 올려도 만들 수 없으니, 대표가 운영 설정에서 규격을 다시 켜거나 새로 등록해야 합니다.
+          </Notice>
+        </div>
       ) : (
         <div className="space-y-4">
           <p className="text-[0.84rem] text-ink-3">저장하지 않고 계산만 합니다. 이 주문을 우선순위 0(최우선)으로 올리면:</p>

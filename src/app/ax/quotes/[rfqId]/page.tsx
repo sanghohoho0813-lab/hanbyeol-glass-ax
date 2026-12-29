@@ -8,6 +8,7 @@ import { useFreshOpen } from "@/lib/client/freshOpen";
 import { use, useMemo, useState } from "react";
 import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
+import { movedText } from "@/lib/client/moved";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { CHANNEL_LABEL, EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL, QUOTE_STATUS, RFQ_STATUS, ORDER_STATUS_LABEL } from "@/lib/client/labels";
@@ -524,7 +525,8 @@ function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?:
     const o = await confirm.run<{ orderId: string }>("order.confirm", { quoteId: latest.id, poNo: po });
     if (o) {
       setOpen(false);
-      toast("ok", "발주 확정 — 생산계획 대기 목록에 올렸습니다.");
+      const m = movedText("발주 확정 — 생산계획 대기 목록에 올렸습니다.", o);
+      toast(m.tone, m.text);
     }
   }
   return (

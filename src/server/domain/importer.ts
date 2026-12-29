@@ -16,7 +16,7 @@ import type { DataClass, Role } from "@/lib/shared/roles";
 import { command, insertRow, newId, nextNumber, one, yymmdd, type Cx } from "../kernel";
 import { elevated } from "../context";
 import type { Tx } from "../sql";
-import { addMove, lockInventory, skuBalance } from "./inventory";
+import { addMove, shortReason, skuBalance, skuLabel } from "./inventory";
 import { rescheduleAll } from "./reschedule";
 
 export const KINDS = ["CUSTOMERS", "SHEET_STOCK", "REMNANTS"] as const;
@@ -114,6 +114,7 @@ const migratedClass = (c: DataClass): DataClass => (c === "LIVE" ? "MIGRATED" : 
 
 export const importCommit = command({
   name: "import.commit",
+  planning: "RESCHEDULE",
   roles: ["ceo", "office"],
   args: v.obj({ kind: v.oneOf(KINDS, "자료 종류"), fileName: v.dflt(v.str({ max: 120 }), ""), rows: rowsArg, confirmDuplicate: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
@@ -122,7 +123,6 @@ export const importCommit = command({
   const contentHash = createHash("sha256").update(JSON.stringify({ k: a.kind, r: a.rows })).digest("hex");
   const same = (await cx.tx.query<{ id: string; created_at: Date | string }>(`select id, created_at from import_batches where kind = $1 and content_hash = $2 and status = 'DONE' limit 1`, [a.kind, contentHash]))[0];
   if (same && !a.confirmDuplicate) throw new AppError("DUPLICATE", "같은 내용의 자료를 이미 이관했습니다. 그래도 한 번 더 넣으려면 확인을 눌러주세요.", { matches: [{ name: `이관 묶음 ${same.id}`, reason: "같은 파일 내용" }], confirmArg: "confirmDuplicate" });
-  if (a.kind !== "CUSTOMERS") await lockInventory(cx.tx, cx.actor.companyId);
   const rows = await checkRows(cx.tx, a.kind, a.rows);
   const s = summary(rows);
   if (s.error > 0) {
@@ -191,6 +191,7 @@ export const importCommit = command({
 /** 묶음 되돌리기 — 이후 업무에 쓰인 자료가 하나라도 있으면 전부 거부 (부분 되돌리기 없음) */
 export const importRevert = command({
   name: "import.revert",
+  planning: "RESCHEDULE",
   roles: ["ceo", "office"],
   args: v.obj({ batchId: v.id("imp_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "되돌리는 사유" }) }),
 }).run(async (cx, a) => {
@@ -211,19 +212,22 @@ export const importRevert = command({
     await cx.tx.query(`delete from customers where id = any($1)`, [ids]);
     await cx.audit("import_batch", a.batchId, { customers: before }, { reverted: true, reason: a.reason });
   } else if (b.kind === "SHEET_STOCK") {
-    await lockInventory(cx.tx, cx.actor.companyId);
-    const lots = await cx.tx.query<{ id: string; sku_id: string; lot_no: string; qty_received: number; moved: number }>(
-      `select l.id, l.sku_id, l.lot_no, l.qty_received, coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind <> 'RECEIPT'),0)::int as moved from sheet_lots l where l.id = any($1)`,
+    const all = await cx.tx.query<{ id: string; sku_id: string; lot_no: string; qty_received: number; cancelled_at: Date | string | null; moved: number }>(
+      `select l.id, l.sku_id, l.lot_no, l.qty_received, l.cancelled_at, coalesce((select sum(m.d_on_hand) from inventory_moves m where m.lot_id = l.id and m.kind <> 'RECEIPT'),0)::int as moved from sheet_lots l where l.id = any($1)`,
       [ids],
     );
+    // 이미 하나씩 취소한 LOT는 재고가 돌아와 있다 → 남은 것만 되돌린다
+    const lots = all.filter((l) => !l.cancelled_at);
     for (const l of lots) if (Number(l.moved) !== 0) used.push(`LOT ${l.lot_no}`);
     if (used.length) throw stateError(`이미 사용된 LOT가 있어 되돌릴 수 없습니다: ${used.slice(0, 5).join(", ")}${used.length > 5 ? " 외" : ""}. 재고 조정으로 처리하세요.`, { used });
     for (const l of lots) {
       const bal = await skuBalance(cx.tx, l.sku_id);
-      if (bal.available < l.qty_received) throw stateError(`${l.sku_id} 원판이 생산계획에 예약되어 있어 되돌릴 수 없습니다 (가용 ${bal.available}장).`);
+      if (bal.available < l.qty_received) throw stateError(`${await skuLabel(cx.tx, l.sku_id)}: ${shortReason(bal, l.qty_received)} 그래서 이 묶음은 되돌릴 수 없습니다.`);
       // 삭제하지 않고 보정 이동으로 0으로 만든다 (원장 추적 유지)
       await addMove(cx, { skuId: l.sku_id, kind: "ADJUST", dOnHand: -l.qty_received, dReserved: 0, refType: "import-revert", refId: a.batchId, lotId: l.id, note: `이관 취소: ${a.reason}` });
     }
+    // 취소한 LOT로 표시해야 같은 LOT 번호로 바로잡아 다시 넣을 수 있다
+    await cx.tx.query(`update sheet_lots set cancelled_at = $2, cancel_reason = $3 where id = any($1)`, [lots.map((l) => l.id), cx.now, `이관 취소: ${a.reason}`.slice(0, 300)]);
     await cx.audit("import_batch", a.batchId, { lots: lots.map((l) => ({ id: l.id, lotNo: l.lot_no, qty: l.qty_received })) }, { reverted: true, reason: a.reason });
   } else {
     const rems = await cx.tx.query<{ id: string; status: string }>(`select id, status from remnants where id = any($1)`, [ids]);

@@ -230,9 +230,9 @@ export async function materialInput(tx: Tx, cfg: FactoryConfig, today: string): 
  * 공정별로 아직 안 끝난 수량만 센다 (이미 끝난 재단·강화를 다시 할 일로 세지 않는다).
  * 원판이 모자란 주문은 원판이 들어오는 날부터 시작할 수 있다 (material: 원판 몫 계산을 이미 했으면 넘긴다).
  */
-export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, material?: MaterialPlan): Promise<(WorkItem & { plannedShip: string | null; status: string; noSheet: number })[]> {
-  const orders = await tx.query<{ id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; priority: number; customer_name: string }>(
-    `select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status = any($1) order by o.promised_date nulls last, o.id`,
+export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, material?: MaterialPlan): Promise<(WorkItem & { plannedShip: string | null; shipUnknown: boolean; status: string; noSheet: number })[]> {
+  const orders = await tx.query<{ id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; ship_unknown: boolean; priority: number; customer_name: string }>(
+    `select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.ship_unknown, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status = any($1) order by o.promised_date nulls last, o.id`,
     [[...TO_SHIP_STATUSES]],
   );
   if (!orders.length) return [];
@@ -250,13 +250,13 @@ export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[]
       ...of((l) => stageLeft(l).laminate, ["LAMINATE"]),
       ...of((l) => stageLeft(l).inspect, ["INSPECT"]),
     ];
-    return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: mp.orders.get(o.id)?.release ?? "0000-00-00", stages, plannedShip: o.planned_ship_date, status: o.status, noSheet: mp.orders.get(o.id)?.unplaced ?? 0 };
+    return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: mp.orders.get(o.id)?.release ?? "0000-00-00", stages, plannedShip: o.planned_ship_date, shipUnknown: o.ship_unknown, status: o.status, noSheet: mp.orders.get(o.id)?.unplaced ?? 0 };
   });
 }
 
 /** 견적·긴급 계산에 넣는 다른 주문의 남은 작업 (할 일이 남은 주문만) */
 export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], today: string, material?: MaterialPlan): Promise<WorkItem[]> {
-  return (await remainingWork(tx, cfg, mats, today, material)).filter((w) => w.stages.length).map(({ plannedShip: _p, status: _s, noSheet: _n, ...w }) => w);
+  return (await remainingWork(tx, cfg, mats, today, material)).filter((w) => w.stages.length).map(({ plannedShip: _p, shipUnknown: _u, status: _s, noSheet: _n, ...w }) => w);
 }
 
 export interface ShipForecast {
@@ -274,6 +274,9 @@ export interface ShipForecast {
   /** 늦게 들어올 발주를 기다리지 않고 오늘 따로 발주했을 때의 출하일 (더 빠를 때만) */
   shipIfOrdered: string | null;
 }
+
+/** 약속일을 지키기 어려운 주문인가 — 날짜로 늦거나, 맞는 원판 규격이 없어 날짜를 말할 수도 없거나 (모든 화면의 '지연 위험'이 이 판정 하나) */
+export const atRisk = (f: Pick<ShipForecast, "lateDays" | "noSheet">) => f.lateDays > 0 || f.noSheet > 0;
 
 /**
  * 지금 기준 출하 예상 (저장하지 않음). 저장된 계획 출하일은 계획을 세운 날의 값이라

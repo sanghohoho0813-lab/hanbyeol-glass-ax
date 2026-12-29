@@ -12,15 +12,23 @@ import { rescheduleAll } from "./reschedule";
 import { elevated } from "../context";
 import type { Tx } from "../sql";
 
-export async function lockInventory(tx: Tx, companyId: string) {
-  await tx.query(`select pg_advisory_xact_lock(hashtext($1))`, [`inv:${companyId}`]);
-}
-
 export async function skuBalance(tx: Tx, skuId: string): Promise<{ onHand: number; reserved: number; available: number }> {
   const r = (await tx.query<{ on_hand: number; reserved: number }>(`select coalesce(sum(d_on_hand),0)::int as on_hand, coalesce(sum(d_reserved),0)::int as reserved from inventory_moves where sku_id = $1`, [skuId]))[0];
   const onHand = Number(r?.on_hand ?? 0);
   const reserved = Number(r?.reserved ?? 0);
   return { onHand, reserved, available: onHand - reserved };
+}
+
+/** 화면에 보이는 원판 이름 (코드 대신) */
+export async function skuLabel(tx: Tx, skuId: string): Promise<string> {
+  const s = (await tx.query<{ name: string; width_mm: number; height_mm: number }>(`select m.name, s.width_mm, s.height_mm from sheet_skus s join materials m on m.id = s.material_id where s.id = $1`, [skuId]))[0];
+  return s ? `${s.name} ${s.width_mm}×${s.height_mm}` : skuId;
+}
+
+/** 넣은 만큼 되돌릴 재고가 없는 이유 — 계획이 잡았는지, 이미 조정·사용으로 줄었는지 가려서 말한다 */
+export function shortReason(b: { onHand: number; reserved: number; available: number }, qty: number): string {
+  if (b.onHand >= qty) return `생산계획이 잡고 있어 뺄 수 없습니다 (재고 ${b.onHand}장 중 계획이 잡은 것 ${b.reserved}장 · 되돌릴 것 ${qty}장). 계획을 먼저 취소해주세요.`;
+  return `재고 조정이나 재단으로 이미 줄었습니다 (지금 재고 ${b.onHand}장 · 되돌릴 것 ${qty}장). 남은 차이는 '재고 조정'으로 맞춰주세요.`;
 }
 
 async function assertBalance(tx: Tx, skuId: string) {
@@ -113,13 +121,13 @@ async function applyReceipt(cx: Cx, purchaseId: string, skuId: string, qty: numb
 
 export const receiveLot = command({
   name: "inventory.receive",
+  planning: "RESCHEDULE",
   roles: ["production", "office", "ceo"],
   args: v.obj({ skuId: v.id(), lotNo: v.str({ min: 1, max: 60, label: "LOT 번호" }), supplier: v.dflt(v.str({ max: 80 }), ""), receivedOn: v.date("입고일"), qty: v.int({ min: 1, max: 5000, label: "수량" }), unitCost: v.opt(v.int({ min: 0, max: 10_000_000, label: "장당 단가" })), purchaseId: v.opt(v.id("sho_")), noPurchase: v.dflt(v.bool(), false), over: v.dflt(v.bool(), false) }),
 }).run(async (cx, a) => {
     // 매입 단가: 대표만 직접 입력 · 비우면 원판 규격의 기준 단가(서버가 읽음) — 영업·생산은 단가를 보지도 넣지도 않는다
     if (a.unitCost !== undefined && cx.actor.role !== "ceo") throw new AppError("FORBIDDEN", "매입 단가 입력은 대표만 할 수 있습니다. 단가를 비우면 기준 단가로 기록됩니다.");
     if (a.receivedOn > cx.today) throw new AppError("VALIDATION", "입고일은 오늘까지만 적을 수 있습니다. 들어올 원판은 '발주 기록'으로 적어주세요.");
-    await lockInventory(cx.tx, cx.actor.companyId);
     await one(cx.tx, `select id from sheet_skus where id = $1`, [a.skuId], "원판 규격");
     // 기다리는 발주가 있는데 잇지 않고 적으면 같은 원판이 재고와 '들어올 원판'에 두 번 잡힌다
     if (!a.purchaseId && !a.noPurchase) {
@@ -146,16 +154,16 @@ export const receiveLot = command({
 /** 잘못 적은 입고 취소 — 기록은 남기고 재고는 반대 이동으로 되돌린다. 발주와 이었으면 그 발주도 다시 기다리는 상태로 */
 export const cancelReceipt = command({
   name: "inventory.cancelReceipt",
+  planning: "RESCHEDULE",
   roles: ["production", "office", "ceo"],
   args: v.obj({ lotId: v.id("lot_"), reason: v.str({ min: 2, max: 300, label: "취소 사유" }) }),
 }).run(async (cx, a) => {
-  await lockInventory(cx.tx, cx.actor.companyId);
   const l = await one<{ sku_id: string; lot_no: string; qty_received: number; sheet_order_id: string | null; cancelled_at: Date | string | null }>(cx.tx, `select sku_id, lot_no, qty_received, sheet_order_id, cancelled_at from sheet_lots where id = $1 for update`, [a.lotId], "입고 LOT");
   if (l.cancelled_at) throw stateError("이미 취소한 입고입니다.");
   const moved = Number((await cx.tx.query<{ n: number }>(`select coalesce(sum(d_on_hand),0)::int as n from inventory_moves where lot_id = $1 and kind <> 'RECEIPT'`, [a.lotId]))[0].n);
   if (moved !== 0) throw stateError("이미 재단에 쓰거나 되돌린 LOT라 취소할 수 없습니다. 남은 수량 차이는 '재고 조정'으로 맞춰주세요.");
   const bal = await skuBalance(cx.tx, l.sku_id);
-  if (bal.available < l.qty_received) throw stateError(`이 원판은 생산계획이 잡고 있어 취소할 수 없습니다 (쓸 수 있는 재고 ${bal.available}장 · 이 입고 ${l.qty_received}장). 계획을 먼저 취소해주세요.`);
+  if (bal.available < l.qty_received) throw stateError(`이 원판은 ${shortReason(bal, l.qty_received)}`);
   await addMove(cx, { skuId: l.sku_id, kind: "ADJUST", dOnHand: -l.qty_received, dReserved: 0, refType: "receipt_cancel", refId: a.lotId, lotId: a.lotId, note: `입고 취소: ${a.reason}` });
   await cx.tx.query(`update sheet_lots set cancelled_at = $2, cancel_reason = $3 where id = $1`, [a.lotId, cx.now, a.reason]);
   if (l.sheet_order_id)
@@ -168,11 +176,11 @@ export const cancelReceipt = command({
 
 export const adjustStock = command({
   name: "inventory.adjust",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ skuId: v.id(), delta: v.int({ min: -5000, max: 5000, label: "조정 수량" }), reason: v.str({ min: 2, max: 300, label: "조정 사유" }) }),
 }).run(async (cx, a) => {
     if (a.delta === 0) throw new AppError("VALIDATION", "조정 수량을 입력해주세요.");
-    await lockInventory(cx.tx, cx.actor.companyId);
     const before = await skuBalance(cx.tx, a.skuId);
     await addMove(cx, { skuId: a.skuId, kind: "ADJUST", dOnHand: a.delta, dReserved: 0, refType: "adjust", note: a.reason });
     const after = await skuBalance(cx.tx, a.skuId);
@@ -184,6 +192,7 @@ export const adjustStock = command({
 
 export const addRemnant = command({
   name: "remnant.add",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ materialId: v.id(), widthMm: v.int({ min: 50, max: 4000, label: "가로" }), heightMm: v.int({ min: 50, max: 4000, label: "세로" }), location: v.dflt(v.str({ max: 60 }), "") }),
 }).run(async (cx, a) => {
@@ -198,6 +207,7 @@ export const addRemnant = command({
 
 export const scrapRemnant = command({
   name: "remnant.scrap",
+  planning: "RESCHEDULE",
   roles: ["production", "ceo"],
   args: v.obj({ remnantId: v.id("rem_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "폐기 사유" }) }),
 }).run(async (cx, a) => {

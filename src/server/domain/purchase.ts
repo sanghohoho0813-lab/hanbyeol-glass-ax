@@ -9,7 +9,6 @@ import { addDays } from "@/lib/engine/calendar";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, one, updateVersioned, type Cx } from "../kernel";
 import { activeConfig, materialPlan } from "./common";
-import { lockInventory } from "./inventory";
 import { rescheduleAll } from "./reschedule";
 
 const MAX_DAYS = 365;
@@ -21,6 +20,7 @@ function assertExpected(cx: Cx, d: string) {
 
 export const orderSheets = command({
   name: "purchase.order",
+  planning: "RESCHEDULE",
   roles: ["production", "office", "ceo"],
   args: v.obj({
     skuId: v.id(),
@@ -34,7 +34,6 @@ export const orderSheets = command({
   const orderedOn = a.orderedOn ?? cx.today;
   if (orderedOn > cx.today) throw new AppError("VALIDATION", "발주일은 오늘까지만 적을 수 있습니다.");
   assertExpected(cx, a.expectedOn);
-  await lockInventory(cx.tx, cx.actor.companyId);
   await one(cx.tx, `select id from sheet_skus where id = $1 and active`, [a.skuId], "원판 규격");
   const id = newId("sho");
   await insertRow(cx.tx, "sheet_orders", { id, company_id: cx.actor.companyId, sku_id: a.skuId, supplier: a.supplier, qty: a.qty, ordered_on: orderedOn, expected_on: a.expectedOn, note: a.note, data_class: cx.dataClass, created_by: cx.actor.memberId, created_at: cx.now, updated_at: cx.now });
@@ -55,10 +54,10 @@ const open = (cx: Cx, id: string) => one<{ status: string; sku_id: string; qty: 
 
 export const updatePurchase = command({
   name: "purchase.update",
+  planning: "RESCHEDULE",
   roles: ["production", "office", "ceo"],
   args: v.obj({ purchaseId: v.id("sho_"), expectedVersion: v.int({ min: 1 }), expectedOn: v.date("입고 예정일"), reason: v.str({ min: 2, max: 300, label: "바뀐 이유" }) }),
 }).run(async (cx, a) => {
-  await lockInventory(cx.tx, cx.actor.companyId);
   const p = await open(cx, a.purchaseId);
   if (p.status !== "ORDERED") throw stateError("이미 끝난 발주입니다.");
   assertExpected(cx, a.expectedOn);
@@ -73,10 +72,10 @@ export const updatePurchase = command({
 
 export const cancelPurchase = command({
   name: "purchase.cancel",
+  planning: "RESCHEDULE",
   roles: ["production", "office", "ceo"],
   args: v.obj({ purchaseId: v.id("sho_"), expectedVersion: v.int({ min: 1 }), reason: v.str({ min: 2, max: 300, label: "취소 사유" }) }),
 }).run(async (cx, a) => {
-  await lockInventory(cx.tx, cx.actor.companyId);
   const p = await open(cx, a.purchaseId);
   if (p.status !== "ORDERED") throw stateError("이미 끝난 발주입니다.");
   await updateVersioned(cx.tx, "sheet_orders", a.purchaseId, a.expectedVersion, { status: "CANCELLED" });
