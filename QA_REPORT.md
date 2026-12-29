@@ -13,12 +13,12 @@
 | typecheck | PASS | — | `tsc --noEmit` |
 | lint | PASS | 212개 파일 · 규칙 8종 | |
 | 단위 + 통합 (PGlite) | PASS_WITH_SKIPS | 612 / 613 · skip 1 | skip 1 = 실제 Postgres에서만 도는 잠금 대기 시험 |
-| 통합 (실제 Postgres 16, 파일별 빈 DB) | PASS_WITH_SKIPS | @@DB@@ | skip 2 = PGlite 기준 데이터 사전 대조 등 이 환경에 해당하지 않는 시험 |
-| E2E 데모 (Playwright · 운영 빌드) | PASS | @@E2E@@ | 이번 회차부터 클릭 전수 시험이 **모든 입력 창에 자판으로 두 글자를 실제로 쳐 본다** |
+| 통합 (실제 Postgres 16, 파일별 빈 DB) | PASS_WITH_SKIPS | 348 / 350 · skip 2 (커밋 `a63f04f`) | skip 2 = PGlite 기준 데이터 사전 대조 등 이 환경에 해당하지 않는 시험 |
+| E2E 데모 (Playwright · 운영 빌드) | PASS | 146 / 146 (커밋 `a63f04f` · 3묶음 617초) | 이번 회차부터 클릭 전수 시험이 **모든 입력 창에 자판으로 두 글자를 실제로 쳐 본다** |
 | E2E 운영 (빈 DB 최초 설정) | PASS | 2 / 2 | |
-| 속도 (실제 Postgres · 3년치 규모 · 이 컴퓨터) | PASS | @@PERF@@ | 운영 서버에서 다시 재야 함 |
+| 속도 (실제 Postgres · 3년치 규모 · 이 컴퓨터) | PASS | 주문 4,515건 규모 · 오늘의 업무(대표) 278ms · 생산 현황 53ms · 24명 동시 중앙값 703ms / p95 1,257ms · 실패 0 (커밋 `a63f04f`) | 운영 서버에서 다시 재야 함 |
 | 실제 iOS·Android·카카오톡 인앱 | NOT RUN | — | 기기 없음 (B-13) |
-| Q24 배포 대조 (`verify:deploy`) | @@DEPLOY@@ | | <!-- DEPLOY_1230 --> |
+| Q24 배포 대조 (`verify:deploy`) | PASS | 6 / 6 | 배포 커밋 = `a63f04f` (2026-12-29 20:43 UTC) · 이 뒤의 커밋은 문서만 바꿈 |
 | 배포 화면 입력 확인 (Chromium · 글자만 치고 저장 안 함) | PASS | — | 거래처 등록 창에 `abcd` — 배포 전 `a` → 배포 후 `abcd` (커밋 `6d7c6e8`) |
 | 배포 화면 반복 접속 | 막힘 | — | Vercel 자동 보안 확인(challenge)이 이 환경의 자동 접속에서 파일 일부를 403으로 막음 · 실제 사용자 영향은 미확인 (RECOMMENDATIONS) |
 
