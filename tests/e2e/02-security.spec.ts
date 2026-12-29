@@ -190,3 +190,13 @@ test("첨부 공개 범위: 생산이 올린 검사 사진은 거래처에 안 �
   await anon.close();
   await ctxP.close();
 });
+
+test("데모 역할 전환 횟수 제한: 한 주소에서 10분에 200번을 넘으면 429 · 다른 방문자는 영향 없음", async ({ request }) => {
+  const from = (ip: string) => request.post("/api/demo/login", { data: {}, headers: { origin: BASE, "x-forwarded-for": ip } });
+  const ip = `198.51.100.${1 + (Date.now() % 250)}`; // 같은 서버에서 다시 돌려도 앞 실행과 겹치지 않게
+  for (let i = 0; i < 200; i++) expect((await from(ip)).status(), `${i + 1}번째`).toBe(400); // 계정을 고르지 않은 요청도 횟수에 들어간다
+  const over = await from(ip);
+  expect(over.status()).toBe(429);
+  expect(((await over.json()) as { error: string }).error).toContain("요청이 너무 많습니다");
+  expect((await from("203.0.113.7")).status()).toBe(400);
+});

@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 export type Who = "ceo" | "office" | "production" | `customer:${number}`;
 export const BASE = `http://localhost:${process.env.E2E_PORT ?? 3100}`;
@@ -24,12 +24,23 @@ export async function accounts(page: Page) {
   return (await r.json()).accounts as { id: string; name: string; role: string; customerName: string | null }[];
 }
 
+/**
+ * 시험마다 다른 방문자 주소 (시험용으로 예약된 198.18.0.0/15 대역).
+ * 역할 전환은 한 주소에서 10분에 200번까지다 — 서버 한 대에서 전체 시험을 줄지어 돌리면 모두 한 사람으로 세어 한도를 넘는다.
+ * 제한 값은 그대로 두고, 제한이 실제로 걸리는지는 02-security에서 따로 확인한다.
+ */
+export function visitorIp() {
+  let h = 0;
+  for (const c of test.info().testId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `198.${18 + ((h >>> 16) & 1)}.${(h >>> 8) & 255}.${h & 255}`;
+}
+
 /** 데모 계정으로 실제 로그인 세션 만들기 (서버 권한 그대로) */
 export async function loginAs(page: Page, who: Who) {
   const acc = await accounts(page);
   const a = who.startsWith("customer:") ? acc.filter((x) => x.role === "customer")[Number(who.split(":")[1])] : acc.find((x) => x.role === who);
   expect(a, `demo account ${who}`).toBeTruthy();
-  const r = await page.request.post("/api/demo/login", { data: { memberId: a!.id }, headers: { origin: BASE } });
+  const r = await page.request.post("/api/demo/login", { data: { memberId: a!.id }, headers: { origin: BASE, "x-forwarded-for": visitorIp() } });
   expect(r.ok(), await r.text()).toBeTruthy();
   return a!;
 }
