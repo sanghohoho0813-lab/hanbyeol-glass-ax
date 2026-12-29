@@ -7,6 +7,7 @@ import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, SHIP_STATUS } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
+import { shipOutlook } from "@/lib/shared/quoteDates";
 import { Q, SB, Section } from "@/components/common";
 import { Attachments } from "@/components/files/Attachments";
 import { CmdButton, ReasonButton } from "@/components/actions";
@@ -15,11 +16,32 @@ import { ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
 import { Badge, Card, KV, LinkButton, Meter, Notice } from "@/components/ui/ui";
 
 interface OD {
-  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; step: number; steps: string[] };
+  today: string;
+  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; due_prev: string | null; due_note: string; due_changed_at: string | null; step: number; steps: string[] };
   lines: { id: string; line_no: number; description: string; qty: number; unit_price: number; amount: number; cut_qty: number; passed_qty: number; shipped_qty: number }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; delivered_at: string | null; vehicle: string; received_by: string; lines: { orderLineId: string; qty: number }[]; version: number }[];
   invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; paid: number }[];
   history: { label: string; at: string }[];
+}
+
+/** 출하 예정일 — 지난 날짜는 예정일로 보여 주지 않고 확인 중이라고 알린다 */
+function ShipLine({ o, today }: { o: OD["order"]; today: string }) {
+  const s = shipOutlook(o, today);
+  if (s.kind === "CANCELLED") return <>취소된 주문입니다.</>;
+  if (s.kind === "DONE") return <>출하를 마쳤습니다.</>;
+  if (s.kind === "PAST")
+    return (
+      <span data-testid="ship-past">
+        출하 일정 <b className="text-warn">확인 중</b>
+        <span className="ml-2">예정일({day(s.date)})이 지나 담당자가 새 일정을 확인해 연락드립니다</span>
+      </span>
+    );
+  return (
+    <>
+      출하 예정일 <b>{day(s.date)}</b>
+      {s.kind === "LATER" && <span className="ml-2 font-semibold text-warn">약속일보다 늦어질 수 있습니다 — 담당자가 연락드립니다</span>}
+    </>
+  );
 }
 
 export default function PortalOrderPage({ params }: { params: Promise<{ orderId: string }> }) {
@@ -48,11 +70,18 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                 {CUSTOMER_STAGE_LABEL[o.customer_stage]}
               </Badge>
             </div>
+            {o.due_changed_at && !["DONE", "CANCELLED"].includes(shipOutlook(o, d.today).kind) && (
+              <Notice tone="info" title={`약속 출하일이 ${day(o.promised_date)}로 바뀌었습니다`}>
+                <span data-testid="due-changed">
+                  {o.due_prev && <>이전 {day(o.due_prev)} · </>}
+                  {dt(o.due_changed_at)} 변경{o.due_note && <> — {o.due_note}</>}
+                </span>
+              </Notice>
+            )}
             <Card className="p-5">
               <Steps steps={o.steps} step={o.step} special={special} />
               <p className="mt-4 text-[0.84rem] text-ink-2">
-                출하 예정일 <b>{day(o.planned_ship_date ?? o.promised_date)}</b>
-                {o.planned_ship_date && o.promised_date && o.planned_ship_date > o.promised_date && <span className="ml-2 font-semibold text-warn">약속일보다 늦어질 수 있습니다 — 담당자가 연락드립니다</span>}
+                <ShipLine o={o} today={d.today} />
               </p>
             </Card>
             {o.cancel_requested && <Notice tone="warn" title="취소 요청을 보냈습니다">한별강화 담당자가 생산 진행 상황을 확인한 뒤 연락드립니다.</Notice>}

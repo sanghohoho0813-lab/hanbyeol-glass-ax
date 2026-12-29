@@ -1,6 +1,8 @@
 "use client";
 /** 생산계획 — 계획 전 주문 묶기(통합 생산) · 원판·잔재 배치 계획 · 작업 지시 · 강화로 대기 · 공정 부하 · 긴급 주문 영향 미리보기 */
 import Link from "next/link";
+import { LateFeeChange } from "@/components/LateFee";
+import type { FeeChange } from "@/lib/engine/lateFee";
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CalendarClock, Flame, Layers, RefreshCw, Zap } from "lucide-react";
@@ -19,7 +21,7 @@ import { useView } from "@/lib/client/view";
 
 interface Board {
   today: string;
-  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
+  orders: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late_days: number; priority: number; customer_name: string; version: number; site_name: string; late: boolean; toPlan: number; lines: { id: string; lineNo: number; description: string; qty: number; needCut: number; planned: number; spec: { plies: { materialId: string }[] } }[] }[];
   plans: { id: string; plan_no: string; material_id: string; status: string; metrics: { newSheets: number; remnantsUsed: number; utilization: number; pieces: number; shortageSheets: number }; baseline_metrics: { newSheets: number; utilization: number } | null; order_ids: string[]; planned_date: string | null; version: number; cut_at: string | null }[];
   loads: { id: string; load_no: string; process: string; thickness_mm: number; coated: boolean; status: string; planned_date: string | null; utilization: number; cycle_sec: number; version: number; plan_status: string; plan_no: string }[];
   rework: { id: string; case_no: string; qty: number; status: string }[];
@@ -66,7 +68,7 @@ function Production() {
             {simple && d.orders.some((o) => o.late) && (
               // 간편 보기에서도 납기 위험은 접지 않는다
               <Notice tone="bad" title={`납기 지연 위험 ${d.orders.filter((o) => o.late).length}건`}>
-                계획 출하일이 약속일보다 늦습니다.{" "}
+                지금부터 남은 작업을 진행하면 약속일을 넘깁니다.{" "}
                 <button type="button" className="font-semibold underline" onClick={() => revealTarget("prod-orders")} data-testid="prod-late-open">
                   진행 주문 일정 열기
                 </button>
@@ -149,7 +151,7 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
                   </p>
                   {(o.late || o.priority < 5) && (
                     <p className="mt-1 flex flex-wrap gap-1">
-                      {o.late && <Badge tone="bad">지연 위험</Badge>}
+                      {o.late && <Badge tone="bad">지연 위험{o.late_days > 0 && ` · ${o.late_days}일`}</Badge>}
                       {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
                     </p>
                   )}
@@ -301,7 +303,7 @@ function LoadChart({ d }: { d: Board }) {
 function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
   const rows = useMemo(() => [...d.orders].sort((a, b) => (a.promised_date ?? "9") < (b.promised_date ?? "9") ? -1 : 1), [d.orders]);
   return (
-    <Section title="진행 주문 일정" sub="약속 출하일 순 · 계획 출하일은 유한용량 일정 계산 결과">
+    <Section title="진행 주문 일정" sub="약속 출하일 순 · 계획 출하 = 계획을 세운 날의 계산 · 지금 기준 예상 = 오늘부터 남은 작업으로 다시 계산">
       {rows.length === 0 ? (
         <Empty title="진행 중인 주문이 없습니다." />
       ) : (
@@ -314,6 +316,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                 <th>상태</th>
                 <th>약속</th>
                 <th>계획 출하</th>
+                <th>지금 기준 예상</th>
                 <th className="text-right">우선</th>
                 <th />
               </tr>
@@ -329,7 +332,11 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                     <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                   </td>
                   <td className="num" data-label="약속 출하">{day(o.promised_date)}</td>
-                  <td className={cx("num", o.late && "font-bold text-bad")} data-label="계획 출하">{day(o.planned_ship_date)}</td>
+                  <td className="num" data-label="계획 출하">{o.planned_ship_date ? day(o.planned_ship_date) : <span className="text-ink-3">계획 전</span>}</td>
+                  <td className={cx("num", o.late && "font-bold text-bad")} data-label="지금 기준 예상">
+                    {day(o.forecast_ship)}
+                    {o.late && o.late_days > 0 && <span className="ml-1 whitespace-nowrap text-[0.74rem]">({o.late_days}일 늦음)</span>}
+                  </td>
                   <td className="num text-right" data-label="우선순위">{o.priority}</td>
                   <td className="text-right" data-c="act">
                     {!["READY_TO_SHIP", "PARTIALLY_SHIPPED", "ON_HOLD"].includes(o.status) && (
@@ -349,8 +356,10 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
 }
 
 function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () => void; order?: Board["orders"][number] }) {
-  const q = useQuery<{ before?: { shipDate: string; lateDays: number }; after?: { shipDate: string; lateDays: number }; impacts: { id: string; caseNo: string; label: string; due?: string; before: string; after: string; slipDays: number; becameLate: boolean }[] }>("schedule.rushPreview", { orderId });
+  const q = useQuery<{ before?: { shipDate: string; lateDays: number }; after?: { shipDate: string; lateDays: number }; impacts: { id: string; caseNo: string; label: string; due?: string; before: string; after: string; slipDays: number; becameLate: boolean }[]; fee?: FeeChange }>("schedule.rushPreview", { orderId });
   const slipped = (q.data?.impacts ?? []).filter((i) => i.slipDays > 0);
+  // 올려도 날짜가 같으면 '좋아짐'처럼 초록으로 보여 주지 않는다
+  const gain = !!q.data?.before && !!q.data.after && q.data.after.shipDate < q.data.before.shipDate;
   return (
     <Modal open onClose={onClose} title={`긴급 처리 미리보기 ${order ? `· ${order.case_no}` : ""}`} wide testid="rush-modal">
       {q.loading ? (
@@ -362,14 +371,24 @@ function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () =
           <p className="text-[0.84rem] text-ink-3">저장하지 않고 계산만 합니다. 이 주문을 우선순위 0(최우선)으로 올리면:</p>
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-2xl border border-line p-3">
-              <p className="text-[0.74rem] text-ink-3">현재 계획</p>
+              <p className="text-[0.74rem] text-ink-3">지금 순서대로</p>
               <p className="num text-[1.2rem] font-extrabold">{day(q.data?.before?.shipDate ?? null)}</p>
             </div>
-            <div className="rounded-2xl border border-ok/30 bg-ok-soft p-3">
+            <div className={cx("rounded-2xl border p-3", gain ? "border-ok/30 bg-ok-soft" : "border-line bg-surface-2")}>
               <p className="text-[0.74rem] text-ink-3">최우선 처리 시</p>
-              <p className="num text-[1.2rem] font-extrabold text-ok">{day(q.data?.after?.shipDate ?? null)}</p>
+              <p className={cx("num text-[1.2rem] font-extrabold", gain && "text-ok")}>{day(q.data?.after?.shipDate ?? null)}</p>
             </div>
           </div>
+          {order?.promised_date && q.data?.after && (
+            <p className="text-[0.84rem] text-ink-2" data-testid="rush-promise">
+              약속 출하일 <b className="num">{day(order.promised_date)}</b> — {q.data.after.shipDate <= order.promised_date ? <b className="text-ok">최우선으로 올리면 지킬 수 있습니다</b> : <b className="text-bad">최우선으로 올려도 지키기 어렵습니다</b>}
+            </p>
+          )}
+          {!gain && (
+            <Notice tone="info" title="순서를 올려도 출하일이 앞당겨지지 않습니다">
+              설비 순서가 아니라 남은 공정(강화·검사·출하 준비)에 걸리는 날수 때문입니다. {order && order.late ? "주문 화면에서 거래처와 새 날짜를 합의하거나 나눠서 출하하는 방법을 검토하세요." : "지금 순서를 그대로 두어도 됩니다."}
+            </Notice>
+          )}
           <div>
             <p className="mb-2 text-[0.86rem] font-bold">
               <CalendarClock size={16} className="mr-1 inline" aria-hidden />
@@ -392,9 +411,10 @@ function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () =
               </ul>
             )}
           </div>
+          <LateFeeChange fee={q.data?.fee} />
           {order && (
             <div className="flex justify-end">
-              <ReasonButton name="order.setPriority" args={{ orderId, expectedVersion: order.version, priority: 0 }} title="최우선으로 변경" label="사유 (거래처 요청 등)" variant="primary" done="최우선으로 바꾸고 일정을 다시 계산했습니다." onDone={onClose} testid="rush-apply">
+              <ReasonButton name="order.setPriority" args={{ orderId, expectedVersion: order.version, priority: 0 }} title="최우선으로 변경" label="사유 (거래처 요청 등)" variant={gain ? "primary" : "secondary"} done="최우선으로 바꾸고 일정을 다시 계산했습니다." onDone={onClose} testid="rush-apply">
                 최우선으로 적용
               </ReasonButton>
             </div>

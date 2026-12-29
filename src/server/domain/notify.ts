@@ -9,6 +9,7 @@
  */
 import { v } from "@/lib/shared/v";
 import { elevated } from "../context";
+import { shipForecast } from "./common";
 import { command, insertRow, newId, registerAfterHook, type Cx, type DomainEvent } from "../kernel";
 
 type Audience = "BIZ" | "STAFF" | "CUSTOMER";
@@ -101,7 +102,10 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
       const i = await infoOf(cx, { orderId: e.entityId });
       if (!i) break;
       const due = md(p.promisedDate);
-      staff(i, e.type, e.type === "ORDER_CONFIRMED" ? "수주 확정" : "주문 변경", join(i.caseNo, i.site, due && `약속 출하 ${due}`), `/ax/orders/${e.entityId}`);
+      // 견적을 계산한 날과 발주한 날이 다르다 → 발주가 확정된 지금 일정으로 약속일을 지킬 수 있는지 다시 본다 (내부 알림에만)
+      const f = (await elevated(cx.tx, () => shipForecast(cx.tx, cx.today))).get(e.entityId);
+      const tight = !!f && f.lateDays > 0;
+      staff(i, e.type, `${e.type === "ORDER_CONFIRMED" ? "수주 확정" : "주문 변경"}${tight ? " · 약속일 지키기 어려움" : ""}`, join(i.caseNo, i.site, due && `약속 출하 ${due}`, tight && `지금 기준 예상 ${md(f.ship)}`), `/ax/orders/${e.entityId}`, tight);
       cust(i, e.type, e.type === "ORDER_CONFIRMED" ? "발주가 확정되었습니다" : "주문 내용이 변경되었습니다", join(i.caseNo, i.site, due && `약속 출하일 ${due}`), `/portal/orders/${e.entityId}`);
       break;
     }
@@ -119,6 +123,15 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
       // 보류·취소 사유는 내부 정보일 수 있어 거래처·생산 알림에 넣지 않는다 (화면에서 권한에 따라 확인)
       staff(i, e.type, a, join(i.caseNo, i.site), `/ax/orders/${e.entityId}`, e.type !== "ORDER_RESUMED");
       cust(i, e.type, b, join(i.caseNo, i.site), `/portal/orders/${e.entityId}`, e.type !== "ORDER_RESUMED");
+      break;
+    }
+    case "DUE_CHANGED": {
+      const i = await infoOf(cx, { orderId: e.entityId });
+      if (!i) break;
+      const move = `${md(p.from) || "미정"} → ${md(p.to)}`;
+      staff(i, e.type, "약속 출하일 변경", join(i.caseNo, i.site, move), `/ax/orders/${e.entityId}`);
+      // 거래처에는 안내문만 (내부 합의 기록·누구 사정인지는 보내지 않는다)
+      cust(i, e.type, "출하일이 바뀌었습니다", join(i.caseNo, move, cut(p.note)), `/portal/orders/${e.entityId}`, true);
       break;
     }
     case "PRIORITY_CHANGED": {

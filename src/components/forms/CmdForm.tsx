@@ -15,6 +15,8 @@ export interface FieldDef {
   hint?: string;
   today?: boolean;
   initial?: string | number | boolean;
+  /** 숫자 입력 단위 — 있으면 휴대폰 자판에 소수점이 나온다 */
+  step?: string;
 }
 
 function initOf(fields: FieldDef[]): Record<string, string | boolean> {
@@ -80,7 +82,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
                 ) : f.type === "textarea" ? (
                   <Textarea id={id} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })} />
                 ) : (
-                  <Input id={id} type={f.type} inputMode={f.type === "number" ? "numeric" : undefined} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })} data-testid={testid ? `${testid}-${f.k}` : undefined} />
+                  <Input id={id} type={f.type} inputMode={f.type === "number" ? (f.step ? "decimal" : "numeric") : undefined} step={f.step} value={String(val)} onChange={(e) => setV({ ...v, [f.k]: e.target.value })} data-testid={testid ? `${testid}-${f.k}` : undefined} />
                 )}
               </Field>
             );

@@ -1,12 +1,14 @@
 "use client";
-/** 품질·재작업 — 검사 대기 · 불량 유형/원인 · 재작업 처리 · 최근 검사 (정정은 주문 화면에서) */
+/** 품질·재작업 — 검사 대기 · 재작업 처리 · 불량 유형/원인 · 개선 조치 전후 비교 · 최근 검사 (정정은 주문 화면에서) */
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useState } from "react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { DEFECT_CAUSE, DEFECT_TYPE, REWORK_DECISION, REWORK_STATUS, STAGE_LABEL } from "@/lib/client/labels";
 import { dt, pct, won } from "@/lib/client/format";
 import { CaseNo, HBars, Q, SB, Section } from "@/components/common";
+import { Improvements } from "@/components/quality/Improvements";
 import { InspectionButton } from "@/components/forms/ProdForms";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Empty, ErrorBox, Field, Input, PageHead, Select, Stat, Tabs, cx } from "@/components/ui/ui";
@@ -26,6 +28,18 @@ interface QD {
 }
 
 export default function QualityPage() {
+  return (
+    <Suspense>
+      <Quality />
+    </Suspense>
+  );
+}
+
+function Quality() {
+  const router = useRouter();
+  const path = usePathname();
+  const improve = useSearchParams().get("improve");
+  const clear = useCallback(() => router.replace(path), [router, path]);
   const [days, setDays] = useState<"30" | "90" | "365">("90");
   const q = useQuery<QD>("quality.overview", { days: Number(days) });
   const { me } = useSession();
@@ -110,6 +124,7 @@ export default function QualityPage() {
                   <HBars items={d.stageDefects.map((x) => ({ label: STAGE_LABEL[x.stage] ?? x.stage, value: x.defects }))} unit="장" tone="warn" />
                 </Section>
               </div>
+              <Improvements canAct={canAct} start={improve} onStarted={clear} />
               <Section title="최근 검사" sub="정정된 기록은 흐리게 표시 (원 기록 보존)">
                 {d.inspections.length === 0 ? (
                   <Empty title="검사 기록이 없습니다." />
@@ -120,13 +135,13 @@ export default function QualityPage() {
                       const f = i.lines.reduce((s, l) => s + l.failed, 0);
                       return (
                         <li key={i.id} className={cx("flex flex-wrap items-center justify-between gap-2 py-2 text-[0.82rem]", i.status !== "ACTIVE" && "opacity-50")}>
-                          <span className="min-w-0 truncate">
-                            <Link href={`/ax/orders/${i.order_id}`} className="font-semibold hover:underline">
+                          <span className="min-w-0">
+                            <Link href={`/ax/orders/${i.order_id}`} className="whitespace-nowrap font-semibold hover:underline">
                               {i.case_no}
                             </Link>{" "}
                             {i.customer_name} · {dt(i.inspected_at)} {i.corrects_id && <Badge tone="info">정정: {i.correction_reason}</Badge>} {i.status !== "ACTIVE" && <Badge>대체됨</Badge>}
                           </span>
-                          <span className="num">
+                          <span className="num whitespace-nowrap">
                             합격 {p}
                             {f > 0 && <b className="text-bad"> · 불합격 {f}</b>}
                           </span>

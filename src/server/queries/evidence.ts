@@ -162,13 +162,14 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
   }
   // KPI-3B 납기 준수율
   {
-    const rows = await tx.query<{ promised_date: string | null; last_ship: string | null; data_class: string }>(
-      `select o.promised_date, to_char(max(s.dispatched_at) at time zone 'Asia/Seoul', 'YYYY-MM-DD') as last_ship, o.data_class from orders o join shipments s on s.order_id = o.id and s.status in ('DISPATCHED','DELIVERED') where o.status in ('SHIPPED','CLOSED') group by o.id, o.promised_date, o.data_class having (max(s.dispatched_at) at time zone 'Asia/Seoul')::date between $1::date and $2::date`,
+    const rows = await tx.query<{ promised_date: string | null; due_change_cause: string | null; last_ship: string | null; data_class: string }>(
+      `select coalesce(o.kpi_due_date, o.promised_date) as promised_date, o.due_change_cause, to_char(max(s.dispatched_at) at time zone 'Asia/Seoul', 'YYYY-MM-DD') as last_ship, o.data_class from orders o join shipments s on s.order_id = o.id and s.status in ('DISPATCHED','DELIVERED') where o.status in ('SHIPPED','CLOSED') group by o.id having (max(s.dispatched_at) at time zone 'Asia/Seoul')::date between $1::date and $2::date`,
       [from, to],
     );
     const excluded: Record<string, number> = {};
     let ok = 0;
     let n = 0;
+    const moved = { US: 0, CUSTOMER: 0 };
     for (const r of rows) {
       if (r.data_class !== cls) {
         excluded[r.data_class] = (excluded[r.data_class] ?? 0) + 1;
@@ -179,12 +180,13 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
         continue;
       }
       n++;
+      if (r.due_change_cause === "US" || r.due_change_cause === "CUSTOMER") moved[r.due_change_cause]++;
       if (r.last_ship && r.last_ship <= r.promised_date) ok++;
     }
     const value = n ? Math.round((ok / n) * 1000) / 10 : null;
     const baseline = await baselineOf(tx, "KPI3B_ON_TIME", cls);
     const sufficient = n >= contract("KPI3B_ON_TIME").minSample;
-    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, ...gated("KPI3B_ON_TIME", cls, value, baseline, n, sufficient), dataClass: cls });
+    out.push({ key: "KPI3B_ON_TIME", value, sample: n, excluded, sufficient, baseline, ...gated("KPI3B_ON_TIME", cls, value, baseline, n, sufficient), ...(moved.US + moved.CUSTOMER > 0 ? { note: [moved.US > 0 && `우리 사정으로 미룬 ${moved.US}건은 처음 약속일로 판정`, moved.CUSTOMER > 0 && `거래처 요청으로 바꾼 ${moved.CUSTOMER}건은 새 날짜로 판정`].filter(Boolean).join(" · ") } : {}), dataClass: cls });
   }
   return out;
 }

@@ -86,6 +86,7 @@ export const EVENT_LABEL: Record<string, string> = {
   REWORK_UPDATED: "재작업 갱신",
   REWORK_CLOSED: "재작업 완료",
   PRIORITY_CHANGED: "우선순위 변경",
+  DUE_CHANGED: "약속 출하일 변경",
   SCHEDULE_RECOMPUTED: "일정 재계산",
   SHIPMENT_PLANNED: "출하 예정",
   SHIPMENT_DISPATCHED: "출하",
@@ -126,6 +127,8 @@ export const EVENT_LABEL: Record<string, string> = {
   REQUEST_REASSIGNED: "담당자 변경",
   FILE_DELETED: "첨부 삭제",
   FILE_VISIBILITY_CHANGED: "첨부 공개 범위 변경",
+  IMPROVEMENT_ADDED: "개선 조치 등록",
+  IMPROVEMENT_DECIDED: "개선 조치 결정",
   IMPORT_COMMITTED: "자료 이관",
   IMPORT_REVERTED: "자료 이관 되돌리기",
 };

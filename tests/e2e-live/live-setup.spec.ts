@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 
 const BASE = `http://localhost:${process.env.E2E_LIVE_PORT ?? 3200}`;
 test.describe.configure({ mode: "serial" });
+/** 첫 시험에서 만든 직원 계정의 임시 비밀번호 — 다음 시험(보기 저장)이 이어 쓴다 */
+let officeTempPw = "";
 
 test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ page, context }) => {
   await context.addInitScript(() => localStorage.setItem("hb.prefs.v1", JSON.stringify({ deviceView: "pc", tourDone: true })));
@@ -78,6 +80,7 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   await page.getByTestId("member-name").fill("사무실 담당");
   await page.getByTestId("member-create-ok").click();
   await expect(page.getByTestId("temp-password")).toBeVisible();
+  officeTempPw = (await page.getByTestId("temp-password").innerText()).trim();
 
   // 운영 첫 견적: 직원 대리 입력 → 자동 계산 → 증거 분류 LIVE
   const r = await cmd("rfq.submit", { customerId, channel: "PHONE", clientKey: `live-first-${Date.now()}`, lines: [{ kind: "TEMPERED", plies: [{ materialId: "CL8", process: "TEMPER" }], widthMm: 900, heightMm: 1800, qty: 3, edge: "FLAT_POLISH" }] });
@@ -92,4 +95,54 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   expect(ev.data.readiness.find((x: { key: string }) => x.key === "LIVE_DATA").ok).toBe(true);
   // 제조조건은 아직 가설 → 준비 상태 미충족으로 정직하게 표시
   expect(ev.data.readiness.find((x: { key: string }) => x.key === "CONFIG").ok).toBe(false);
+});
+
+test("간편하게 보기는 계정에 저장된다 — 로그아웃·다른 기기에서도 유지, 다른 사용자에게는 영향 없음 (B-04)", async ({ browser }) => {
+  expect(officeTempPw, "앞 시험에서 직원 계정을 만들어야 한다").toBeTruthy();
+  const view = (p: import("@playwright/test").Page) => p.locator("html").getAttribute("data-view");
+  const login = async (p: import("@playwright/test").Page, id: string, pw: string) => {
+    await p.goto("/login");
+    await p.getByTestId("login-email").fill(id);
+    await p.locator("#pw").fill(pw);
+    await p.getByTestId("login-submit").click();
+    await p.waitForURL(/\/ax/);
+  };
+  const newDevice = async (viewport = { width: 1440, height: 900 }) => {
+    const c = await browser.newContext({ viewport, locale: "ko-KR", timezoneId: "Asia/Seoul", baseURL: BASE });
+    await c.addInitScript(() => localStorage.setItem("hb.prefs.v1", localStorage.getItem("hb.prefs.v1") ?? JSON.stringify({ tourDone: true })));
+    return c.newPage();
+  };
+
+  // 기기 1(PC): 임시 비밀번호로 로그인 → 비밀번호 변경 강제 → 간편하게 보기 선택
+  const a = await newDevice();
+  await login(a, "office@live.test", officeTempPw);
+  await a.locator("#pw-cur").fill(officeTempPw);
+  await a.locator("#pw-new").fill("OfficePass9");
+  await a.locator("#pw-again").fill("OfficePass9");
+  await a.getByRole("button", { name: "변경하고 시작" }).click();
+  await expect(a.locator("#pw-cur")).toHaveCount(0);
+  expect(await view(a)).toBe("standard");
+  const saved = a.waitForResponse((r) => r.url().includes("/api/auth/prefs") && r.request().method() === "POST");
+  await a.locator('[data-testid="view-simple"]:visible').first().click();
+  expect((await saved).status()).toBe(200);
+  await expect.poll(() => view(a)).toBe("simple");
+
+  // 로그아웃하고 같은 브라우저에서 대표가 로그인 → 앞사람의 선택을 이어받지 않는다
+  await a.getByTestId("logout").click();
+  await a.waitForURL(/\/login/);
+  await login(a, "ceo@live.test", "LivePass123");
+  await expect.poll(() => view(a)).toBe("standard");
+
+  // 기기 2(휴대폰, 처음 쓰는 브라우저): 직원으로 로그인하면 간편하게 보기로 시작
+  const b = await newDevice({ width: 390, height: 844 });
+  await login(b, "office@live.test", "OfficePass9");
+  await expect.poll(() => view(b)).toBe("simple");
+  const got = await (await b.request.get("/api/auth/prefs")).json();
+  expect(got).toMatchObject({ prefs: { view: "simple" }, stored: "account" });
+
+  // 허용하지 않은 값은 저장되지 않고, 로그인하지 않으면 읽을 수 없다
+  await b.request.post("/api/auth/prefs", { data: { view: "hacker", role: "ceo" }, headers: { origin: BASE } });
+  expect((await (await b.request.get("/api/auth/prefs")).json()).prefs).toEqual({ view: "simple" });
+  const out = await browser.newContext({ baseURL: BASE });
+  expect((await out.request.get("/api/auth/prefs")).status()).toBe(401);
 });

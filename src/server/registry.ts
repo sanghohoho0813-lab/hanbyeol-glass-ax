@@ -12,9 +12,10 @@ import * as importer from "./domain/importer";
 import * as files from "./domain/files";
 import * as notify from "./domain/notify";
 import * as aiUsage from "./domain/aiUsage";
+import * as improve from "./domain/improve";
 import { QUERIES } from "./queries";
 
-const modules = [sales, production, inventory, finance, crm, admin, evidence, intake, importer, files, notify, aiUsage];
+const modules = [sales, production, inventory, finance, crm, admin, evidence, intake, importer, files, notify, aiUsage, improve];
 
 function isCommand(x: unknown): x is CommandDef {
   return !!x && typeof x === "object" && "name" in x && "roles" in x && "args" in x && "run" in x && typeof (x as CommandDef).run === "function";

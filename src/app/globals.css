@@ -398,6 +398,7 @@ html[data-motion="reduce"] *::after {
   }
   .tbl-cards td {
     display: block;
+    width: auto; /* PC 표의 열 너비(예: 34%)가 카드 안에서 남아 글자가 7줄로 쪼개지던 결함 */
     min-width: 0;
     max-width: none;
     padding: 0;

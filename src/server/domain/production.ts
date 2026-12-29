@@ -8,13 +8,13 @@ import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
 import { needCut, readyForInspection } from "@/lib/engine/progress";
 import { compareSchedules, schedule, stageWork, type WorkItem } from "@/lib/engine/schedule";
-import { addWorkdays } from "@/lib/engine/calendar";
+import { addWorkdays, isWorkday } from "@/lib/engine/calendar";
 import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymmdd, type Cx } from "../kernel";
 import { lineViolations } from "@/lib/engine/lineQty";
-import { activeConfig, activeCost, availableRemnants, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, skus as loadSkus, type OrderLineRow } from "./common";
+import { activeConfig, activeCost, availableRemnants, lineProgress, lineQtyOf, materials as loadMaterials, plannedOpenUnits, recomputeOrder, remainingWork, shipDates, shipForecast, skus as loadSkus, TO_SHIP_STATUSES, type OrderLineRow } from "./common";
 import { addMove, consumeSheets, lockInventory, reservedFor, skuBalance } from "./inventory";
 import type { Tx } from "../sql";
 
@@ -32,32 +32,15 @@ function nestOptsOf(cfg: Awaited<ReturnType<typeof activeConfig>>, useRemnants: 
 /** 열린 주문 전체의 공정 일정을 다시 계산해 production_jobs·출하 예정일 저장, 변경 전후 비교 반환 */
 export async function rescheduleAll(cx: Cx) {
   const cfg = await activeConfig(cx.tx);
-  const mats = materialMap(await loadMaterials(cx.tx));
-  const orders = await cx.tx.query<{ id: string; case_no: string; promised_date: string | null; priority: number; planned_ship_date: string | null; customer_name: string }>(
-    `select o.id, o.case_no, o.promised_date, o.priority, o.planned_ship_date, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','READY_TO_SHIP','PARTIALLY_SHIPPED') order by o.id`,
-  );
-  if (!orders.length) return { impacts: [], items: [] };
-  const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)]);
-  const items: WorkItem[] = [];
-  for (const o of orders) {
-    // 남은 작업: 공정별로 아직 안 끝난 수량만
-    const ls = lines.filter((l) => l.order_id === o.id);
-    const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
-    // 공정별 남은 개수 (제품 단위): 뒤 공정 불량·검사 불합격만큼 앞 공정을 다시 거친다
-    const after = (l: OrderLineRow) => (l.progress?.lamDef ?? 0) + (l.progress?.inspFailed ?? 0);
-    const cutW = stageWork(remain((l) => needCut(lineProgress(l))), cfg, mats).filter((s) => ["CUT", "DRILL", "EDGE"].includes(s.stage));
-    const tempW = stageWork(remain((l) => (lineProgress(l).needsTemper ? l.qty + after(l) - l.tempered_qty : 0)), cfg, mats).filter((s) => s.stage === "TEMPER");
-    const lamW = stageWork(remain((l) => (lineProgress(l).needsLaminate ? l.qty + (l.progress?.inspFailed ?? 0) - l.laminated_qty : 0)), cfg, mats).filter((s) => s.stage === "LAMINATE");
-    const insW = stageWork(remain((l) => l.qty - l.passed_qty), cfg, mats).filter((s) => s.stage === "INSPECT");
-    const stages = [...cutW, ...tempW, ...lamW, ...insW];
-    items.push({ id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: cx.today, stages });
-  }
-  const res = schedule(items, cfg, cx.today);
+  const work = await remainingWork(cx.tx, cfg, await loadMaterials(cx.tx));
+  if (!work.length) return { impacts: [], items: [] };
+  const res = shipDates(work, cfg, cx.today);
   const impacts: { caseNo: string; before: string | null; after: string; due?: string; late: boolean }[] = [];
   for (const it of res.items) {
-    const o = orders.find((x) => x.id === it.id)!;
-    const ship = it.shipDate;
-    if (o.planned_ship_date !== ship) impacts.push({ caseNo: o.case_no, before: o.planned_ship_date, after: ship, due: it.due, late: !it.onTime });
+    const o = work.find((x) => x.id === it.id)!;
+    // 만들 것이 끝난 주문은 잡아 둔 출하일을 지킨다 (다른 계획을 세울 때마다 하루씩 밀리지 않게) — 이미 지난 날짜면 다음 근무일로
+    const ship = !it.slots.length && o.plannedShip && o.plannedShip > it.shipDate ? o.plannedShip : it.shipDate;
+    if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: !it.onTime });
     await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
     await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
     let seq = 0;
@@ -673,6 +656,39 @@ export const setPriority = command({
     await cx.audit("order", a.orderId, { priority: o.priority }, { priority: a.priority, reason: a.reason }, o.case_no);
     await cx.emit({ type: "PRIORITY_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, payload: { from: o.priority, to: a.priority, reason: a.reason, impacts: res.impacts.length } });
     return res;
+});
+
+/**
+ * 약속 출하일 변경 — 거래처와 합의한 결과만 기록한다 (혼자 미루는 버튼이 아니다).
+ * 우리 사정으로 미루면 납기 준수율은 처음 약속일로 계속 재고, 거래처 요청이면 새 약속일로 잰다.
+ */
+export const changeDue = command({
+  name: "order.changeDue",
+  roles: ["office", "ceo"],
+  args: v.obj({
+    orderId: v.id("ord_"),
+    expectedVersion: v.int({ min: 1 }),
+    newDate: v.date("새 출하일"),
+    cause: v.oneOf(["CUSTOMER", "US"] as const, "누구 사정"),
+    agreed: v.bool(),
+    reason: v.str({ min: 2, max: 300, label: "합의 내용 (내부 기록)" }),
+    note: v.dflt(v.str({ max: 200, label: "거래처에 보이는 안내" }), ""),
+  }),
+}).run(async (cx, a) => {
+    const o = await one<{ case_no: string; status: string; customer_id: string; promised_date: string | null; kpi_due_date: string | null }>(cx.tx, `select case_no, status, customer_id, promised_date, kpi_due_date from orders where id = $1 for update`, [a.orderId], "주문");
+    if (![...TO_SHIP_STATUSES, "ON_HOLD"].includes(o.status)) throw stateError("출하가 남은 주문만 출하일을 바꿀 수 있습니다.");
+    if (!a.agreed) throw new AppError("VALIDATION", "거래처와 합의한 뒤에 기록해주세요. 합의 없이 약속일을 바꾸지 않습니다.", { fieldErrors: { agreed: "합의 확인 필요" } });
+    if (a.newDate < cx.today) throw new AppError("VALIDATION", "새 출하일은 오늘 이후로 정해주세요.", { fieldErrors: { newDate: "오늘 이후 날짜" } });
+    if (a.newDate === o.promised_date) throw new AppError("VALIDATION", "지금 약속일과 같은 날짜입니다.", { fieldErrors: { newDate: "지금과 같은 날짜" } });
+    if (!isWorkday(a.newDate, await activeConfig(cx.tx))) throw new AppError("VALIDATION", "휴무일에는 출하할 수 없습니다. 근무일로 정해주세요.", { fieldErrors: { newDate: "휴무일" } });
+    const base = o.kpi_due_date ?? o.promised_date;
+    const kpiDue = a.cause === "US" && base && base < a.newDate ? base : null;
+    await updateVersioned(cx.tx, "orders", a.orderId, a.expectedVersion, { promised_date: a.newDate, due_prev: o.promised_date, due_note: a.note, due_changed_at: cx.now, due_change_cause: a.cause, kpi_due_date: kpiDue });
+    await rescheduleAll(cx);
+    await cx.audit("order", a.orderId, { promised: o.promised_date, kpiDue: o.kpi_due_date }, { promised: a.newDate, kpiDue, cause: a.cause, reason: a.reason, note: a.note }, o.case_no);
+    await cx.emit({ type: "DUE_CHANGED", entityType: "order", entityId: a.orderId, caseNo: o.case_no, customerId: o.customer_id, payload: { from: o.promised_date, to: a.newDate, cause: a.cause, reason: a.reason, note: a.note } });
+    const f = (await shipForecast(cx.tx, cx.today)).get(a.orderId);
+    return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0) };
 });
 
 /** 화면용: 계획을 저장하지 않고 미리 계산 (긴급 주문 영향 미리보기) */

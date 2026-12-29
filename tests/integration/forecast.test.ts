@@ -1,0 +1,111 @@
+/**
+ * 지금 기준 출하 예상 — 저장된 계획일만 믿어서 지연 위험을 놓치던 결함의 재발 방지
+ * ① 계획 전 주문도 잡는다 ② 날이 지나 낡은 계획을 다시 계산한다 ③ 화면·코치·AI·긴급 미리보기가 같은 값
+ * ④ 만들 것이 끝난 주문의 출하일이 다른 계획 때문에 밀리지 않는다 ⑤ 거래처에는 내부 예상을 보내지 않는다
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Actor } from "@/server/context";
+
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "pglite:memory";
+process.env.APP_MODE = "demo";
+
+let ids: Awaited<ReturnType<typeof import("@/server/seed/demo").seedDemo>>;
+let K: typeof import("@/server/kernel");
+let R: typeof import("@/server/registry");
+let sys: typeof import("@/server/context").asSystem;
+let seq = 0;
+const NOW = new Date("2026-11-30T11:00:00+09:00");
+function actor(key: string): Actor {
+  const m = ids.members[key];
+  return { memberId: m.id, companyId: ids.companyId, role: m.role as Actor["role"], customerId: m.customerId ?? null, name: m.name, email: "", title: "", dataClass: "DEMO", mustChangePassword: false };
+}
+const q = async <T>(key: string, name: string, args: unknown = {}, now = NOW) => (await K.executeQuery(R.queryByName(name)!, actor(key), args, now)) as T;
+const c = async <T>(key: string, name: string, args: unknown, now = NOW) => (await K.executeCommand(R.commandByName(name)!, actor(key), args, { idemKey: `fc-${++seq}-aaaaaaaaaa`, requestId: "t", isDemo: true, now })).result as T;
+const rows = <T>(sql: string, p: unknown[] = []) => sys((tx) => tx.query<T & Record<string, unknown>>(sql, p)) as Promise<T[]>;
+type Late = { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string; late_days: number };
+type Dash = { lateRisk: Late[]; lateSum: { count: number } };
+type BoardOrder = { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; forecast_ship: string | null; late: boolean; late_days: number };
+
+beforeAll(async () => {
+  const { seedDemo } = await import("@/server/seed/demo");
+  K = await import("@/server/kernel");
+  R = await import("@/server/registry");
+  sys = (await import("@/server/context")).asSystem;
+  ids = await seedDemo(new Date("2026-11-30T09:00:00+09:00"));
+}, 600_000);
+
+describe("지금 기준 출하 예상", () => {
+  it("계획 전 주문도 약속일을 못 맞추면 지연 위험으로 잡는다", async () => {
+    const o = (await rows<{ id: string }>(`select id from orders where status = 'CONFIRMED' and planned_ship_date is null limit 1`))[0];
+    expect(o, "계획 전 주문").toBeTruthy();
+    await rows(`update orders set promised_date = '2026-11-30' where id = $1`, [o.id]);
+    const d = await q<Dash>("office", "ax.dashboard");
+    const hit = d.lateRisk.find((x) => x.id === o.id)!;
+    expect(hit, "약속일이 오늘인데 아무것도 만들지 않은 주문").toBeTruthy();
+    expect(hit.planned_ship_date).toBeNull();
+    expect(hit.forecast_ship > "2026-11-30").toBe(true);
+    expect(hit.late_days).toBeGreaterThan(0);
+  });
+
+  it("날이 지나면 저장된 계획은 그대로여도 예상은 다시 계산된다", async () => {
+    const later = new Date("2026-12-14T10:00:00+09:00");
+    const b = await q<{ orders: BoardOrder[] }>("production", "prod.board", {}, later);
+    const open = b.orders.filter((x) => ["SCHEDULED", "IN_PRODUCTION"].includes(x.status));
+    expect(open.length).toBeGreaterThan(0);
+    for (const o of open) {
+      expect(o.planned_ship_date! < "2026-12-14", `${o.case_no} 저장된 계획은 옛 날짜`).toBe(true);
+      expect(o.forecast_ship! >= "2026-12-14", `${o.case_no} 예상은 오늘 이후`).toBe(true);
+      expect(o.late).toBe(o.promised_date! < o.forecast_ship!);
+    }
+  });
+
+  it("대시보드·생산계획·주문 상세·코치·AI·긴급 미리보기가 같은 주문을 같은 날짜로 말한다", async () => {
+    const d = await q<Dash>("ceo", "ax.dashboard");
+    const b = await q<{ orders: BoardOrder[] }>("ceo", "prod.board");
+    const late = b.orders.filter((o) => o.late && o.status !== "ON_HOLD");
+    expect(d.lateSum.count).toBe(late.length);
+    expect(late.length).toBeGreaterThan(0);
+    const { missionCandidates } = await import("@/server/domain/evidence");
+    const missions = (await sys((tx) => missionCandidates(tx, "ceo", "2026-11-30", ids.members.ceo.id, NOW))).filter((m) => m.kind === "LATE_RISK");
+    expect(new Set(missions.map((m) => m.targetId))).toEqual(new Set(late.slice(0, 10).map((o) => o.id)));
+    const ai = JSON.stringify(await q("ceo", "ai.run", { actionId: "PRODUCTION_MERGE_ANALYSIS" }));
+    expect(ai).not.toContain("undefined");
+    for (const o of late) {
+      const det = await q<{ forecast: { ship: string; lateDays: number } }>("ceo", "order.detail", { orderId: o.id });
+      expect([det.forecast.ship, det.forecast.lateDays], o.case_no).toEqual([o.forecast_ship, o.late_days]);
+      if (["READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status)) continue;
+      const r = await q<{ before: { shipDate: string } }>("ceo", "schedule.rushPreview", { orderId: o.id });
+      expect(r.before.shipDate, o.case_no).toBe(o.forecast_ship);
+    }
+  });
+
+  it("일정을 다시 계산해 저장하면 저장값 = 예상 (계산이 하나)", async () => {
+    await c("production", "schedule.recompute", {});
+    const b = await q<{ orders: BoardOrder[] }>("production", "prod.board");
+    for (const o of b.orders.filter((x) => ["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(x.status))) expect(o.planned_ship_date, o.case_no).toBe(o.forecast_ship);
+  });
+
+  it("만들 것이 끝난 주문은 잡아 둔 출하일을 지키고, 지난 날짜일 때만 다음 근무일로 옮긴다", async () => {
+    const o = (await rows<{ id: string }>(`select id from orders where status = 'READY_TO_SHIP' limit 1`))[0];
+    expect(o, "출하 준비 주문").toBeTruthy();
+    const plan = async () => (await rows<{ d: string }>(`select planned_ship_date as d from orders where id = $1`, [o.id]))[0].d;
+    await rows(`update orders set planned_ship_date = '2026-12-03' where id = $1`, [o.id]);
+    await c("production", "schedule.recompute", {});
+    expect(await plan()).toBe("2026-12-03");
+    // 예전에는 다시 계산할 때마다 하루씩 뒤로 밀려 거래처에 '늦어질 수 있음'이 떴다
+    await rows(`update orders set planned_ship_date = '2026-11-30' where id = $1`, [o.id]);
+    await c("production", "schedule.recompute", {});
+    expect(await plan()).toBe("2026-11-30");
+    await rows(`update orders set planned_ship_date = '2026-11-27' where id = $1`, [o.id]);
+    await c("production", "schedule.recompute", {});
+    expect(await plan()).toBe("2026-11-30");
+  });
+
+  it("거래처에는 내부 예상 출하일·지체상금을 보내지 않는다", async () => {
+    for (const k of ["custA", "custB", "custC", "custD"]) {
+      const h = await q<{ orders: { id: string }[] }>(k, "portal.home");
+      expect(JSON.stringify(h)).not.toMatch(/forecast|late_?days|late_?fee/i);
+      for (const o of h.orders) expect(JSON.stringify(await q(k, "portal.order", { orderId: o.id }))).not.toMatch(/forecast|late_?days|late_?fee/i);
+    }
+  });
+});

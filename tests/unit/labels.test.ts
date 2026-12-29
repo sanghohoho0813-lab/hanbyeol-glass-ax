@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { EVENT_LABEL, plainVerdict, ROUTE_REASON, VERDICT } from "@/lib/client/labels";
-import { man, pct, won } from "@/lib/client/format";
+import { day, dt, man, pct, won } from "@/lib/client/format";
 import { VERDICT_NAME } from "@/lib/shared/verdict";
 
 const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(path.join(dir, f)).isDirectory() ? files(path.join(dir, f)) : f.endsWith(".ts") ? [path.join(dir, f)] : []));
@@ -19,6 +19,10 @@ describe("이름표", () => {
     expect(Object.keys(VERDICT).sort()).toEqual(Object.keys(VERDICT_NAME).sort());
     expect(plainVerdict("판정 RECOMMEND · 견적 1원")).toBe("판정 수주 권장 · 견적 1원");
     expect(Object.keys(ROUTE_REASON).sort()).toEqual(["CUSTOMER_FOLLOWUP", "NEW"]);
+  });
+  it("날짜는 한 덩어리로 줄이 바뀐다 (일반 칸이 섞이지 않음)", () => {
+    expect(day("2026-12-31")).toBe("12.\u00a031.\u00a0(목)");
+    expect(dt("2026-12-31T01:05:00Z")).not.toContain(" ");
   });
   it("반올림하면 0인 음수에 부호를 붙이지 않는다", () => {
     expect([won(-0), won(-0.3), man(-0.2), pct(-0.0002), pct(-0), pct(-0.0002, 0)]).toEqual(["0원", "0원", "0원", "0.0%", "0.0%", "0%"]);

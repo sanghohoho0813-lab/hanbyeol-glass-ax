@@ -5,7 +5,7 @@
  * 모든 위반은 "어떤 규칙의 어떤 한계와 비교했는지" 근거를 함께 남긴다.
  * ⚠️ 한계값은 데모 설정값(가설). 실제 승인 제조조건으로 교체 전에는 "안전 보장" 표현을 쓰지 않는다.
  */
-import type { FactoryConfig, SizeLimit } from "./config";
+import { PROCESS_LABEL, type FactoryConfig, type SizeLimit } from "./config";
 import type { LineSpec, Material, Violation } from "./types";
 import { areaM2 } from "./types";
 
@@ -47,12 +47,12 @@ export function checkLine(line: LineSpec, cfg: FactoryConfig, materials: Map<str
     const t = m.thicknessMm;
     const list = line.kind === "LAMINATED" ? cfg.thickness.LAMINATE_PLY : cfg.thickness[ply.process];
     if (!list.includes(t))
-      add("THICKNESS_UNAVAILABLE", "BLOCK", `${tag}${t}mm는 이 공정(${ply.process})에서 생산 가능한 두께가 아닙니다`, "공정별 생산 가능 두께", t, list.join("/"));
+      add("THICKNESS_UNAVAILABLE", "BLOCK", `${tag}${t}mm는 이 공정(${PROCESS_LABEL[ply.process] ?? ply.process})에서 생산 가능한 두께가 아닙니다`, "공정별 생산 가능 두께", t, list.join("/"));
     const lim: SizeLimit = line.kind === "LAMINATED" ? cfg.sizeLimits.LAMINATED : cfg.sizeLimits[ply.process];
     if (short < lim.minShortMm || long < lim.minLongMm)
-      add("SIZE_MIN", "BLOCK", `${tag}최소 치수 미만 (짧은 변 ${lim.minShortMm} / 긴 변 ${lim.minLongMm}mm 이상)`, `${ply.process} 최소 치수`, `${short}×${long}`, `${lim.minShortMm}×${lim.minLongMm}`);
+      add("SIZE_MIN", "BLOCK", `${tag}최소 치수 미만 (짧은 변 ${lim.minShortMm} / 긴 변 ${lim.minLongMm}mm 이상)`, `${PROCESS_LABEL[ply.process] ?? ply.process} 최소 치수`, `${short}×${long}`, `${lim.minShortMm}×${lim.minLongMm}`);
     if (short > lim.maxShortMm || long > lim.maxLongMm)
-      add("SIZE_MAX", "BLOCK", `${tag}최대 치수 초과 (짧은 변 ${lim.maxShortMm} / 긴 변 ${lim.maxLongMm}mm 이하)`, `${line.kind === "LAMINATED" ? "접합" : ply.process} 최대 치수(설비·원판)`, `${short}×${long}`, `${lim.maxShortMm}×${lim.maxLongMm}`);
+      add("SIZE_MAX", "BLOCK", `${tag}최대 치수 초과 (짧은 변 ${lim.maxShortMm} / 긴 변 ${lim.maxLongMm}mm 이하)`, `${line.kind === "LAMINATED" ? "접합" : (PROCESS_LABEL[ply.process] ?? ply.process)} 최대 치수(설비·원판)`, `${short}×${long}`, `${lim.maxShortMm}×${lim.maxLongMm}`);
     else if (short > lim.maxShortMm * cfg.sizeLimits.nearLimitRatio || long > lim.maxLongMm * cfg.sizeLimits.nearLimitRatio)
       add("SIZE_NEAR_LIMIT", "WARN", `${tag}설비 한계에 가까운 대형판 — 휨·왜곡 위험 검토`, "대형판 경고", `${short}×${long}`, `${Math.round(lim.maxShortMm * cfg.sizeLimits.nearLimitRatio)}×${Math.round(lim.maxLongMm * cfg.sizeLimits.nearLimitRatio)}`);
     if (ply.process !== "ANNEALED" && t <= cfg.sizeLimits.thinMaxMm && area > cfg.sizeLimits.thinLargeAreaM2)

@@ -19,6 +19,8 @@ const customerFields = {
   grade: v.dflt(v.oneOf(["A", "B", "C"] as const, "등급"), "B"),
   status: v.dflt(v.oneOf(["ACTIVE", "PROSPECT", "INACTIVE"] as const, "상태"), "ACTIVE"),
   paymentTermsDays: v.dflt(v.int({ min: 0, max: 180, label: "결제 조건" }), 30),
+  /** 하루 지체상금률(%) — 비우면 '모름' (0 = 지체상금 없음 확인) */
+  lateFeePct: v.opt(v.num({ min: 0, max: 5, label: "지체상금률" })),
   note: v.dflt(v.str({ max: 1000 }), ""),
 };
 
@@ -39,19 +41,19 @@ export const createCustomer = command({ name: "customer.create", roles: ["office
   const n = await nextNumber(cx.tx, cx.actor.companyId, "customer");
   const id = newId("cus");
   const code = `C${String(n).padStart(4, "0")}`;
-  await insertRow(cx.tx, "customers", { id, company_id: cx.actor.companyId, code, name: a.name, segment: a.segment, biz_no: a.bizNo, phone: a.phone, email: a.email, address: a.address, region: a.region, grade: a.grade, status: a.status, payment_terms_days: a.paymentTermsDays, owner_member_id: cx.actor.memberId, note: a.note, data_class: cx.dataClass, created_at: cx.now, updated_at: cx.now });
+  await insertRow(cx.tx, "customers", { id, company_id: cx.actor.companyId, code, name: a.name, segment: a.segment, biz_no: a.bizNo, phone: a.phone, email: a.email, address: a.address, region: a.region, grade: a.grade, status: a.status, payment_terms_days: a.paymentTermsDays, late_fee_pct: a.lateFeePct ?? null, owner_member_id: cx.actor.memberId, note: a.note, data_class: cx.dataClass, created_at: cx.now, updated_at: cx.now });
   await cx.audit("customer", id, null, a);
   await cx.emit({ type: "CUSTOMER_CREATED", entityType: "customer", entityId: id, customerId: id });
   return { customerId: id, code };
 });
 
 export const updateCustomer = command({ name: "customer.update", roles: ["office", "ceo"], args: v.obj({ customerId: v.id("cus_"), expectedVersion: v.int({ min: 1 }), ...customerFields }) }).run(async (cx, a) => {
-  const before = await one(cx.tx, `select name, segment, grade, status, payment_terms_days, phone, email from customers where id = $1`, [a.customerId], "거래처");
+  const before = await one(cx.tx, `select name, segment, grade, status, payment_terms_days, late_fee_pct, phone, email from customers where id = $1`, [a.customerId], "거래처");
   // 수정 시에는 사업자번호 중복만 막는다 (이름·전화 경고는 등록 때)
   const existing = (await cx.tx.query<{ id: string; name: string; biz_no: string; phone: string }>(`select id, name, biz_no, phone from customers where id <> $1`, [a.customerId])).map((e) => ({ id: e.id, name: e.name, bizNo: e.biz_no, phone: e.phone }));
   const hard = customerDuplicates({ id: a.customerId, name: a.name, bizNo: a.bizNo, phone: "" }, existing).find((h) => h.hard);
   if (hard) throw new AppError("DUPLICATE", `같은 사업자번호의 거래처가 이미 있습니다: ${hard.name}`, { fieldErrors: { bizNo: "이미 등록된 사업자번호입니다." } });
-  await updateVersioned(cx.tx, "customers", a.customerId, a.expectedVersion, { name: a.name, segment: a.segment, biz_no: a.bizNo, phone: a.phone, email: a.email, address: a.address, region: a.region, grade: a.grade, status: a.status, payment_terms_days: a.paymentTermsDays, note: a.note });
+  await updateVersioned(cx.tx, "customers", a.customerId, a.expectedVersion, { name: a.name, segment: a.segment, biz_no: a.bizNo, phone: a.phone, email: a.email, address: a.address, region: a.region, grade: a.grade, status: a.status, payment_terms_days: a.paymentTermsDays, late_fee_pct: a.lateFeePct ?? null, note: a.note });
   await cx.audit("customer", a.customerId, before, a);
   await cx.emit({ type: "CUSTOMER_UPDATED", entityType: "customer", entityId: a.customerId, customerId: a.customerId });
   return { ok: true };

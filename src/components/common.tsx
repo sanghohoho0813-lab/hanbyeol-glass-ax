@@ -125,6 +125,7 @@ export function KpiCard({ k, compact }: { k: KpiValue; compact?: boolean }) {
         표본 {k.sample}건 / 최소 {c.minSample}건{k.pending ? ` · 결과 대기 ${k.pending}` : ""}
         {excludedN > 0 && ` · 제외 ${excludedN}건`}
       </p>
+      {k.note && <p className="mt-0.5 text-[0.74rem] text-ink-3">{k.note}</p>}
       {!compact && (
         <div className="mt-auto pt-2.5 text-[0.74rem]">
           {(k as KpiValue & { restricted?: boolean }).restricted ? (

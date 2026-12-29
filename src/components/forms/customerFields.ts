@@ -12,5 +12,6 @@ export const CUSTOMER_FIELDS = [
   { k: "region", label: "지역", type: "text" as const, optional: true },
   { k: "address", label: "주소", type: "text" as const, optional: true },
   { k: "paymentTermsDays", label: "결제 조건 (일)", type: "number" as const, initial: 30 },
+  { k: "lateFeePct", label: "지체상금률 (하루 %)", type: "number" as const, step: "0.01", optional: true, hint: "계약서에 있을 때만. 예: 1/1000 → 0.1 · 없으면 0 · 모르면 비워두세요" },
   { k: "note", label: "메모 (내부)", type: "textarea" as const, optional: true },
 ];

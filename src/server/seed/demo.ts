@@ -84,7 +84,7 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   ];
   const cid: Record<string, string> = {};
   for (const [k, name, seg, grade, terms] of custs) {
-    const r = await run<{ customerId: string }>("customer.create", "office", { name, segment: seg, grade, paymentTermsDays: terms, region: k === "B" ? "충북 청주" : k === "C" ? "서울 성동" : "충북 음성", phone: "010-0000-000" + k.charCodeAt(0) % 10, status: k === "E" ? "PROSPECT" : "ACTIVE" }, at(70, 9));
+    const r = await run<{ customerId: string }>("customer.create", "office", { name, segment: seg, grade, paymentTermsDays: terms, lateFeePct: k === "B" ? 0.1 : k === "A" ? 0 : undefined, region: k === "B" ? "충북 청주" : k === "C" ? "서울 성동" : "충북 음성", phone: "010-0000-000" + k.charCodeAt(0) % 10, status: k === "E" ? "PROSPECT" : "ACTIVE" }, at(70, 9));
     cid[k] = r.customerId;
     await mk(`cust${k}`, `${name.replace(" (가상)", "")} 담당자`, "구매 담당", "customer", `buyer.${k.toLowerCase()}@demo.hanbyeol.ax`, r.customerId);
   }
@@ -259,14 +259,14 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   }
   // 생산계획 수립됨 (작업 지시 대기)
   {
-    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(2, 10), { siteName: "음성 ○○공장 사무동 (가상)" });
+    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(2, 10), { siteName: "음성 ○○공장 사무동 (가상)", requestedDate: todaySeoul(at(-9)) });
     await quoteSent(r.rfqId, at(2, 13));
     const o = await confirm("A", r.rfqId, at(1, 10), "PO-A-205");
     await run("plan.build", "production", { orderIds: [o] }, at(0, 8));
   }
   // 발주 확정 · 계획 전 (통합 생산 후보: CL8 · CL6)
   {
-    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(2, 10), { siteName: "괴산 ○○학교 (가상)" });
+    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(2, 10), { siteName: "괴산 ○○학교 (가상)", requestedDate: todaySeoul(at(-11)) });
     await quoteSent(r.rfqId, at(2, 15));
     await confirm("D", r.rfqId, at(1, 10), "PO-D-206");
     const r2 = await request("E", [T("CL6", 1180, 1980, 12, { edge: "SEAMED" })], at(2, 11), { siteName: "충주 ○○주택 (가상)" });
@@ -293,6 +293,8 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   // 문의 · 상담
   await run("inquiry.create", cust("B"), { subject: "다음 달 난간 물량 일정 문의", body: "청주 현장 2차분(약 40장) 일정 협의가 필요합니다. 통화 가능하신 시간 알려주세요." }, at(1, 17));
   await run("crm.log", "office", { customerId: cid.E, kind: "CALL", summary: "신규 거래처 — 월 2~3회 소량 창호 유리 발주 예정, 포털 사용 안내", done: true }, at(10, 14));
+  // 개선 조치 1건 (가상) — 전후 비교 화면 예시
+  await run("improve.add", "production", { cause: "TEMPERING", defectType: "DISTORTION", title: "강화로 냉각 노즐 청소 주기를 2주로", detail: "데모 예시입니다. 실제 설비 조치가 아닙니다.", startedOn: todaySeoul(at(30)) }, at(30, 9));
   // 원가 보정 제안 (종료 주문 표본으로) · 데모 KPI 기준값 1개
   await run("calibration.propose", "ceo", {}, at(0, 7));
   await run("kpi.baseline", "ceo", { kpiKey: "KPI3_QUOTE_LEAD_HOURS", periodFrom: todaySeoul(at(120)), periodTo: todaySeoul(at(90)), value: 26, sampleN: 30, method: "데모 기준값 — 실제 기준값은 현장 기록(견적 요청 접수~발송 시각)으로 측정해야 함", source: "DEMO" }, at(0, 7));

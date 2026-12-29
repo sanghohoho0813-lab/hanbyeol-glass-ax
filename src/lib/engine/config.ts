@@ -103,6 +103,8 @@ export interface FactoryConfig {
   handoffDays: Record<StageId, number>;
   /** 검사·포장 완료 후 출하까지 근무일 */
   shipLagDays: number;
+  /** 희망일이 없거나 맞출 수 없을 때, 가장 빠른 출하일에 더해 약속하는 여유 근무일 (회사 정책 · 기본 0) */
+  promiseBufferDays: number;
   /** 원판 재고 부족 시 추가 입고까지 근무일 */
   purchaseLeadDays: number;
   /** 근무 요일 (0=일 … 6=토) */
@@ -223,6 +225,7 @@ export const DEMO_FACTORY_CONFIG: FactoryConfig = {
   },
   handoffDays: { CUT: 0, DRILL: 0, EDGE: 0, TEMPER: 1, LAMINATE: 1, INSPECT: 0 },
   shipLagDays: 1,
+  promiseBufferDays: 0,
   purchaseLeadDays: 3,
   workdays: [1, 2, 3, 4, 5],
   holidays: ["2026-12-25", "2027-01-01", "2027-02-16", "2027-02-17", "2027-02-18", "2027-03-01"],

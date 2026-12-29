@@ -4,7 +4,7 @@ import { ArrowRight, Plus, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
 import { ago, day, dt, won } from "@/lib/client/format";
-import { validLeftLabel } from "@/lib/shared/quoteDates";
+import { shipOutlook, validLeftLabel } from "@/lib/shared/quoteDates";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
 import { Steps } from "@/components/portal/Steps";
@@ -33,7 +33,7 @@ export default function PortalHome() {
       {(d) => {
         const toDecide = d.quotes.filter((x) => x.status === "SENT" && !x.expired);
         // 보류·출하 예정이 약속일보다 늦은 주문을 먼저 (간편 보기에서 앞 2건만 바로 보여도 놓치지 않게)
-        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : o.planned_ship_date && o.promised_date && o.planned_ship_date > o.promised_date ? 1 : 2);
+        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : ["PAST", "LATER"].includes(shipOutlook(o, d.today).kind) ? 1 : 2);
         const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status)).sort((a, b) => attention(a) - attention(b));
         const pending = d.rfqs.filter((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status));
         const declined = d.rfqs.filter((r) => r.status === "DECLINED");
@@ -100,13 +100,13 @@ export default function PortalHome() {
               ) : (
                 <div className="space-y-3">
                   {(simple ? active.slice(0, 2) : active).map((o) => (
-                    <OrderCard key={o.id} o={o} />
+                    <OrderCard key={o.id} o={o} today={d.today} />
                   ))}
                   {simple && active.length > 2 && (
                     // 간편 보기: 나머지 주문도 같은 카드(진행 단계·출하 예정·보류 안내)로 이 자리에서 펼친다
                     <Disclose label={`진행 중 주문 ${active.length - 2}건 더 보기`} hint="같은 진행 단계·출하 예정일" testid="portal-orders-more">
                       {active.slice(2).map((o) => (
-                        <OrderCard key={o.id} o={o} />
+                        <OrderCard key={o.id} o={o} today={d.today} />
                       ))}
                     </Disclose>
                   )}
@@ -173,7 +173,8 @@ export default function PortalHome() {
   );
 }
 
-function OrderCard({ o }: { o: Home["orders"][number] }) {
+function OrderCard({ o, today }: { o: Home["orders"][number]; today: string }) {
+  const ship = shipOutlook(o, today);
   return (
     <PortalLink href={`/portal/orders/${o.id}`} className="hov hov-lift press block rounded-[var(--radius-card)] border border-line bg-surface p-4" testid="portal-order-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -183,7 +184,7 @@ function OrderCard({ o }: { o: Home["orders"][number] }) {
         </div>
         <div className="text-right">
           <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
-          <p className="mt-1 text-[0.74rem] text-ink-3">출하 예정 {day(o.planned_ship_date ?? o.promised_date)}</p>
+          <p className="mt-1 text-[0.74rem] text-ink-3">{ship.kind === "CANCELLED" ? "취소됨" : ship.kind === "DONE" ? "출하 완료" : ship.kind === "PAST" ? <b className="text-warn">출하 일정 확인 중</b> : `출하 예정 ${day(ship.date)}`}</p>
         </div>
       </div>
       <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />

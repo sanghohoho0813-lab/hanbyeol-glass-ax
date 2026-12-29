@@ -22,7 +22,7 @@
 ## 명령 (쓰기)
 
 <!-- GEN:commands -->
-명령 71개
+명령 74개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -45,6 +45,8 @@
 | `file.setVisibility` | ✓ | ✓ | ✓ | · |  |
 | `import.commit` | ✓ | ✓ | · | · |  |
 | `import.revert` | ✓ | ✓ | · | · |  |
+| `improve.add` | ✓ | · | ✓ | · |  |
+| `improve.decide` | ✓ | · | ✓ | · |  |
 | `inquiry.create` | ✓ | ✓ | · | ✓ |  |
 | `inquiry.reply` | ✓ | ✓ | · | ✓ |  |
 | `inspection.correct` | ✓ | · | ✓ | · |  |
@@ -61,6 +63,7 @@
 | `member.update` | ✓ | ✓ | · | · |  |
 | `notify.read` | ✓ | ✓ | ✓ | ✓ |  |
 | `order.cancel` | ✓ | ✓ | · | · |  |
+| `order.changeDue` | ✓ | ✓ | · | · |  |
 | `order.confirm` | ✓ | ✓ | · | ✓ |  |
 | `order.hold` | ✓ | ✓ | · | · |  |
 | `order.reorder` | ✓ | ✓ | · | ✓ |  |
@@ -104,7 +107,7 @@
 거래처 포털 조회(`portal.*`)는 거래처 전용이며, 내부 직원의 "고객 화면 미리보기"는 별도 경로(읽기 전용 · 같은 거래처 권한)로만 본다.
 
 <!-- GEN:queries -->
-조회 50개
+조회 51개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -133,6 +136,7 @@
 | `form.options` | ✓ | ✓ | ✓ | ✓ |  |
 | `import.list` | ✓ | ✓ | · | · |  |
 | `import.preview` | ✓ | ✓ | · | · |  |
+| `improve.list` | ✓ | ✓ | ✓ | · |  |
 | `inquiry.list` | ✓ | ✓ | · | · |  |
 | `inquiry.thread` | ✓ | ✓ | · | ✓ |  |
 | `inventory.overview` | ✓ | ✓ | ✓ | · |  |
@@ -166,7 +170,7 @@
 | 표 | 대표 (hb_app) | 사무실·생산 (hb_staff) | 거래처 (hb_customer) |
 |---|---|---|---|
 | `companies` | 회사 행 전체 | 읽기·쓰기 | 회사 행 · 열 제외: biz_no, info, settings |
-| `customers` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: grade, owner_member_id, note |
+| `customers` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: grade, owner_member_id, note, late_fee_pct |
 | `customer_contacts` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 |
 | `members` | 회사 행 전체 | 읽기·쓰기 | 회사 행 · 열 제외: password_hash, failed_logins, locked_until |
 | `counters` | 회사 행 전체 | 읽기·쓰기 | 회사 행 |
@@ -184,7 +188,7 @@
 | `quotes` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: basis, created_by, approved_by |
 | `quote_lines` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 |
 | `quote_costings` | 회사 행 전체 | 읽기(열 제외: input, result, est_cost, est_margin_rate) · 생산 행 차단 | **접근 불가** |
-| `orders` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: priority, note, hold_reason, status_before_hold, status_before_cancel, confirmed_by, cancelled_by |
+| `orders` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: priority, note, hold_reason, status_before_hold, status_before_cancel, confirmed_by, cancelled_by, kpi_due_date, due_change_cause |
 | `order_lines` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 |
 | `cut_plans` | 회사 행 전체 | 읽기(열 제외: cost_metrics) | **접근 불가** |
 | `cut_plan_items` | 회사 행 전체 | 읽기·쓰기 | **접근 불가** |
@@ -211,6 +215,7 @@
 | `file_access_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `evidence_processed` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `ai_action_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
+| `improvement_actions` | 회사 행 전체 | 읽기·쓰기 | **접근 불가** |
 | `notifications` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: actor_member_id, assignee_member_id |
 | `notification_reads` | 회사 행 전체 | 읽기·쓰기 | 회사 행 |
 | `audit_log` | 회사 행 전체 | 추가만 | 추가만 (읽기 불가) |

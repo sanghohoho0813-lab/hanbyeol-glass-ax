@@ -18,14 +18,16 @@ export function dt(v: string | Date | null | undefined, withTime = true) {
   if (!v) return "—";
   const d = typeof v === "string" ? new Date(v.length === 10 ? `${v}T00:00:00+09:00` : v) : v;
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat("ko-KR", { timeZone: tz, month: "2-digit", day: "2-digit", ...(withTime ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}) }).format(d);
+  return together(new Intl.DateTimeFormat("ko-KR", { timeZone: tz, month: "2-digit", day: "2-digit", ...(withTime ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}) }).format(d));
 }
+/** 날짜 안의 띄어쓰기를 줄바꿈되지 않는 칸으로 — "12. / 31. (목)"처럼 날짜가 두 줄로 갈라지지 않게 */
+const together = (s: string) => s.replace(/ /g, "\u00a0");
 /** 날짜("YYYY-MM-DD") 또는 시각(ISO·Date) → "11월 29일 (일)" 형식. 해석할 수 없으면 "—" */
 export function day(v: string | Date | null | undefined) {
   if (!v) return "—";
   const d = typeof v === "string" ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00+09:00` : v) : v;
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat("ko-KR", { timeZone: tz, month: "numeric", day: "numeric", weekday: "short" }).format(d);
+  return together(new Intl.DateTimeFormat("ko-KR", { timeZone: tz, month: "numeric", day: "numeric", weekday: "short" }).format(d));
 }
 /** 시각만 "08:30" (한국 시간) */
 export function hm(v: string | Date | null | undefined) {

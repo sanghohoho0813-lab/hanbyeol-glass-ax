@@ -34,6 +34,26 @@ export function addWorkdays(d: string, n: number, cfg: Pick<FactoryConfig, "work
   return x;
 }
 
+/** d가 근무일이면 d, 아니면 바로 앞 근무일 */
+export function prevWorkday(d: string, cfg: Pick<FactoryConfig, "workdays" | "holidays">): string {
+  let x = d;
+  for (let i = 0; i < 400 && !isWorkday(x, cfg); i++) x = addDays(x, -1);
+  return x;
+}
+
+/**
+ * 견적의 약속 출하일.
+ *  - 희망일이 가장 빠른 출하일 이후면 희망일을 지킨다 (휴무일이면 그 앞 근무일 — 쉬는 날을 약속하지 않는다)
+ *  - 희망일이 없거나 맞출 수 없으면 가장 빠른 출하일 + 회사가 정한 여유 근무일
+ */
+export function promiseDateOf(earliest: string, requested: string | null | undefined, cfg: Pick<FactoryConfig, "workdays" | "holidays"> & { promiseBufferDays?: number }): string {
+  if (requested && requested >= earliest) {
+    const p = prevWorkday(requested, cfg);
+    return p < earliest ? earliest : p;
+  }
+  return addWorkdays(earliest, cfg.promiseBufferDays ?? 0, cfg);
+}
+
 /** a → b 사이 근무일 수 (b가 늦으면 양수) */
 export function workdaysBetween(a: string, b: string, cfg: Pick<FactoryConfig, "workdays" | "holidays">): number {
   if (a === b) return 0;

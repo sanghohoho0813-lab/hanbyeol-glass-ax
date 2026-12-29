@@ -26,3 +26,16 @@ export function validLeftLabel(validUntil: string | null | undefined, today: str
   if (d < 0) return null;
   return { days: d, label: d === 0 ? "오늘까지" : `D-${d}`, urgent: d <= 3 };
 }
+
+/**
+ * 거래처 화면의 출하 예정일 안내 — 지난 날짜를 '출하 예정일'로 계속 보여 주지 않는다.
+ * 내부의 '지금 기준 예상'은 담당자가 확인하기 전 값이라 거래처에 보내지 않고, 확인 중이라고만 알린다.
+ */
+export function shipOutlook(o: { status: string; customer_stage: string; promised_date: string | null; planned_ship_date: string | null }, today: string): { kind: "CANCELLED" | "DONE" | "PAST" | "LATER" | "OK"; date: string | null } {
+  const date = o.planned_ship_date ?? o.promised_date;
+  if (o.status === "CANCELLED") return { kind: "CANCELLED", date: null };
+  if (["SHIPPED", "CLOSED"].includes(o.status) || o.customer_stage === "DELIVERED") return { kind: "DONE", date };
+  if (date && date < today) return { kind: "PAST", date };
+  if (o.planned_ship_date && o.promised_date && o.planned_ship_date > o.promised_date) return { kind: "LATER", date };
+  return { kind: "OK", date };
+}

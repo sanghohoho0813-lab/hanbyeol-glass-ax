@@ -61,12 +61,13 @@ const LABEL: Record<string, string> = {
   mPerHour: "시간당 m",
   shipLagDays: "검사 후 출하까지 (근무일)",
   purchaseLeadDays: "원판 추가 입고 (근무일)",
+  promiseBufferDays: "약속 여유 (근무일)",
   minShortMm: "최소 짧은 변",
   minLongMm: "최소 긴 변",
   maxShortMm: "최대 짧은 변",
   maxLongMm: "최대 긴 변",
 };
-const GROUP: Record<string, string> = { cutting: "재단", sizeLimits: "크기 한계", "sizeLimits.TEMPER": "강화 크기", "sizeLimits.HS": "배강도 크기", "sizeLimits.ANNEALED": "일반 크기", "sizeLimits.LAMINATED": "접합 크기", holes: "타공", furnace: "강화로", laminating: "접합", "capacity.CUT": "재단 능력", "capacity.DRILL": "타공 능력", "capacity.EDGE": "연마 능력", "capacity.INSPECT": "검사 능력", handoffDays: "공정 간 대기 (근무일)", cutAllowanceMm: "연마 여유 (mm)" };
+const GROUP: Record<string, string> = { cutting: "재단", sizeLimits: "크기 한계", "sizeLimits.TEMPER": "강화 크기", "sizeLimits.HS": "배강도 크기", "sizeLimits.ANNEALED": "일반 크기", "sizeLimits.LAMINATED": "접합 크기", holes: "타공", furnace: "강화로", laminating: "접합", "capacity.CUT": "재단 능력", "capacity.DRILL": "타공 능력", "capacity.EDGE": "연마 능력", "capacity.INSPECT": "검사 능력", handoffDays: "공정 간 대기 (근무일)", schedule: "출하 약속", cutAllowanceMm: "연마 여유 (mm)" };
 const COST_LABEL: Record<string, string> = {
   cutPerPiece: "재단 (조각당 원)",
   holeEach: "타공 (개당)",
@@ -245,7 +246,7 @@ function flatNums(obj: Record<string, unknown>, prefix = ""): [string, number][]
 
 function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
   const cfg = d.config;
-  const groups = ["cutting", "sizeLimits", "holes", "furnace", "laminating", "capacity", "handoffDays"] as const;
+  const groups = ["cutting", "sizeLimits", "holes", "furnace", "laminating", "capacity", "handoffDays", "schedule"] as const;
   const [edit, setEdit] = useState<Record<string, number>>({});
   const [status, setStatus] = useState<"HYPOTHESIS" | "CONFIRMED">(cfg.status as "HYPOTHESIS");
   const [note, setNote] = useState("");
@@ -271,7 +272,8 @@ function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
         견적 엔진의 제조가능성 판정·배치·강화로·일정 계산이 모두 이 값을 씁니다. {cfg.status !== "CONFIRMED" && "한별강화 공장의 실제 장비·기준으로 확인하기 전에는 견적 금액·출하일을 참고용으로만 쓰세요."}
       </Notice>
       {groups.map((g) => {
-        const items = flatNums((cfg as unknown as Record<string, Record<string, unknown>>)[g] ?? {}, `${g}.`);
+        const src = g === "schedule" ? { shipLagDays: cfg.shipLagDays, purchaseLeadDays: cfg.purchaseLeadDays, promiseBufferDays: cfg.promiseBufferDays ?? 0 } : (cfg as unknown as Record<string, Record<string, unknown>>)[g];
+        const items = flatNums(src ?? {}, `${g}.`);
         const sub = new Map<string, [string, number][]>();
         for (const it of items) {
           const parts = it[0].split(".");
@@ -279,7 +281,7 @@ function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
           sub.set(key, [...(sub.get(key) ?? []), it]);
         }
         return (
-          <Section key={g} title={GROUP[g] ?? g}>
+          <Section key={g} title={GROUP[g] ?? g} sub={g === "schedule" ? "약속 여유: 거래처 희망일이 없거나 맞출 수 없을 때, 계산된 가장 빠른 출하일에 더해 약속합니다. 0이면 여유 없이 가장 빠른 날을 약속합니다." : undefined}>
             {[...sub.entries()].map(([sk, its]) => (
               <div key={sk} className="mb-3">
                 {sk !== g && <p className="mb-1.5 text-[0.78rem] font-bold text-ink-3">{GROUP[sk] ?? sk}</p>}

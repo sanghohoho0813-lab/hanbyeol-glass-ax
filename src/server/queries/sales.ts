@@ -8,12 +8,13 @@ import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy 
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { closeoutRows, PAGE_ARGS, rfqRows } from "./lists";
 import { outstandingOf } from "../domain/billing";
+import { feeChange } from "@/lib/engine/lateFee";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { MARGIN_GRADE_LABEL, toSalesView } from "@/lib/engine/salesView";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { reorderSignals } from "../domain/evidence";
-import { activeConfig, activeCost, materials } from "../domain/common";
+import { activeConfig, activeCost, feeTerms, materials } from "../domain/common";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -47,6 +48,9 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
       costing = { ...base, scope: "SALES", result: result ? toSalesView(result) : null };
     }
   }
+  // 생산 순서를 바꿔 희망일을 맞출 때 다른 주문에 생기는 지체상금 (거래처 조건을 입력한 주문만)
+  const moves = priceOk ? ((costing?.result as QuoteResult | null | undefined)?.schedule?.impacts ?? []) : [];
+  const lateFeeMove = moves.length ? feeChange(moves, await feeTerms(qx.tx, moves.map((m) => m.id))) : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
   const events = await caseEvents(qx, rfq.case_no as string);
   const status = rfq.status as RfqStatus;
@@ -59,7 +63,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   };
   const staff = priceOk ? await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`) : [];
   const shipPassed = !!latest && !order && ["DRAFT", "APPROVED", "SENT", "ACCEPTED"].includes(latest.status as string) && shipDatePassed(latest.ship_date as string | null, qx.today);
-  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
+  return { routing, staff, rfq: priceOk ? rfq : { ...rfq, target_price: null, raw_price: null }, lines, files, quotes: priceOk ? quotes : quotes.map((q) => ({ ...q, supply_amount: null, vat: null, total: null })), quoteLines: priceOk ? qlines : [], costing, lateFee: lateFeeMove, order, events, canPrice: priceOk, canCost: costOk(qx.actor.role), shipPassed, today: qx.today };
 });
 
 export const formOptions = query({ name: "form.options", roles: ["ceo", "office", "production", "customer"], args: v.obj({}) }).run(async (qx) => {

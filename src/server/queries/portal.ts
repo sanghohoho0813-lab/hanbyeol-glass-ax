@@ -62,8 +62,8 @@ export const portalRfq = query({ name: "portal.rfq", roles: ["customer"], args: 
 
 export const portalOrder = query({ name: "portal.order", roles: ["customer"], args: v.obj({ orderId: v.id("ord_") }) }).run(async (qx, a) => {
   const tx = qx.tx;
-  const o = (await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: Date | string; cancel_requested: boolean; version: number; rfq_id: string }>(
-    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, po_no, supply_amount, vat, total, confirmed_at, cancel_requested, version, rfq_id from orders where id = $1`,
+  const o = (await tx.query<{ id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: Date | string; cancel_requested: boolean; version: number; rfq_id: string; due_prev: string | null; due_note: string; due_changed_at: Date | string | null }>(
+    `select id, case_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, po_no, supply_amount, vat, total, confirmed_at, cancel_requested, version, rfq_id, due_prev, due_note, due_changed_at from orders where id = $1`,
     [a.orderId],
   ))[0];
   if (!o) throw new AppError("NOT_FOUND", "주문을 찾을 수 없습니다.");
@@ -74,11 +74,13 @@ export const portalOrder = query({ name: "portal.order", roles: ["customer"], ar
   // 거래처용 진행 이력: 업무 이벤트는 내부 전용이므로 주문·출하 시각으로 만든다
   const history = [
     { label: "발주 확정", at: o.confirmed_at },
+    ...(o.due_changed_at ? [{ label: "약속 출하일 변경", at: o.due_changed_at }] : []),
     ...(shipments as { shipment_no: string; dispatched_at: Date | string | null; delivered_at: Date | string | null }[]).flatMap((s) => [s.dispatched_at ? { label: `출하 ${s.shipment_no}`, at: s.dispatched_at } : null, s.delivered_at ? { label: `인수 완료 ${s.shipment_no}`, at: s.delivered_at } : null].filter(Boolean)),
   ];
   return {
     order: { ...o, step: stepIndex(o.customer_stage), steps: CUSTOMER_STEPS.map((s) => s.label) },
     lines: (lines as { spec: Record<string, unknown> }[]).map((l) => ({ ...l, spec: { kind: l.spec.kind, plies: l.spec.plies, interlayer: l.spec.interlayer, widthMm: l.spec.widthMm, heightMm: l.spec.heightMm, edge: l.spec.edge, holes: l.spec.holes, notches: l.spec.notches, cutouts: l.spec.cutouts } })),
+    today: qx.today,
     shipments,
     invoices: (invoices as { id: string; total: number }[]).map((i) => ({ ...i, paid: (paid as { invoice_id: string; paid: number }[]).find((p) => p.invoice_id === i.id)?.paid ?? 0 })),
     history,

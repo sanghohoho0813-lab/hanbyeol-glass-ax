@@ -3,6 +3,8 @@
  * 견적 엔진 결과 표시 — 판정 · 가격 · 원가 구성 · 통합 생산 비교 · 원판 배치(일반 방식 vs 최적화) · 강화로 · 일정 · 계산 근거
  * 모든 수치는 저장된 계산 스냅샷(quote_costings.result) 그대로이며, 화면에서 다시 계산하지 않는다.
  */
+import { LateFeeChange } from "@/components/LateFee";
+import type { FeeChange } from "@/lib/engine/lateFee";
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, CircleSlash, Info, Lightbulb, ShieldAlert } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
@@ -343,7 +345,7 @@ export function NestingCard({ r }: { r: QuoteResult }) {
   );
 }
 
-export function FurnaceScheduleCard({ r, bed }: { r: QuoteResult; bed?: { w: number; l: number } }) {
+export function FurnaceScheduleCard({ r, bed, fee }: { r: QuoteResult; bed?: { w: number; l: number }; /** 순서를 바꿀 때 다른 주문에 생기는 지체상금 */ fee?: FeeChange | null }) {
   const s = r.schedule.keepPlan;
   return (
     <div className="grid gap-5 @4xl:grid-cols-2">
@@ -402,6 +404,9 @@ export function FurnaceScheduleCard({ r, bed }: { r: QuoteResult; bed?: { w: num
             ) : (
               <p className="text-ink-3">다른 주문 출하일 변화 없음</p>
             )}
+            <div className="mt-2 empty:hidden">
+              <LateFeeChange fee={fee} testid="quote-late-fee" />
+            </div>
           </div>
         )}
         {r.schedule.shortage.length > 0 && (

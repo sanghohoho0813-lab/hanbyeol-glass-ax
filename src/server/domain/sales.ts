@@ -4,7 +4,7 @@
  */
 import { runQuoteEngine, type QuoteEngineInput, type QuoteResult } from "@/lib/engine/quoteEngine";
 import { shipDatePassed, SHIP_PASSED_MESSAGE, STALE_DRAFT_MESSAGE } from "@/lib/shared/quoteDates";
-import { addDays } from "@/lib/engine/calendar";
+import { addDays, promiseDateOf } from "@/lib/engine/calendar";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
@@ -220,8 +220,7 @@ export async function computeQuoteFor(cx: Cx, rfqId: string, over: { targetPrice
   const settings = (await cx.tx.query<{ settings: { quoteValidityDays?: number } }>(`select settings from companies where id = $1`, [cx.actor.companyId]))[0]?.settings ?? {};
   const quoteId = newId("quo");
   // 약속 출하일: 기존 계획을 흔들지 않고 가능한 날 (희망일이 그보다 늦으면 희망일). 재배치가 필요하면 담당자가 조정
-  const keep = res.schedule.keepPlan.shipDate;
-  const shipDate = res.blocked ? null : input.requestedDate && keep <= input.requestedDate ? input.requestedDate : keep;
+  const shipDate = res.blocked ? null : promiseDateOf(res.schedule.keepPlan.shipDate, input.requestedDate, ctx.cfg);
   await insertRow(cx.tx, "quotes", {
     id: quoteId,
     company_id: cx.actor.companyId,
@@ -528,7 +527,7 @@ export const confirmOrder = command({
       });
       await cx.tx.query(`update quotes set status = 'SUPERSEDED', version = version + 1 where id = (select quote_id from orders where id = $1)`, [orderId]);
       await cx.tx.query(`delete from order_lines where order_id = $1`, [orderId]);
-      await updateVersioned(cx.tx, "orders", orderId, prevOrder.version, { quote_id: q.id, status: "CONFIRMED", customer_stage: "ORDER_CONFIRMED", promised_date: q.ship_date, supply_amount: totals.supply_amount, vat: totals.vat, total: totals.total, po_no: a.poNo || undefined });
+      await updateVersioned(cx.tx, "orders", orderId, prevOrder.version, { quote_id: q.id, status: "CONFIRMED", customer_stage: "ORDER_CONFIRMED", promised_date: q.ship_date, kpi_due_date: null, due_change_cause: null, due_prev: null, due_note: "", due_changed_at: null, supply_amount: totals.supply_amount, vat: totals.vat, total: totals.total, po_no: a.poNo || undefined });
       await cx.tx.query(`update orders set amend_count = amend_count + 1 where id = $1`, [orderId]);
     } else {
       orderId = newId("ord");

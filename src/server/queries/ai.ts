@@ -16,6 +16,8 @@ import { STAGE_LABEL } from "@/lib/engine/schedule";
 import { elevated } from "../context";
 import { newId, query, type Qx } from "../kernel";
 import { dashboard, inquiryThread } from "./ops";
+import { IMPROVE_VERDICT_TEXT } from "@/lib/engine/improvement";
+import { improveList } from "./improve";
 import { productionBoard, qualityOverview } from "./production";
 import { rfqDetail } from "./sales";
 
@@ -42,7 +44,7 @@ async function todayBriefing(qx: Qx): Promise<AiResult> {
   if (q.readyToShip) reasons.push({ text: `출하할 수 있는 주문 ${q.readyToShip}건`, basis: "검사 합격 − 출하 수량" });
   const risks: string[] = [];
   const late = d.lateRisk as { case_no: string; customer_name: string }[];
-  if (late.length) risks.push(`납기 지연 위험 ${late.length}건: ${late.slice(0, 3).map((o) => `${o.case_no} ${o.customer_name}`).join(", ")}`);
+  if (late.length) risks.push(`납기 지연 위험 ${d.lateSum.count}건: ${late.slice(0, 3).map((o) => `${o.case_no} ${o.customer_name}`).join(", ")}`);
   for (const i of d.insights.filter((x: { level: string }) => x.level === "risk").slice(0, 2)) risks.push(`${i.title} (근거: ${i.basis})`);
   if (priceOk && q.overdue) risks.push(`입금 기한이 지난 청구 ${q.overdue}건`);
   const actions = d.topActions.slice(0, 3).map((a: { title: string; route: string }) => ({ label: a.title, route: a.route }));
@@ -139,7 +141,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
   const lateOrders = b.orders.filter((o) => o.late);
   const id = "PRODUCTION_MERGE_ANALYSIS" as const;
   if (!groups.length)
-    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 계획 출하 ${o.planned_ship_date} > 약속 ${o.promised_date}`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
+    return { ...base(id, qx), status: "NO_DATA", top: null, reasons: [], risks: lateOrders.map((o) => `${o.case_no} 지금 기준 예상 출하 ${o.forecast_ship ?? "미정(보류)"} > 약속 ${o.promised_date}`), missing: ["계획할 주문이 없습니다"], actions: [{ label: "생산계획 화면", route: "/ax/production" }], sources: ["생산계획 화면 데이터"], limits: COMMON_LIMITS };
   const [mat, g] = groups[0];
   const loadsWaiting = (b.loads as { status: string }[]).filter((l) => l.status === "PLANNED").length;
   return {
@@ -150,7 +152,7 @@ async function productionAnalysis(qx: Qx): Promise<AiResult> {
       ...groups.slice(0, 4).map(([m, x]) => ({ text: `${m}: 주문 ${x.orders.length}건 · 조각 ${x.pieces}장${x.orders.some((o) => o.late) ? " · 지연 위험 있음" : ""}`, basis: "같은 재질끼리 원판 배치를 함께 계산하면 원판·강화로 횟수를 줄일 여지가 있음 (계산 결과로 확인)" })),
       { text: `강화로 적재 대기 ${loadsWaiting}회`, basis: "계획된 강화로 로드" },
     ],
-    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 계획 출하 ${o.planned_ship_date} > 약속 ${o.promised_date}`),
+    risks: lateOrders.slice(0, 4).map((o) => `${o.case_no} ${o.customer_name}: 지금 기준 예상 출하 ${o.forecast_ship ?? "미정(보류)"} > 약속 ${o.promised_date}`),
     missing: [],
     actions: [{ label: "생산계획 화면에서 이 주문들 선택 → 계획 수립", route: "/ax/production" }, ...lateOrders.slice(0, 1).map((o) => ({ label: `${o.case_no} 긴급 처리 영향 보기`, route: `/ax/production?rush=${o.id}` }))],
     sources: ["계획 전 주문·재질·납기 (생산계획 화면과 같은 데이터)"],
@@ -172,6 +174,9 @@ async function qualityAnalysis(qx: Qx): Promise<AiResult> {
   const topCause = causes[0];
   const share = topCause && totalDef ? topCause.n / totalDef : 0;
   const small = totalDef < 20;
+  // 가장 많은 원인에 이미 진행 중인 개선 조치가 있으면 알려 주고, 없으면 등록으로 이어 준다
+  const active = topCause ? (await improveList.run(qx, {})).items.filter((x) => x.status === "ACTIVE" && x.cause === topCause.key) : [];
+  const canAct = qx.actor.role === "ceo" || qx.actor.role === "production";
   return {
     ...base(id, qx),
     status: "OK",
@@ -179,11 +184,12 @@ async function qualityAnalysis(qx: Qx): Promise<AiResult> {
     reasons: [
       ...causes.slice(0, 3).map((c) => ({ text: `원인 ${DEFECT_CAUSE[c.key] ?? c.key}: ${c.n}장`, basis: "검사 기록의 불량 원인 (검사자가 입력)" })),
       ...types.slice(0, 3).map((t) => ({ text: `유형 ${DEFECT_TYPE[t.key] ?? t.key}: ${t.n}장`, basis: "검사 기록의 불량 유형" })),
+      ...active.slice(0, 2).map((x) => ({ text: `진행 중인 개선 조치: ${x.title} (${x.days}일째 · ${IMPROVE_VERDICT_TEXT[x.verdict].label})`, basis: "개선 조치 기록 · 조치 전후 검사 기록 비교" })),
       ...stageDef.slice(0, 2).map((s) => ({ text: `공정 중 불량 ${STAGE_LABEL[s.stage as keyof typeof STAGE_LABEL] ?? s.stage}: ${s.defects}장`, basis: "생산 실적 기록" })),
     ],
     risks: [...(openRework ? [`열린 재작업 ${openRework}건 — 납기 영향 확인`] : []), ...(d.defectRate != null && d.defectRate > 0.03 ? [`불량률 ${(d.defectRate * 100).toFixed(1)}% (최근 90일)`] : [])],
     missing: small ? [`표본이 적습니다 (불량 ${totalDef}장) — 원인 비중은 참고용`] : [],
-    actions: [{ label: "재작업 목록", route: "/ax/quality" }],
+    actions: [...(topCause && canAct && !active.length ? [{ label: `'${DEFECT_CAUSE[topCause.key] ?? topCause.key}' 개선 조치 등록`, route: `/ax/quality?improve=${topCause.key}` }] : []), { label: "재작업 목록", route: "/ax/quality" }],
     sources: ["최근 90일 검사 기록·생산 실적 (정정된 기록은 최신 값만)"],
     limits: [...COMMON_LIMITS, "원인은 검사자가 고른 분류입니다 — 현장 확인 없이 확정하지 마세요."],
   };

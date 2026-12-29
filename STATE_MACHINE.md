@@ -83,6 +83,8 @@ DB의 check 제약이 허용하지 않는 값은 저장 자체가 거부된다 (
 | `import_batches.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `import_batches.kind` | `CUSTOMERS` · `SHEET_STOCK` · `REMNANTS` |
 | `import_batches.status` | `DONE` · `REVERTED` |
+| `improvement_actions.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
+| `improvement_actions.status` | `ACTIVE` · `KEPT` · `STOPPED` · `VOID` |
 | `inquiries.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `inquiries.status` | `OPEN` · `ANSWERED` · `CLOSED` |
 | `inspections.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |

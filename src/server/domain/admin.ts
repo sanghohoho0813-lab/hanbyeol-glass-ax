@@ -116,6 +116,9 @@ export const updateCompanyInfo = command({
 });
 
 /** 제조조건 새 버전 (대표 승인) — 공장 확인 여부(HYPOTHESIS/CONFIRMED)를 함께 기록 */
+/** 제조조건 중 일정 규칙 (묶음 없이 최상위에 있는 근무일 항목) */
+const SCHEDULE_KEYS = ["shipLagDays", "purchaseLeadDays", "promiseBufferDays"] as const;
+
 export const updateFactoryConfig = command({
   name: "config.factory",
   roles: ["ceo"],
@@ -124,6 +127,15 @@ export const updateFactoryConfig = command({
   const cur = await one<{ config: Record<string, unknown>; version_no: number }>(cx.tx, `select config, version_no from factory_configs where active order by version_no desc limit 1`, []);
   const merged: Record<string, unknown> = { ...(DEMO_FACTORY_CONFIG as unknown as Record<string, unknown>), ...cur.config };
   for (const [group, vals] of Object.entries(a.patch)) {
+    // 일정 규칙은 묶음이 아니라 최상위 숫자 (근무일 0~60)
+    if (group === "schedule") {
+      for (const [k, val] of Object.entries(vals)) {
+        if (!(SCHEDULE_KEYS as readonly string[]).includes(k)) throw new AppError("VALIDATION", `알 수 없는 설정: ${group}.${k}`);
+        if (!Number.isInteger(val) || val > 60) throw new AppError("VALIDATION", "근무일은 0~60 사이 정수로 입력해주세요.");
+        merged[k] = val;
+      }
+      continue;
+    }
     const g = merged[group];
     if (!g || typeof g !== "object" || Array.isArray(g)) throw new AppError("VALIDATION", `알 수 없는 설정 묶음: ${group}`);
     const next: Record<string, unknown> = { ...(g as Record<string, unknown>) };

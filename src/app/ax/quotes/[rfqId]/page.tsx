@@ -1,6 +1,7 @@
 "use client";
 /** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
 import Link from "next/link";
+import type { FeeChange } from "@/lib/engine/lateFee";
 import { use, useMemo, useState } from "react";
 import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
@@ -37,6 +38,7 @@ interface Detail {
   files: { id: string; name: string; size: number }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number | null; vat: number | null; total: number | null; valid_until: string; ship_date: string; customer_note: string; sent_at: string | null; created_at: string; version: number; created_by_name: string | null; approved_by_name: string | null; decision_note: string }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
+  lateFee?: FeeChange | null;
   costing: { scope?: "SALES"; verdict: string; est_cost?: number; est_margin_rate?: number; recommended_price: number; floor_price: number; override: { reason: string; byName: string; adjusted: number; marginRate: number; belowFloor: boolean } | null; result: QuoteResult; created_at: string } | null;
   order: { id: string; status: string; case_no: string; promised_date: string | null } | null;
   events: EventRow[];
@@ -127,7 +129,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                     <Disclose label="상세 계산 보기" hint={`${r.decision.verdict !== "BLOCKED" ? "단독 vs 통합 생산 원가 · " : ""}원판 배치 · 강화로 일정 · 계산 단계`} testid="quote-more" reveals={["plan-layout"]}>
                       {r.decision.verdict !== "BLOCKED" && <CostMergeCard r={r} />}
                       <NestingCard r={r} />
-                      <FurnaceScheduleCard r={r} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
+                      <FurnaceScheduleCard r={r} fee={d.lateFee} bed={cfg.data ? { w: cfg.data.config.furnace.bedWidthMm, l: cfg.data.config.furnace.bedLengthMm } : undefined} />
                       <CalcSteps r={r} />
                     </Disclose>
                   </>

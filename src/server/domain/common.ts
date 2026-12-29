@@ -1,7 +1,9 @@
 /** 도메인 공통: 행 ↔ 엔진 타입, 설정·재고 불러오기, 주문 수량 재계산 */
+import { lateDaysOf, type FeeTerm } from "@/lib/engine/lateFee";
+import { nextWorkday, workdaysBetween } from "@/lib/engine/calendar";
 import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG, type CostParams, type FactoryConfig } from "@/lib/engine/config";
-import { customerStage, deriveOrderStatus, type LineProgress, type OrderStatus } from "@/lib/engine/progress";
-import { stageWork, type WorkItem } from "@/lib/engine/schedule";
+import { customerStage, deriveOrderStatus, needCut, type LineProgress, type OrderStatus } from "@/lib/engine/progress";
+import { schedule, stageWork, type ScheduleResult, type WorkItem } from "@/lib/engine/schedule";
 import type { EngineContext, MergeCandidate } from "@/lib/engine/quoteEngine";
 import type { LineSpec, Material, RemnantStock, SheetSku } from "@/lib/engine/types";
 import { materialMap } from "@/lib/engine/config";
@@ -143,25 +145,74 @@ export function lineQtyOf(l: OrderLineRow, results: { stage: string; lines: { or
   return lineQty({ qty: l.qty, kind: l.spec.kind, plies: l.spec.plies as Ply[], results: recs, inspections: ins, shipped });
 }
 
-/** 확정 주문들의 남은 공정 작업 (견적 일정 계산용) — 부분 출하 뒤 잔여·재제작분 포함 */
-export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], exclude: string[] = []): Promise<WorkItem[]> {
-  const orders = await tx.query<{ id: string; case_no: string; promised_date: string | null; priority: number; customer_name: string }>(
-    `select o.id, o.case_no, o.promised_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION','PARTIALLY_SHIPPED') order by o.promised_date nulls last`,
+/** 아직 출하가 남은 주문 상태 (보류 제외) */
+export const TO_SHIP_STATUSES = ["CONFIRMED", "SCHEDULED", "IN_PRODUCTION", "READY_TO_SHIP", "PARTIALLY_SHIPPED"] as const;
+
+/**
+ * 열린 주문의 남은 작업 — 견적·긴급 미리보기·생산 일정·지연 예상이 모두 이 계산 하나를 쓴다.
+ * 공정별로 아직 안 끝난 수량만 센다 (이미 끝난 재단·강화를 다시 할 일로 세지 않는다).
+ */
+export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[], exclude: string[] = []): Promise<(WorkItem & { plannedShip: string | null; status: string })[]> {
+  const orders = await tx.query<{ id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; priority: number; customer_name: string }>(
+    `select o.id, o.case_no, o.status, o.promised_date, o.planned_ship_date, o.priority, c.name as customer_name from orders o join customers c on c.id = o.customer_id where o.status = any($1) order by o.promised_date nulls last, o.id`,
+    [[...TO_SHIP_STATUSES]],
   );
-  if (!orders.length) return [];
-  const lines = await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [orders.map((o) => o.id)]);
+  const use = orders.filter((o) => !exclude.includes(o.id));
+  if (!use.length) return [];
+  const lines = new Map<string, OrderLineRow[]>();
+  for (const l of await tx.query<OrderLineRow>(`select * from order_lines where order_id = any($1)`, [use.map((o) => o.id)])) lines.set(l.order_id, [...(lines.get(l.order_id) ?? []), l]);
   const mm = materialMap(mats);
-  const out: WorkItem[] = [];
-  for (const o of orders) {
-    if (exclude.includes(o.id)) continue;
-    const ls = lines
-      .filter((l) => l.order_id === o.id)
-      .map((l) => ({ ...l.spec, qty: Math.max(0, l.qty - l.passed_qty) }))
-      .filter((l) => l.qty > 0);
-    if (!ls.length) continue;
-    out.push({ id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: "0000-00-00", stages: stageWork(ls, cfg, mm) });
-  }
-  return out;
+  return use.map((o) => {
+    const ls = lines.get(o.id) ?? [];
+    const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
+    // 공정별 남은 개수 (제품 단위): 뒤 공정 불량·검사 불합격만큼 앞 공정을 다시 거친다
+    const after = (l: OrderLineRow) => (l.progress?.lamDef ?? 0) + (l.progress?.inspFailed ?? 0);
+    const of = (f: (l: OrderLineRow) => number, stages: string[]) => stageWork(remain(f), cfg, mm).filter((s) => stages.includes(s.stage));
+    const stages = [
+      ...of((l) => needCut(lineProgress(l)), ["CUT", "DRILL", "EDGE"]),
+      ...of((l) => (lineProgress(l).needsTemper ? l.qty + after(l) - l.tempered_qty : 0), ["TEMPER"]),
+      ...of((l) => (lineProgress(l).needsLaminate ? l.qty + (l.progress?.inspFailed ?? 0) - l.laminated_qty : 0), ["LAMINATE"]),
+      ...of((l) => l.qty - l.passed_qty, ["INSPECT"]),
+    ];
+    return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: "0000-00-00", stages, plannedShip: o.planned_ship_date, status: o.status };
+  });
+}
+
+/** 견적·긴급 계산에 넣는 다른 주문의 남은 작업 (할 일이 남은 주문만) */
+export async function openWork(tx: Tx, cfg: FactoryConfig, mats: Material[], exclude: string[] = []): Promise<WorkItem[]> {
+  return (await remainingWork(tx, cfg, mats, exclude)).filter((w) => w.stages.length).map(({ plannedShip: _p, status: _s, ...w }) => w);
+}
+
+export interface ShipForecast {
+  /** 지금부터 남은 작업을 그대로 진행할 때 출하할 수 있는 날 */
+  ship: string;
+  due: string | null;
+  /** 약속일을 넘기는 날수 (달력일 · 0이면 약속일 안) */
+  lateDays: number;
+}
+
+/**
+ * 지금 기준 출하 예상 (저장하지 않음). 저장된 계획 출하일은 계획을 세운 날의 값이라
+ * ① 계획 전 주문에는 없고 ② 날이 지나면 낡는다 → 지연 위험은 항상 이 값으로 판단한다.
+ */
+export async function shipForecast(tx: Tx, today: string, cfg?: FactoryConfig, mats?: Material[]): Promise<Map<string, ShipForecast>> {
+  const c = cfg ?? (await activeConfig(tx));
+  const work = await remainingWork(tx, c, mats ?? (await materials(tx)));
+  return new Map(shipDates(work, c, today).items.map((i) => [i.id, { ship: i.shipDate, due: i.due ?? null, lateDays: lateDaysOf(i.due, i.shipDate) }]));
+}
+
+/** 유한용량 일정 + 만들 것이 다 끝난 주문은 다음 근무일에 바로 출하 가능으로 */
+export function shipDates(work: WorkItem[], cfg: FactoryConfig, today: string): ScheduleResult {
+  const res = schedule(work, cfg, today);
+  const start = nextWorkday(today, cfg);
+  return { ...res, items: res.items.map((i) => (i.slots.length ? i : { ...i, completion: start, shipDate: start, lateDays: i.due ? workdaysBetween(i.due, start, cfg) : 0, onTime: !i.due || start <= i.due })) };
+}
+
+/** 주문별 지체상금 조건 (공급가 · 거래처의 하루 지체상금률) */
+export async function feeTerms(tx: Tx, orderIds: string[]): Promise<FeeTerm[]> {
+  if (!orderIds.length) return [];
+  const rows = await tx.query<{ id: string; amount: number; pct: number | null }>(`select o.id, o.supply_amount as amount, c.late_fee_pct as pct from orders o join customers c on c.id = o.customer_id where o.id = any($1)`, [orderIds]);
+  return rows.map((r) => ({ id: r.id, amount: Number(r.amount), pctPerDay: r.pct === null ? null : Number(r.pct) }));
 }
 
 /** 아직 재단 전인 다른 주문 (통합 생산 후보) */

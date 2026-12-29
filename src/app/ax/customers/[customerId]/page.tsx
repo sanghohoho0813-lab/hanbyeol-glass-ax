@@ -19,8 +19,11 @@ import { Badge, KV, LinkButton, Notice, PageHead, Stat, Tabs, cx } from "@/compo
 import { MoreRow } from "@/components/lists";
 import { usePageCrumb } from "@/components/shell/crumb";
 
+/** 지체상금 조건 — 입력하지 않았으면 null (0원으로 보이지 않게 구분) */
+const feeTerm = (p: number | null | undefined) => (p === null || p === undefined ? null : p === 0 ? "없음" : `하루 ${p}%`);
+
 interface CD {
-  customer: Record<string, unknown> & { id: string; code: string; name: string; segment: string; grade: string; status: string; region: string; phone: string; email: string; address: string; biz_no: string; payment_terms_days: number; note: string; version: number };
+  customer: Record<string, unknown> & { id: string; code: string; name: string; segment: string; grade: string; status: string; region: string; phone: string; email: string; address: string; biz_no: string; payment_terms_days: number; late_fee_pct: number | null; note: string; version: number };
   rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; quote_status: string | null; supply_amount: number | null; verdict: string | null; margin_grade: MarginGrade | null }[];
   orders: { id: string; case_no: string; status: string; supply_amount: number; promised_date: string | null; confirmed_at: string; margin_grade: MarginGrade | null; est_cost?: number | null; est_margin_rate?: number | null; actual_cost?: number | null }[];
   canCost: boolean;
@@ -59,7 +62,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                 </span>
               }
               title={c.name}
-              sub={`${SEGMENT_LABEL[c.segment] ?? c.segment} · ${c.grade}등급 · 결제 ${c.payment_terms_days}일${c.region ? ` · ${c.region}` : ""}`}
+              sub={`${SEGMENT_LABEL[c.segment] ?? c.segment} · ${c.grade}등급 · 결제 ${c.payment_terms_days}일${feeTerm(c.late_fee_pct) ? ` · 지체상금 ${feeTerm(c.late_fee_pct)}` : ""}${c.region ? ` · ${c.region}` : ""}`}
               right={
                 <>
                   <LinkButton href={`/portal?as=${c.id}`} icon={<Eye size={16} />}>
@@ -244,7 +247,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                     )}
                   </Section>
                   <Section title="거래처 정보">
-                    <KV cols={2} items={[["전화", c.phone || "—"], ["이메일", c.email || "—"], ["사업자번호", c.biz_no || "—"], ["주소", c.address || "—"], ["내부 메모", c.note || "—"]]} />
+                    <KV cols={2} items={[["전화", c.phone || "—"], ["이메일", c.email || "—"], ["사업자번호", c.biz_no || "—"], ["주소", c.address || "—"], ["지체상금 조건", feeTerm(c.late_fee_pct) ?? "미입력 (모름)"], ["내부 메모", c.note || "—"]]} />
                   </Section>
                 </>
               )}

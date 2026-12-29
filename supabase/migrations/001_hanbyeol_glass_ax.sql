@@ -1101,6 +1101,46 @@ update cost_params set base_source = source where base_source is null and source
 
 update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null;
 
+-- 015_improvement_actions
+create table if not exists improvement_actions (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  cause text not null,
+  defect_type text,
+  title text not null,
+  detail text not null default '',
+  started_on text not null check (started_on is null or started_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  ended_on text check (ended_on is null or ended_on ~ '^\d{4}-\d{2}-\d{2}$'),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','KEPT','STOPPED','VOID')),
+  decision_note text not null default '',
+  owner_member_id text,
+  decided_by text,
+  decided_at timestamptz,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_by text,
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists improvement_actions_company on improvement_actions(company_id, started_on desc);
+
+create index if not exists inspections_company_time on inspections(company_id, inspected_at desc);
+
+-- 016_late_fee
+alter table customers add column if not exists late_fee_pct double precision check (late_fee_pct is null or (late_fee_pct >= 0 and late_fee_pct <= 5));
+
+-- 017_due_change
+alter table orders add column if not exists kpi_due_date text;
+
+alter table orders add column if not exists due_change_cause text check (due_change_cause is null or due_change_cause in ('US','CUSTOMER'));
+
+alter table orders add column if not exists due_prev text;
+
+alter table orders add column if not exists due_note text not null default '';
+
+alter table orders add column if not exists due_changed_at timestamptz;
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1698,6 +1738,20 @@ create policy hb_internal_read on ai_action_log as restrictive for select to hb_
 create policy hb_internal_update on ai_action_log as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_delete on ai_action_log as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_write on ai_action_log as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
+alter table improvement_actions enable row level security;
+grant select, insert, update, delete on improvement_actions to hb_app;
+drop policy if exists hb_tenant on improvement_actions;
+create policy hb_tenant on improvement_actions as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on improvement_actions;
+drop policy if exists hb_internal_read on improvement_actions;
+drop policy if exists hb_internal_write on improvement_actions;
+drop policy if exists hb_internal_update on improvement_actions;
+drop policy if exists hb_internal_delete on improvement_actions;
+drop policy if exists hb_no_production on improvement_actions;
+create policy hb_internal_read on improvement_actions as restrictive for select to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_update on improvement_actions as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_delete on improvement_actions as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
+create policy hb_internal_write on improvement_actions as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
 alter table notifications enable row level security;
 grant select, insert, update, delete on notifications to hb_app;
 drop policy if exists hb_tenant on notifications;
@@ -1835,6 +1889,8 @@ grant select, insert, update, delete on import_batches to hb_staff;
 revoke all on file_access_log from hb_staff;
 revoke all on evidence_processed from hb_staff;
 revoke all on ai_action_log from hb_staff;
+revoke all on improvement_actions from hb_staff;
+grant select, insert, update, delete on improvement_actions to hb_staff;
 revoke all on notifications from hb_staff;
 grant select, insert, update, delete on notifications to hb_staff;
 revoke all on notification_reads from hb_staff;
@@ -1876,7 +1932,7 @@ revoke all on quote_lines from hb_customer;
 grant select, insert, update, delete on quote_lines to hb_customer;
 revoke all on quote_costings from hb_customer;
 revoke all on orders from hb_customer;
-grant select (id, company_id, case_no, quote_id, rfq_id, customer_id, po_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, supply_amount, vat, total, confirmed_at, cancel_reason, cancelled_at, cancel_requested, amend_count, closed_at, data_class, version, created_at, updated_at) on orders to hb_customer;
+grant select (id, company_id, case_no, quote_id, rfq_id, customer_id, po_no, status, customer_stage, promised_date, planned_ship_date, site_name, ship_to, supply_amount, vat, total, confirmed_at, cancel_reason, cancelled_at, cancel_requested, amend_count, closed_at, data_class, version, created_at, updated_at, due_prev, due_note, due_changed_at) on orders to hb_customer;
 grant insert, update, delete on orders to hb_customer;
 revoke all on order_lines from hb_customer;
 grant select, insert, update, delete on order_lines to hb_customer;
@@ -1914,6 +1970,7 @@ revoke all on import_batches from hb_customer;
 revoke all on file_access_log from hb_customer;
 revoke all on evidence_processed from hb_customer;
 revoke all on ai_action_log from hb_customer;
+revoke all on improvement_actions from hb_customer;
 revoke all on notifications from hb_customer;
 grant select (id, company_id, audience, customer_id, kind, title, body, href, case_no, urgent, data_class, created_at) on notifications to hb_customer;
 revoke all on notification_reads from hb_customer;

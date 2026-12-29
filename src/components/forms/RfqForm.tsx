@@ -3,13 +3,17 @@
  * 견적 요청 입력 (거래처 포털 · 사무실 대리 입력 공용)
  * - 입력 중 내용은 이 기기에 임시 보관 (새로고침·연결 끊김에도 유지), 제출 성공 시 삭제
  * - 요청 키(clientKey)를 한 번만 만들어 재시도해도 같은 요청 1건만 생긴다 (서버 중복 방지)
+ * - 품목이 많으면(4개부터) 한 줄 요약으로 접어 보여 준다 · 치수 목록 붙여넣기(SizeListPaste)로 한 번에 넣는다
  * - 도면 첨부: 요청 키로 임시 보관 → 제출 시 요청에 연결
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Paperclip, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, Copy, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { ApiError, call, newKey } from "@/lib/client/api";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, INTERLAYER_LABEL, PROCESS_LABEL, PRODUCT_LABEL } from "@/lib/client/labels";
+import { resolveSpec, type SizeRow } from "@/lib/shared/sizeList";
+import { PasteButton, SizeListPaste, type PasteDefaults } from "@/components/forms/SizeListPaste";
+import { useToast } from "@/components/ui/overlay";
 import { Button, Card, ErrorBox, Field, Input, Notice, Select, Textarea, Toggle, cx } from "@/components/ui/ui";
 
 type Kind = "TEMPERED" | "HEAT_STRENGTHENED" | "LAMINATED";
@@ -32,6 +36,8 @@ export interface LineDraft {
   cutouts: number;
   rotationAllowed: boolean;
   note: string;
+  /** 화면에서만 쓰는 값: 펼침 여부 (정하지 않으면 품목이 3개 이하일 때 펼침) */
+  open?: boolean;
 }
 interface Draft {
   clientKey: string;
@@ -55,6 +61,16 @@ interface Material {
 
 const emptyLine = (mat = "CL8"): LineDraft => ({ label: "", kind: "TEMPERED", plies: [{ materialId: mat, process: "TEMPER" }], interlayer: "PVB_076", widthMm: "", heightMm: "", qty: "", edge: "FLAT_POLISH", holes: [], notches: 0, cutouts: 0, rotationAllowed: true, note: "" });
 const newDraft = (): Draft => ({ clientKey: newKey().replace(/[^A-Za-z0-9_-]/g, ""), customerId: "", channel: "PHONE", siteName: "", shipTo: "", requestedDate: "", targetPrice: "", includeDelivery: true, note: "", lines: [emptyLine()], files: [] });
+
+const MAX_LINES = 60;
+/** 아무것도 적지 않은 품목 — 붙여넣기 할 때 자리를 차지하지 않게 뺀다 */
+const isBlank = (l: LineDraft) => l.widthMm === "" && l.heightMm === "" && l.qty === "" && !l.label && !l.holes.length && !l.notches && !l.cutouts;
+/** 붙여넣은 치수 한 줄 → 품목. 수량이 없는 줄은 펼쳐 두어 채우게 한다 */
+function lineOfRow(r: SizeRow, base: PasteDefaults): LineDraft {
+  const x = resolveSpec(r, base);
+  const process = x.kind === "HEAT_STRENGTHENED" ? ("HS" as const) : ("TEMPER" as const);
+  return { ...emptyLine(), label: r.label, kind: x.kind, plies: x.materialIds.map((materialId) => ({ materialId, process })), interlayer: x.interlayer, widthMm: r.widthMm, heightMm: r.heightMm, qty: r.qty ?? "", edge: x.edge, open: r.qty === null };
+}
 
 /** 포털 품목 카드에서 고른 품목으로 첫 줄을 채운다 (규격·수량은 비워 둠) */
 export function lineOfKind(kind: Kind): LineDraft {
@@ -96,15 +112,16 @@ export function toArgs(d: Draft, internal: boolean) {
   };
 }
 
-function localProblems(d: Draft, internal: boolean): string[] {
-  const p: string[] = [];
-  if (internal && !d.customerId) p.push("거래처를 선택해주세요.");
+/** line: 고쳐야 할 품목 번호(0부터) — 접혀 있으면 펼치고 그 자리로 옮긴다 */
+function localProblems(d: Draft, internal: boolean): { text: string; line?: number }[] {
+  const p: { text: string; line?: number }[] = [];
+  if (internal && !d.customerId) p.push({ text: "거래처를 선택해주세요." });
   d.lines.forEach((l, i) => {
     const n = `${i + 1}번 품목`;
-    if (!(Number(l.widthMm) > 0) || !(Number(l.heightMm) > 0)) p.push(`${n}: 가로·세로(mm)를 입력해주세요.`);
-    if (!(Number(l.qty) > 0)) p.push(`${n}: 수량을 입력해주세요.`);
+    if (!(Number(l.widthMm) > 0) || !(Number(l.heightMm) > 0)) p.push({ text: `${n}: 가로·세로(mm)를 입력해주세요.`, line: i });
+    if (!(Number(l.qty) > 0)) p.push({ text: `${n}: 수량을 입력해주세요.`, line: i });
     l.holes.forEach((h, k) => {
-      if (h.diameterMm !== "" && (h.xMm === "" || h.yMm === "")) p.push(`${n}: ${k + 1}번 구멍 위치(X·Y)를 입력해주세요.`);
+      if (h.diameterMm !== "" && (h.xMm === "" || h.yMm === "")) p.push({ text: `${n}: ${k + 1}번 구멍 위치(X·Y)를 입력해주세요.`, line: i });
     });
   });
   return p;
@@ -125,6 +142,8 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
     return { ...newDraft(), ...initial };
   });
   const [problems, setProblems] = useState<string[]>([]);
+  const [pasting, setPasting] = useState(false);
+  const toast = useToast();
   const [restored] = useState(() => typeof window !== "undefined" && !!localStorage.getItem(storageKey));
   const saveT = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -141,10 +160,24 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
   const mats = useMemo(() => [...(opts.data?.materials ?? [])].sort((a, b) => a.base.localeCompare(b.base) || a.thicknessMm - b.thicknessMm), [opts.data]);
   const setLine = (i: number, patch: Partial<LineDraft>) => setD((x) => ({ ...x, lines: x.lines.map((l, k) => (k === i ? { ...l, ...patch } : l)) }));
 
+  const filled = d.lines.filter((l) => !isBlank(l));
+  const totalQty = d.lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
+  const isOpen = (l: LineDraft) => l.open ?? d.lines.length <= 3;
+  const allOpen = d.lines.every(isOpen);
+  function addRows(rows: SizeRow[], base: PasteDefaults) {
+    setD((x) => ({ ...x, lines: [...x.lines.filter((l) => !isBlank(l)), ...rows.map((r) => lineOfRow(r, base))] }));
+    setProblems([]);
+    toast("ok", `품목 ${rows.length}개를 넣었습니다. 보내기 전에 한 번 확인해주세요.`);
+  }
+
   async function submit() {
     const p = localProblems(d, internal);
-    setProblems(p);
-    if (p.length) return;
+    setProblems(p.map((x) => x.text));
+    if (p.length) {
+      const bad = new Set(p.map((x) => x.line).filter((x) => x !== undefined));
+      if (bad.size) setD((x) => ({ ...x, lines: x.lines.map((l, i) => (bad.has(i) ? { ...l, open: true } : l)) }));
+      return;
+    }
     const r = await cmd.run<{ rfqId: string; caseNo: string }>("rfq.submit", toArgs(d, internal));
     if (r) {
       try {
@@ -213,10 +246,25 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
         </div>
       </Card>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[1rem] font-bold">
+          품목 <span className="num">{d.lines.length}</span>개
+          {totalQty > 0 && <span className="num ml-2 text-[0.82rem] font-semibold text-ink-3">총 {totalQty.toLocaleString()}장</span>}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {d.lines.length > 3 && (
+            <Button variant="ghost" size="sm" onClick={() => setD({ ...d, lines: d.lines.map((l) => ({ ...l, open: !allOpen })) })} data-testid="rfq-toggle-all">
+              {allOpen ? "모두 접기" : "모두 펼치기"}
+            </Button>
+          )}
+          <PasteButton onClick={() => setPasting(true)} />
+        </div>
+      </div>
+      <SizeListPaste open={pasting} onClose={() => setPasting(false)} materials={mats} room={MAX_LINES - filled.length} onAdd={addRows} />
       {d.lines.map((l, i) => (
-        <LineCard key={i} i={i} l={l} mats={mats} count={d.lines.length} onChange={(p) => setLine(i, p)} onRemove={() => setD({ ...d, lines: d.lines.filter((_, k) => k !== i) })} onCopy={() => setD({ ...d, lines: [...d.lines.slice(0, i + 1), { ...structuredClone(l), label: l.label ? `${l.label} (복사)` : "" }, ...d.lines.slice(i + 1)] })} />
+        <LineCard key={i} i={i} l={l} mats={mats} count={d.lines.length} open={isOpen(l)} onChange={(p) => setLine(i, p)} onRemove={() => setD({ ...d, lines: d.lines.filter((_, k) => k !== i) })} onCopy={() => setD({ ...d, lines: [...d.lines.slice(0, i + 1), { ...structuredClone(l), label: l.label ? `${l.label} (복사)` : "", open: true }, ...d.lines.slice(i + 1)] })} />
       ))}
-      <Button variant="secondary" icon={<Plus size={17} />} onClick={() => setD({ ...d, lines: [...d.lines, emptyLine(d.lines[d.lines.length - 1]?.plies[0]?.materialId)] })} disabled={d.lines.length >= 60} data-testid="rfq-add-line">
+      <Button variant="secondary" icon={<Plus size={17} />} onClick={() => setD({ ...d, lines: [...d.lines, { ...emptyLine(d.lines[d.lines.length - 1]?.plies[0]?.materialId), open: true }] })} disabled={d.lines.length >= MAX_LINES} data-testid="rfq-add-line">
         품목 추가
       </Button>
 
@@ -246,7 +294,7 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
         </Button>
         <div className="flex items-center gap-2">
           <span className="hidden text-[0.78rem] text-ink-3 sm:inline">
-            품목 {d.lines.length}개 · 총 {d.lines.reduce((s, l) => s + (Number(l.qty) || 0), 0)}장
+            품목 {d.lines.length}개 · 총 {totalQty.toLocaleString()}장
           </span>
           <Button size="lg" busy={cmd.busy} onClick={submit} data-testid="rfq-submit">
             견적 요청 보내기
@@ -257,31 +305,55 @@ export function RfqForm({ internal, storageKey, onDone, initial }: { internal: b
   );
 }
 
-function LineCard({ i, l, mats, count, onChange, onRemove, onCopy }: { i: number; l: LineDraft; mats: Material[]; count: number; onChange: (p: Partial<LineDraft>) => void; onRemove: () => void; onCopy: () => void }) {
+function LineCard({ i, l, mats, count, open, onChange, onRemove, onCopy }: { i: number; l: LineDraft; mats: Material[]; count: number; open: boolean; onChange: (p: Partial<LineDraft>) => void; onRemove: () => void; onCopy: () => void }) {
   const area = Number(l.widthMm) > 0 && Number(l.heightMm) > 0 ? (Number(l.widthMm) * Number(l.heightMm)) / 1e6 : 0;
   return (
-    <Card className="p-5" data-testid={`rfq-line-${i}`}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-[1rem] font-bold">
-          품목 {i + 1}
-          {area > 0 && Number(l.qty) > 0 && (
-            <span className="ml-2 text-[0.78rem] font-semibold text-ink-3">
-              {area.toFixed(2)}㎡ × {l.qty}장 = {(area * Number(l.qty)).toFixed(1)}㎡
+    <Card className={open ? "p-5" : "px-5 py-2.5"} data-testid={`rfq-line-${i}`}>
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" onClick={() => onChange({ open: !open })} aria-expanded={open} aria-label={`품목 ${i + 1} ${open ? "접기" : "펼치기"}`} className="hov press -mx-2 flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl px-2 text-left hover:bg-surface-2" data-testid={`rfq-line-toggle-${i}`}>
+          <ChevronDown size={17} className={cx("shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
+          <span className="min-w-0">
+            <span className="block text-[1rem] font-bold">
+              품목 {i + 1}
+              {l.label && !open && <span className="ml-2 font-semibold text-ink-2">{l.label}</span>}
+              {open && area > 0 && Number(l.qty) > 0 && (
+                <span className="ml-2 text-[0.78rem] font-semibold text-ink-3">
+                  {area.toFixed(2)}㎡ × {l.qty}장 = {(area * Number(l.qty)).toFixed(1)}㎡
+                </span>
+              )}
             </span>
-          )}
-        </h2>
-        <div className="flex gap-1">
-          <button type="button" onClick={onCopy} className="hov press rounded-lg p-2 text-ink-3 hover:bg-[#eef0f3]" aria-label={`품목 ${i + 1} 복사`}>
+            {!open && (
+              <span className="block text-[0.82rem] text-ink-3" data-testid={`rfq-line-summary-${i}`}>
+                {area > 0 ? (
+                  <b className="num whitespace-nowrap text-ink">
+                    {Number(l.widthMm).toLocaleString()} × {Number(l.heightMm).toLocaleString()}
+                  </b>
+                ) : (
+                  <b className="text-warn">치수 필요</b>
+                )}
+                {" · "}
+                {Number(l.qty) > 0 ? <b className="num text-ink">{Number(l.qty).toLocaleString()}장</b> : <b className="text-warn">수량 필요</b>}
+                {` · ${PRODUCT_LABEL[l.kind]} · ${[...new Set(l.plies.map((p) => mats.find((m) => m.id === p.materialId)?.name ?? p.materialId))].join(" + ")} · ${EDGE_LABEL[l.edge]}`}
+                {l.holes.length > 0 && ` · 타공 ${l.holes.length}`}
+                {l.notches + l.cutouts > 0 && ` · 따내기 ${l.notches + l.cutouts}`}
+              </span>
+            )}
+          </span>
+        </button>
+        <div className="flex shrink-0 gap-1">
+          <button type="button" onClick={onCopy} className="hov press inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-3 hover:bg-[#eef0f3]" aria-label={`품목 ${i + 1} 복사`}>
             <Copy size={17} />
           </button>
           {count > 1 && (
-            <button type="button" onClick={onRemove} className="hov press rounded-lg p-2 text-ink-3 hover:bg-bad-soft hover:text-bad" aria-label={`품목 ${i + 1} 삭제`}>
+            <button type="button" onClick={onRemove} className="hov press inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-3 hover:bg-bad-soft hover:text-bad" aria-label={`품목 ${i + 1} 삭제`}>
               <Trash2 size={17} />
             </button>
           )}
         </div>
       </div>
-      <div className="grid gap-3 @xl/main:grid-cols-2 @4xl/main:grid-cols-4">
+      {open && (
+      <>
+      <div className="mt-3 grid gap-3 @xl/main:grid-cols-2 @4xl/main:grid-cols-4">
         <Field label="제품" htmlFor={`k-${i}`}>
           <Select id={`k-${i}`} value={l.kind} onChange={(e) => onChange({ kind: e.target.value as Kind, plies: plyFor(e.target.value as Kind, l.plies[0]?.materialId ?? "CL8", l.plies) })}>
             {Object.entries(PRODUCT_LABEL).map(([k, v]) => (
@@ -376,6 +448,8 @@ function LineCard({ i, l, mats, count, onChange, onRemove, onCopy }: { i: number
       <div className="mt-3 flex flex-wrap items-center gap-4">
         <Toggle checked={l.rotationAllowed} onChange={(v) => onChange({ rotationAllowed: v })} label="90° 회전 배치 허용 (무늬·결 방향 없음)" id={`rot-${i}`} />
       </div>
+      </>
+      )}
     </Card>
   );
 }

@@ -13,6 +13,7 @@ import type { MarginGrade } from "@/lib/engine/salesView";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CorrectButton, InspectionButton, ResultButton, type FormLine } from "@/components/forms/ProdForms";
 import { Badge, Field, KV, LinkButton, Meter, Notice, PageHead, Select, cx } from "@/components/ui/ui";
+import { DueChange } from "@/components/DueChange";
 import { Disclose } from "@/components/view";
 import { SectionNav } from "@/components/SectionNav";
 import { usePageCrumb } from "@/components/shell/crumb";
@@ -36,7 +37,9 @@ interface Line {
   needsLaminate: boolean;
 }
 interface Detail {
-  order: Record<string, unknown> & { id: string; case_no: string; status: string; customer_stage: string; customer_name: string; customer_id: string; promised_date: string | null; planned_ship_date: string | null; priority: number; version: number; supply_amount: number | null; total: number | null; site_name: string; po_no: string; cancel_requested: boolean; cancel_reason?: string; rfq_id: string; confirmed_at: string; hold_reason?: string };
+  /** 지금 기준 출하 예상 (출하가 남은 주문만) */
+  forecast: { ship: string; due: string | null; lateDays: number } | null;
+  order: Record<string, unknown> & { id: string; case_no: string; status: string; customer_stage: string; customer_name: string; customer_id: string; promised_date: string | null; planned_ship_date: string | null; priority: number; version: number; supply_amount: number | null; total: number | null; site_name: string; po_no: string; cancel_requested: boolean; cancel_reason?: string; rfq_id: string; confirmed_at: string; hold_reason?: string; due_prev: string | null; due_change_cause: "US" | "CUSTOMER" | null; due_note: string };
   lines: Line[];
   plans: { id: string; plan_no: string; status: string; material_id: string; sheets: string; planned_date: string }[];
   results: { id: string; stage: string; lines: { orderLineId: string; good: number; defect: number }[]; status: string; corrects_id: string | null; correction_reason: string; recorded_at: string; recorded_by_name: string | null; note: string }[];
@@ -79,7 +82,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
         const fl: FormLine[] = d.lines.map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description }));
         const inspLines: FormLine[] = d.lines.filter((l) => l.readyForInspection > 0).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: l.readyForInspection }));
         const active = !["CANCELLED", "CLOSED", "SHIPPED"].includes(o.status);
-        const late = o.promised_date && o.planned_ship_date && o.planned_ship_date > o.promised_date;
+        const late = !!d.forecast && d.forecast.lateDays > 0;
         return (
           <div data-nav-scope>
             <PageHead
@@ -95,12 +98,13 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                 </span>
               }
               title={`${o.customer_name}${o.site_name ? ` · ${o.site_name}` : ""}`}
-              sub={`발주 ${dt(o.confirmed_at)}${o.po_no ? ` · PO ${o.po_no}` : ""} · 약속 출하 ${day(o.promised_date)} · 계획 출하 ${day(o.planned_ship_date)}`}
+              sub={`발주 ${dt(o.confirmed_at)}${o.po_no ? ` · PO ${o.po_no}` : ""} · 약속 출하 ${day(o.promised_date)}${o.due_prev ? ` (이전 ${day(o.due_prev)} · ${o.due_change_cause === "CUSTOMER" ? "거래처 요청으로" : "우리 사정으로"} 변경)` : ""} · 계획 출하 ${o.planned_ship_date ? day(o.planned_ship_date) : "계획 전"}`}
               right={
                 <>
                   {active && o.status !== "ON_HOLD" && (
                     <PriorityButton d={d} />
                   )}
+                  {biz && active && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} />}
                   {biz && active && o.status !== "ON_HOLD" && (
                     <ReasonButton name="order.hold" args={{ orderId: o.id, expectedVersion: o.version, hold: true }} title="주문 보류" label="보류 사유" body="보류 중에는 생산계획에서 빠지고 거래처 화면에 '일시 보류'로 표시됩니다." icon={<Pause size={16} />} variant="ghost" done="보류했습니다.">
                       보류
@@ -130,7 +134,19 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
               }
             />
             {o.cancel_requested && <Notice tone="warn" title="거래처가 취소를 요청했습니다">{String(o.cancel_reason ?? "")} — 확인 후 &lsquo;취소&rsquo; 또는 거래처와 협의하세요.</Notice>}
-            {late && <Notice tone="warn" title="납기 지연 위험">계획 출하일({day(o.planned_ship_date)})이 약속일({day(o.promised_date)})보다 늦습니다. 우선순위를 올렸을 때 다른 주문 영향을 먼저 확인하세요.</Notice>}
+            {late && (
+              <Notice tone="warn" title={`약속일보다 ${d.forecast!.lateDays}일 늦을 것으로 보입니다`}>
+                남은 작업을 지금부터 진행하면 가장 빠른 출하는 <b className="num whitespace-nowrap">{day(d.forecast!.ship)}</b>입니다 (약속 <span className="num whitespace-nowrap">{day(o.promised_date)}</span>).
+                <span className="mt-2 flex flex-wrap items-center gap-2">
+                  {!["READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status) && (
+                    <LinkButton href={`/ax/production?rush=${o.id}`} size="sm" className="min-h-[44px]">
+                      먼저 만들면 앞당겨지는지 보기
+                    </LinkButton>
+                  )}
+                  {biz && <DueChange orderId={o.id} version={o.version} promised={o.promised_date} forecast={d.forecast} size="sm" testid="due-change-notice" label="거래처와 새 날짜 합의" />}
+                </span>
+              </Notice>
+            )}
 
             {/* 목차는 긴 화면 전체(data-nav-scope)의 직계 자식이어야 상단에 붙어 있다 (sticky) */}
             <SectionNav className="mt-3" />

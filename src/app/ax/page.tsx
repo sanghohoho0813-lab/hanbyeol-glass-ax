@@ -37,8 +37,10 @@ interface Dash {
   role: string;
   queue: Record<string, number>;
   pendingQuotes: { rfq_id: string; case_no: string; created_at: string; requested_date: string | null; customer_name: string; quote_id: string; supply_amount: number | null; ship_date: string; verdict: string; margin_grade: MarginGrade | null }[];
-  lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string; status: string; customer_name: string }[];
-  dueSoon: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; status: string; customer_name: string }[];
+  lateRisk: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string; status: string; customer_name: string; late_days: number; late_fee?: number | null }[];
+  /** 늦는 주문 전체 (목록은 약속일이 이른 8건) */
+  lateSum: { count: number; fee?: number; feeUnknown?: number };
+  dueSoon: { id: string; case_no: string; promised_date: string; planned_ship_date: string | null; forecast_ship: string | null; status: string; customer_name: string }[];
   remnants: { materialId: string; n: number; area: number }[];
   insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[];
   revenue: { month: string; revenue: number }[];
@@ -171,7 +173,7 @@ export default function TodayPage() {
                   <DueList rows={d.dueSoon} />
                 </Section>
               )}
-              <Section title="납기 지연 위험" sub="계획 출하일이 약속일보다 늦은 주문 (유한용량 일정 재계산 결과)">
+              <Section title="납기 지연 위험" sub="지금부터 남은 작업을 진행할 때 약속일을 넘기는 주문 (설비 가용시간으로 매번 다시 계산)">
                 {d.lateRisk.length === 0 ? (
                   <Empty title="지연 위험 주문이 없습니다." />
                 ) : (
@@ -183,8 +185,9 @@ export default function TodayPage() {
                             <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
                           </p>
                           <p className="text-[0.74rem] text-ink-3">
-                            약속 {day(o.promised_date)} → 계획 <b className="text-bad">{day(o.planned_ship_date)}</b>
+                            약속 {day(o.promised_date)} → 예상 <b className="text-bad">{day(o.forecast_ship)}</b> ({o.late_days}일 늦음{!o.planned_ship_date && " · 계획 전"})
                           </p>
+                          {o.late_fee !== undefined && <p className="num text-[0.74rem] text-ink-2">{o.late_fee === null ? "지체상금 조건 미입력" : o.late_fee === 0 ? "지체상금 없음" : `예상 지체상금 ${won(o.late_fee)}`}</p>}
                         </div>
                         <Link href={`/ax/production?rush=${o.id}`} className="hov press inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[0.78rem] font-semibold text-tink hover:bg-active-soft">
                           영향 보기 <ArrowRight size={14} />
@@ -192,6 +195,12 @@ export default function TodayPage() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {d.lateSum.count > 0 && (
+                  <p className="num mt-2 border-t border-line pt-2 text-[0.76rem] text-ink-3" data-testid="late-sum">
+                    전체 {d.lateSum.count}건{d.lateSum.count > d.lateRisk.length && ` 중 약속일이 이른 ${d.lateRisk.length}건`}
+                    {d.lateSum.fee !== undefined && (d.lateSum.feeUnknown === d.lateSum.count ? " · 지체상금 조건이 입력된 거래처 없음" : ` · 예상 지체상금 합계 ${won(d.lateSum.fee)}${d.lateSum.feeUnknown ? ` (조건 미입력 ${d.lateSum.feeUnknown}건 제외)` : ""}`)}
+                  </p>
                 )}
               </Section>
             </div>
@@ -355,7 +364,7 @@ function DueList({ rows }: { rows: Dash["dueSoon"] }) {
               <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
             </p>
             <p className="text-[0.72rem] text-ink-3">
-              약속 {day(o.promised_date)} · 계획 {day(o.planned_ship_date)}
+              약속 {day(o.promised_date)} · 예상 {o.forecast_ship ? day(o.forecast_ship) : "보류 중"}
             </p>
           </div>
           <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL] ?? o.status}</Badge>

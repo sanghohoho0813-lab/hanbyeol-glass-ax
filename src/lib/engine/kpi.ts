@@ -81,7 +81,7 @@ export const KPI_CONTRACTS: KpiContract[] = [
     name: "납기 준수율 (보조)",
     unit: "%",
     formula: "약속 출하일 이내 전량 출하된 주문 ÷ 전량 출하된 주문",
-    numerator: "마지막 출하일 ≤ 약속 출하일",
+    numerator: "마지막 출하일 ≤ 약속 출하일 (우리 사정으로 미룬 약속은 처음 약속일로, 거래처 요청으로 바꾼 약속은 새 날짜로 판정)",
     denominator: "기간 내 전량 출하(SHIPPED·CLOSED) 주문",
     source: "orders · shipments",
     period: "월 (마지막 출하일 기준)",
@@ -105,6 +105,8 @@ export interface KpiValue {
   delta: number | null;
   /** 개선율을 말할 수 없는 이유 (delta가 null일 때) */
   deltaNote?: string;
+  /** 숫자를 읽을 때 꼭 알아야 할 것 (예: 약속일을 바꾼 주문 수) */
+  note?: string;
   breakdown?: { label: string; value: number; sample: number; baseline?: number | null; delta?: number | null }[];
   dataClass: string;
 }

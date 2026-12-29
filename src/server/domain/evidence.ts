@@ -19,6 +19,7 @@ import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { billedShipment } from "./billing";
+import { shipForecast } from "./common";
 import { command, insertRow, newId, registerAfterHook, type Cx } from "../kernel";
 import type { Tx } from "../sql";
 
@@ -314,7 +315,7 @@ async function verifyMissions(tx: Tx, e: EventRow, now: Date) {
 
 /** 주문(사건번호)의 약속 출하일과 이벤트 날짜(서울) 비교 */
 async function onTimeOf(tx: Tx, caseNo: string, at: Date | string): Promise<{ ok: boolean; promised: string | null; shipDay: string }> {
-  const o = (await tx.query<{ promised_date: string | null }>(`select promised_date from orders where case_no = $1 limit 1`, [caseNo]))[0];
+  const o = (await tx.query<{ promised_date: string | null }>(`select coalesce(kpi_due_date, promised_date) as promised_date from orders where case_no = $1 limit 1`, [caseNo]))[0];
   const shipDay = todaySeoul(new Date(at));
   const promised = o?.promised_date ?? null;
   return { ok: !!promised && shipDay <= promised, promised, shipDay };
@@ -463,10 +464,13 @@ export async function missionCandidates(tx: Tx, role: string, today: string, mem
     );
     if (role === "production")
       for (const o of unplanned) out.push({ kind: "PLAN_NEEDED", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 생산계획 수립`, reason: `약속 출하일 ${o.promised_date ?? "-"} · ${o.customer}`, expectedEffect: "원판 배치·통합 생산으로 원가 절감 (KPI-1)", route: `/ax/production?select=${o.id}`, verifyEvent: "PLAN_BUILT", score: 1500 - (o.promised_date ? calendarDaysBetween(today, o.promised_date) * 40 : 0) });
-    const late = await tx.query<{ id: string; case_no: string; customer: string; promised_date: string; planned_ship_date: string; supply: number }>(
-      `select o.id, o.case_no, c.name as customer, o.promised_date, o.planned_ship_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.status in ('CONFIRMED','SCHEDULED','IN_PRODUCTION') and o.planned_ship_date is not null and o.promised_date is not null and o.planned_ship_date > o.promised_date order by o.promised_date, o.id limit 10`,
-    );
-    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 계획 출하 ${o.planned_ship_date} · ${o.customer}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
+    const forecast = await shipForecast(tx, today);
+    const lateIds = [...forecast].filter(([, f]) => f.lateDays > 0).map(([id]) => id);
+    const late = lateIds.length ? await tx.query<{ id: string; case_no: string; customer: string; promised_date: string; supply: number }>(
+      `select o.id, o.case_no, c.name as customer, o.promised_date, o.supply_amount as supply from orders o join customers c on c.id = o.customer_id where o.id = any($1) order by o.promised_date, o.id limit 10`,
+      [lateIds],
+    ) : [];
+    for (const o of late) out.push({ kind: "LATE_RISK", targetType: "order", targetId: o.id, caseNo: o.case_no, title: `${o.case_no} 납기 지연 위험 대응`, reason: `약속 ${o.promised_date} → 지금 기준 예상 출하 ${forecast.get(o.id)!.ship} · ${o.customer}`, expectedEffect: "납기 준수율(KPI-3 보조) 방어", route: `/ax/production?order=${o.id}`, verifyEvent: "PRIORITY_CHANGED|DUE_CHANGED|PLAN_BUILT|RESULT_RECORDED|INSPECTION_RECORDED", score: 3000 + o.supply / 1000 });
     if (role === "production") {
       const released = await tx.query<{ id: string; plan_no: string; planned_date: string }>(`select id, plan_no, planned_date from cut_plans where status = 'RELEASED' order by planned_date limit 5`);
       for (const p of released) out.push({ kind: "CUT_PENDING", targetType: "cut_plan", targetId: p.id, caseNo: p.plan_no, title: `${p.plan_no} 재단 완료 기록`, reason: `작업일 ${p.planned_date} · 원판 소비·잔재를 기록해야 실제 원가가 남습니다`, expectedEffect: "실제 원판 사용원가(KPI-1) 실측", route: `/ax/production?plan=${p.id}`, verifyEvent: "CUT_DONE", score: 1800 });

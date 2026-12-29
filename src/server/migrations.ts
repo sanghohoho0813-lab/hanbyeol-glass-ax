@@ -48,6 +48,7 @@ export const INTERNAL_ONLY = [
   "file_access_log",
   "evidence_processed",
   "ai_action_log",
+  "improvement_actions",
   "audit_log",
   "domain_events",
 ];
@@ -1074,6 +1075,55 @@ update cost_params set base_source = source where base_source is null and source
 update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null
 `,
   },
+  {
+    // 불량 원인별 개선 조치 — 전후 비교 결과는 저장하지 않고 검사 기록에서 계산한다
+    name: "015_improvement_actions",
+    sql: `
+create table if not exists improvement_actions (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  cause text not null,
+  defect_type text,
+  title text not null,
+  detail text not null default '',
+  ${DATE("started_on", false)},
+  ${DATE("ended_on")},
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','KEPT','STOPPED','VOID')),
+  decision_note text not null default '',
+  owner_member_id text,
+  decided_by text,
+  decided_at timestamptz,
+  ${DC},
+  created_by text,
+  version integer not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists improvement_actions_company on improvement_actions(company_id, started_on desc);
+create index if not exists inspections_company_time on inspections(company_id, inspected_at desc)
+`,
+  },
+  {
+    // 거래처별 지체상금 조건 (하루 % · 비어 있으면 '모름' — 회사 공통값으로 추정하지 않는다)
+    name: "016_late_fee",
+    sql: `
+alter table customers add column if not exists late_fee_pct double precision check (late_fee_pct is null or (late_fee_pct >= 0 and late_fee_pct <= 5))
+`,
+  },
+  {
+    // 출하일 재협의: 약속일을 바꿔도 처음 약속일을 잃지 않는다
+    //  kpi_due_date     : 납기 준수율을 재는 날 (우리 사정으로 미뤘을 때만 처음 약속일 · 비어 있으면 promised_date) — 거래처에 보이지 않음
+    //  due_change_cause : 누구 사정으로 바꿨는가 (US | CUSTOMER) — 거래처에 보이지 않음
+    //  due_prev·due_note·due_changed_at : 거래처 화면에 보여 주는 이전 날짜와 안내문
+    name: "017_due_change",
+    sql: `
+alter table orders add column if not exists kpi_due_date text;
+alter table orders add column if not exists due_change_cause text check (due_change_cause is null or due_change_cause in ('US','CUSTOMER'));
+alter table orders add column if not exists due_prev text;
+alter table orders add column if not exists due_note text not null default '';
+alter table orders add column if not exists due_changed_at timestamptz
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1181,8 +1231,8 @@ export const CUSTOMER_READ_ONLY = ["invoices", "payments", "notifications"];
 
 /** 거래처 역할이 읽을 수 없는 열 (행은 자기 거래처 것이라도) */
 export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
-  customers: ["grade", "owner_member_id", "note"],
-  orders: ["priority", "note", "hold_reason", "status_before_hold", "status_before_cancel", "confirmed_by", "cancelled_by"],
+  customers: ["grade", "owner_member_id", "note", "late_fee_pct"],
+  orders: ["priority", "note", "hold_reason", "status_before_hold", "status_before_cancel", "confirmed_by", "cancelled_by", "kpi_due_date", "due_change_cause"],
   quotes: ["basis", "created_by", "approved_by"],
   rfqs: ["raw_price", "assignee_member_id"],
   inquiries: ["assignee_member_id"],
@@ -1195,8 +1245,8 @@ export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
 const MEMBER_READABLE = ["id", "company_id", "email", "name", "title", "role", "customer_id", "active", "must_change_password", "last_login_at", "data_class", "version", "created_at", "updated_at"];
 /** 표별 전체 열 (열 단위 권한을 만들 때 사용 — 표에 열을 추가하면 여기도 추가해야 거래처가 읽을 수 있다) */
 const TABLE_COLUMNS: Record<string, string[]> = {
-  customers: ["id", "company_id", "customer_id", "code", "name", "segment", "biz_no", "phone", "email", "address", "region", "grade", "status", "payment_terms_days", "owner_member_id", "note", "data_class", "version", "created_at", "updated_at"],
-  orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at"],
+  customers: ["id", "company_id", "customer_id", "code", "name", "segment", "biz_no", "phone", "email", "address", "region", "grade", "status", "payment_terms_days", "owner_member_id", "note", "data_class", "version", "created_at", "updated_at", "late_fee_pct"],
+  orders: ["id", "company_id", "case_no", "quote_id", "rfq_id", "customer_id", "po_no", "status", "customer_stage", "priority", "promised_date", "planned_ship_date", "site_name", "ship_to", "supply_amount", "vat", "total", "note", "confirmed_at", "confirmed_by", "hold_reason", "status_before_hold", "cancel_reason", "cancelled_at", "cancelled_by", "status_before_cancel", "cancel_requested", "amend_count", "closed_at", "data_class", "version", "created_at", "updated_at", "kpi_due_date", "due_change_cause", "due_prev", "due_note", "due_changed_at"],
   quotes: ["id", "company_id", "rfq_id", "case_no", "customer_id", "revision", "status", "valid_until", "ship_date", "supply_amount", "vat", "total", "terms", "customer_note", "basis", "created_by", "approved_by", "approved_at", "sent_at", "decided_at", "decided_by", "decision_note", "data_class", "version", "created_at", "updated_at"],
   rfqs: ["id", "company_id", "case_no", "customer_id", "channel", "status", "site_name", "ship_to", "requested_date", "target_price", "raw_price", "include_delivery", "note", "decline_reason", "submitted_by", "client_key", "source_order_id", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
   inquiries: ["id", "company_id", "customer_id", "case_no", "subject", "status", "created_by", "assignee_member_id", "reply_due_at", "data_class", "version", "created_at", "updated_at"],
@@ -1307,6 +1357,7 @@ export const APP_TABLES = [
   "file_access_log",
   "evidence_processed",
   "ai_action_log",
+  "improvement_actions",
   "notifications",
   "notification_reads",
   "audit_log",
@@ -1315,7 +1366,7 @@ export const APP_TABLES = [
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v11";
+export const SECURITY_VERSION = "security_v13";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");

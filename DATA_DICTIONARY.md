@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 51개 · 열 675개 (마이그레이션 14개 적용 결과)
+표 52개 · 열 699개 (마이그레이션 17개 적용 결과)
 
 ### `companies`
 
@@ -62,6 +62,7 @@
 | `version` | integer |  | 1 |
 | `created_at` | timestamp with time zone |  | now() |
 | `updated_at` | timestamp with time zone |  | now() |
+| `late_fee_pct` | double precision | ✓ |  |
 
 ### `customer_contacts`
 
@@ -398,6 +399,11 @@
 | `version` | integer |  | 1 |
 | `created_at` | timestamp with time zone |  | now() |
 | `updated_at` | timestamp with time zone |  | now() |
+| `kpi_due_date` | text | ✓ |  |
+| `due_change_cause` | text | ✓ |  |
+| `due_prev` | text | ✓ |  |
+| `due_note` | text |  | ''::text |
+| `due_changed_at` | timestamp with time zone | ✓ |  |
 
 ### `order_lines`
 
@@ -884,6 +890,29 @@
 | `run_id` | text | ✓ |  |
 | `chosen` | text | ✓ |  |
 | `chosen_at` | timestamp with time zone | ✓ |  |
+
+### `improvement_actions`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `id` | text |  |  |
+| `company_id` | text |  |  |
+| `cause` | text |  |  |
+| `defect_type` | text | ✓ |  |
+| `title` | text |  |  |
+| `detail` | text |  | ''::text |
+| `started_on` | text |  |  |
+| `ended_on` | text | ✓ |  |
+| `status` | text |  | 'ACTIVE'::text |
+| `decision_note` | text |  | ''::text |
+| `owner_member_id` | text | ✓ |  |
+| `decided_by` | text | ✓ |  |
+| `decided_at` | timestamp with time zone | ✓ |  |
+| `data_class` | text |  | 'LIVE'::text |
+| `created_by` | text | ✓ |  |
+| `version` | integer |  | 1 |
+| `created_at` | timestamp with time zone |  | now() |
+| `updated_at` | timestamp with time zone |  | now() |
 
 ### `notifications`
 
