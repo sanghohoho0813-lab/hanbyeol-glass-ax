@@ -11,7 +11,7 @@
  *  7) 수주 판단: 권장 / 조건부 / 재검토 / 불가 + 대안(가격·납기·통합·회전·잔재·분할)
  * 모든 단계는 calcSteps로 계산 근거를 남긴다. 같은 입력 → 같은 결과 (시드 고정).
  */
-import { DEMO_COST_PARAMS, GLASS_KG_PER_M2_MM, materialMap, type CostParams, type FactoryConfig } from "./config";
+import { costSourceLabel, DEMO_COST_PARAMS, GLASS_KG_PER_M2_MM, materialMap, type CostParams, type FactoryConfig } from "./config";
 import { planFurnace, loadShareByRef, type FurnacePiece, type FurnacePlan } from "./furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestResult, type NestStock } from "./nesting";
 import { checkLines } from "./rules";
@@ -473,7 +473,7 @@ export function runQuoteEngine(input: QuoteEngineInput, ctx: EngineContext): Quo
     calcSteps: steps,
     limits: [
       "원판 배치·강화로 적재는 휴리스틱 다중 탐색이며 전역 최적해를 보장하지 않습니다.",
-      `제조조건 v${cfg.version}(${cfg.status === "CONFIRMED" ? "공장 확인" : "가설·데모 설정값"}) · 원가설정 v${ctx.cost.version}(${ctx.cost.source}) 기준 계산입니다.`,
+      `제조조건 v${cfg.version}(${cfg.status === "CONFIRMED" ? "공장 확인" : "가설·데모 설정값"}) · 원가설정 v${ctx.cost.version}(${costSourceLabel(ctx.cost)}) 기준 계산입니다.`,
       "일정은 공정별 일 단위 용량 근사이며 준비교체·작업자 배치는 반영하지 않습니다.",
       "가격 기준은 재고 잔재를 쓰지 않는다고 보고 계산했습니다(보수적). 잔재 활용은 생산 확정 시 추가 절감입니다.",
       "향후 접수될 주문과의 통합 가능성은 가격에 반영하지 않습니다.",

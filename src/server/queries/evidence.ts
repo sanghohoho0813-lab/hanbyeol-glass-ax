@@ -3,6 +3,8 @@ import { goodGlassM2, KPI_CONTRACTS, deltaGate, deltaOf, median, type KpiKey, ty
 import { addDays } from "@/lib/engine/calendar";
 import { areaM2 } from "@/lib/engine/types";
 import { v } from "@/lib/shared/v";
+import { costConfirmed, costSourceLabel, type CostParams } from "@/lib/engine/config";
+import { AI_ACTIONS } from "@/lib/shared/aiRegistry";
 import { query, type Qx } from "../kernel";
 import { PRICE_PROOF_TYPES, costOk, redactKpis, redactProofs } from "./redact";
 import { elevated } from "../context";
@@ -230,7 +232,7 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; li
   const missingDelivery = Number((await tx.query<{ n: number }>(`select count(*)::int as n from shipments where status in ('DISPATCHED','DELIVERED') and delivery_cost is null and data_class = $1`, [cls]))[0].n);
   const cutWithoutInspect = Number((await tx.query<{ n: number }>(`select count(*)::int as n from orders o where o.status in ('READY_TO_SHIP','PARTIALLY_SHIPPED','SHIPPED','CLOSED') and o.data_class = $1 and not exists (select 1 from inspections i where i.order_id = o.id)`, [cls]))[0].n);
   const configStatus = (await tx.query<{ status: string; version_no: number }>(`select status, version_no from factory_configs where active limit 1`))[0];
-  const costSource = (await tx.query<{ source: string; version_no: number }>(`select source, version_no from cost_params where active limit 1`))[0];
+  const costSource = (await tx.query<{ source: CostParams["source"]; baseSource: CostParams["baseSource"]; version_no: number }>(`select source, base_source as "baseSource", version_no from cost_params where active limit 1`))[0];
   const settings = (await tx.query<{ settings: { axOwner?: string; pilot?: unknown } }>(`select settings from companies limit 1`))[0]?.settings ?? {};
   const skuPrice = (await tx.query<{ total: number; confirmed: number }>(`select count(*)::int as total, count(*) filter (where price_status = 'CONFIRMED')::int as confirmed from sheet_skus where active`))[0] ?? { total: 0, confirmed: 0 };
   // 운영 기록으로만 충족 — 데모·연습 기록으로 채워진 항목은 '충족'으로 표시하지 않는다
@@ -243,7 +245,7 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; li
     { key: "SAMPLE", label: "KPI 최소 표본 확보 (운영)", ok: live && kp.every((k) => k.sufficient), note: kp.map((k) => `${k.key.split("_")[0]} ${k.sample}/${KPI_CONTRACTS.find((c) => c.key === k.key)!.minSample}`).join(" · ") },
     { key: "CONFIG", label: "제조조건 공장 확인", ok: configStatus?.status === "CONFIRMED", note: `제조조건 v${configStatus?.version_no ?? "-"} ${configStatus?.status === "CONFIRMED" ? "확인됨" : "가설(데모 설정값)"}` },
     { key: "SKU_PRICE", label: "원판 매입 단가 확인", ok: skuPrice.total > 0 && skuPrice.confirmed === skuPrice.total, note: `확인 ${skuPrice.confirmed}/${skuPrice.total} 규격 · 미확인 규격의 기준 단가로 들어온 원판은 원판 사용원가 실적에서 뺌` },
-    { key: "COST", label: "원가 설정 실제 원가표 반영", ok: costSource?.source === "COST_TABLE" || costSource?.source === "CALIBRATION", note: `원가설정 v${costSource?.version_no ?? "-"} (${({ DEMO_DEFAULT: "데모 기본값", MANUAL: "수기 수정 · 원가표 확인 전", COST_TABLE: "실제 원가표 확인", CALIBRATION: "정산 기반 보정" } as Record<string, string>)[costSource?.source ?? ""] ?? costSource?.source ?? "-"})` },
+    { key: "COST", label: "원가 설정 실제 원가표 반영", ok: costConfirmed(costSource), note: costSource ? `원가설정 v${costSource.version_no} (${costSourceLabel(costSource)})` : "원가 설정 없음" },
     { key: "CLOSEOUT", label: `원가 정산 표본 ${CALIBRATION_MIN_N}건 이상 (보정 가능)`, ok: live && closeouts >= CALIBRATION_MIN_N, note: live ? `${closeouts}건` : `${demoNote} (데모 ${closeouts}건)` },
     { key: "DELIVERY_COST", label: "실제 운송비 기록", ok: live && missingDelivery === 0, note: !live ? demoNote : missingDelivery ? `미기록 출하 ${missingDelivery}건` : "모두 기록" },
     { key: "INSPECTION", label: "출하 주문 검사 기록", ok: live && cutWithoutInspect === 0, note: !live ? demoNote : cutWithoutInspect ? `검사 없이 출하 단계 ${cutWithoutInspect}건` : "모두 기록" },
@@ -265,7 +267,31 @@ async function evidenceOverviewInner(q: Qx, a: { cls?: string; type?: string; li
     kpis: kpisOut,
     pilot,
     plan: planOf(readiness, pilot, q.today),
+    ai: await aiUsage(q, cls),
     summary: { changes: summaryChanges(kpisOut), actions: nextActions(readiness), funnel: await coachFunnel(tx, q.today, q.actor.role === "ceo" ? null : q.actor.memberId, q.now) },
+  };
+}
+
+export const AI_USAGE_DAYS = 30;
+
+/**
+ * AI 버튼 사용 (최근 30일) — 실행 → 결과 있음 → 사람이 다음 행동·초안을 고름. 합계만 돌려준다 (누가 눌렀는지는 보여주지 않음).
+ * 화면에 버튼이 보인 횟수(노출)는 세지 않는다 · 고른 것은 업무 성과가 아니다.
+ */
+async function aiUsage(q: Qx, cls: "DEMO" | "LIVE") {
+  const rows = await q.tx.query<{ action_id: string; runs: number; users: number; ok: number; next: number; draft: number; last_at: Date | string }>(
+    `select action_id, count(*)::int as runs, count(distinct member_id)::int as users, count(*) filter (where outcome = 'OK')::int as ok,
+            count(*) filter (where chosen = 'NEXT')::int as next, count(*) filter (where chosen in ('DRAFT_COPY','DRAFT_APPLY'))::int as draft, max(at) as last_at
+       from ai_action_log where company_id = $1 and data_class = $2 and at > $3::timestamptz - interval '${AI_USAGE_DAYS} days' group by action_id`,
+    [q.actor.companyId, cls, q.now.toISOString()],
+  );
+  const by = new Map(rows.map((r) => [r.action_id, r]));
+  return {
+    days: AI_USAGE_DAYS,
+    actions: Object.values(AI_ACTIONS).map((d) => {
+      const r = by.get(d.id);
+      return { id: d.id, label: d.label, surface: d.surface, runs: r?.runs ?? 0, users: r?.users ?? 0, ok: r?.ok ?? 0, next: r?.next ?? 0, draft: r?.draft ?? 0, lastAt: r?.last_at ?? null };
+    }),
   };
 }
 

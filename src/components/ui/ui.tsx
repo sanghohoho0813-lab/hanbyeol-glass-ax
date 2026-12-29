@@ -1,7 +1,7 @@
 "use client";
 /** 기본 UI 부품 — 큰 글자·명확한 상태·모든 클릭 요소에 hover/pressed 피드백 */
 import Link from "next/link";
-import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, OctagonX, RefreshCw } from "lucide-react";
 import type { ApiError } from "@/lib/client/api";
 
@@ -82,9 +82,13 @@ export function Badge({ tone = "neutral", children, className, title, wrap }: { 
 export function PageHead({ title, sub, right, kicker }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; kicker?: ReactNode }) {
   return (
     <header className="mb-5 flex flex-wrap items-end justify-between gap-3 rise">
-      <div className="min-w-0">
+      {/* 기준 폭 16rem: PC에서는 설명이 줄을 바꾸고 버튼은 오른쪽에 남는다 · 휴대폰에서는 버튼이 아래로 */}
+      <div className="min-w-0 flex-[1_1_16rem]">
         {kicker && <div className="mb-1 text-[0.78rem] font-semibold tracking-wide text-ink-3">{kicker}</div>}
-        <h1 className="text-[1.6rem] font-extrabold leading-tight tracking-tight text-ink md:text-[1.75rem]">{title}</h1>
+        {/* 휴대폰의 내부 AX는 상단 바가 같은 화면 이름을 이미 보여주므로 제목 줄을 겹쳐 쓰지 않는다 (globals.css · 읽어주기에는 그대로) */}
+        <h1 className="page-h1 text-[1.45rem] font-extrabold leading-tight tracking-tight text-ink sm:text-[1.6rem] md:text-[1.75rem]" data-same={typeof title === "string" && !kicker ? "" : undefined}>
+          {title}
+        </h1>
         {sub && <p className="mt-1 max-w-3xl text-[0.9rem] text-ink-3">{sub}</p>}
       </div>
       {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
@@ -103,7 +107,8 @@ export function Stat({ label, value, sub, tone, onClick, href, icon, testid }: {
       {sub && <div className="mt-1.5 text-[0.76rem] text-ink-3">{sub}</div>}
     </>
   );
-  const cls = "block rounded-[var(--radius-card)] border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)]";
+  // 버튼은 내용을 가운데로 모으므로 위에서부터 채운다 (옆 카드와 숫자 줄이 맞게)
+  const cls = "flex flex-col items-stretch justify-start rounded-[var(--radius-card)] border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)]";
   if (href)
     return (
       <Link href={href} className={cx(cls, "hov hov-lift press")} data-testid={testid}>
@@ -224,8 +229,16 @@ export function Toggle({ checked, onChange, label, id }: { checked: boolean; onC
 }
 
 export function Tabs<T extends string>({ value, onChange, items, className }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode; count?: number }[]; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  // 좁은 화면에서 고른 탭이 가려져 있으면 보이는 곳으로 (화면 전체는 움직이지 않는다)
+  useEffect(() => {
+    const el = box.current;
+    const on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !on || el.scrollWidth <= el.clientWidth) return;
+    el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+  }, [value]);
   return (
-    <div role="tablist" className={cx("flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-[#eceef2] p-1", className)}>
+    <div ref={box} role="tablist" className={cx("relative flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-[#eceef2] p-1", className)}>
       {items.map((it) => (
         <button
           key={it.id}

@@ -9,7 +9,8 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, Copy, Info, Sparkles } from "lucide-react";
 import { call } from "@/lib/client/api";
-import { AI_ACTIONS, type AiActionId, type AiMethod, type AiResult } from "@/lib/shared/aiRegistry";
+import { recordUsage } from "@/lib/client/data";
+import { AI_ACTIONS, type AiActionId, type AiChoice, type AiMethod, type AiResult } from "@/lib/shared/aiRegistry";
 
 const METHOD_LABEL: Record<AiMethod, string> = { RULE: "규칙", STATISTICAL: "통계 집계", OPTIMIZATION: "최적화 계산", TEMPLATE: "문장 틀" };
 import { Modal } from "@/components/ui/overlay";
@@ -88,6 +89,7 @@ export function AiResultModal({ open, onClose, actionId, ai, onRetry, onApplyDra
 
 export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApplyDraft?: (text: string) => void; onDone?: () => void }) {
   const [copied, setCopied] = useState(false);
+  const chose = (choice: AiChoice) => r.runId && recordUsage("ai.choose", { runId: r.runId, choice });
   return (
     <div className="space-y-4 text-[0.88rem]" data-testid="ai-result">
       {/* 실제 작동 방식 — 항상 맨 위 */}
@@ -165,7 +167,7 @@ export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApply
               variant="secondary"
               icon={copied ? <Check size={15} /> : <Copy size={15} />}
               onClick={() => {
-                void navigator.clipboard?.writeText(r.draft!.text).then(() => setCopied(true), () => setCopied(false));
+                void navigator.clipboard?.writeText(r.draft!.text).then(() => (setCopied(true), chose("DRAFT_COPY")), () => setCopied(false));
               }}
             >
               {copied ? "복사했습니다" : "초안 복사"}
@@ -176,6 +178,7 @@ export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApply
                 variant="primary"
                 onClick={() => {
                   onApplyDraft(r.draft!.text);
+                  chose("DRAFT_APPLY");
                   onDone?.();
                 }}
                 data-testid="ai-apply-draft"
@@ -192,7 +195,7 @@ export function AiResultView({ r, onApplyDraft, onDone }: { r: AiResult; onApply
           <h3 className="mb-1.5 text-[0.84rem] font-bold text-ink-2">다음 행동</h3>
           <div className="flex flex-wrap gap-2">
             {r.actions.map((a) => (
-              <Link key={a.label + a.route} href={a.route} onClick={onDone} className="hov press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-line px-3 text-[0.84rem] font-semibold text-ink hover:border-line-strong" data-testid="ai-next">
+              <Link key={a.label + a.route} href={a.route} onClick={() => (chose("NEXT"), onDone?.())} className="hov press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-line px-3 text-[0.84rem] font-semibold text-ink hover:border-line-strong" data-testid="ai-next">
                 {a.label} <ArrowRight size={15} aria-hidden />
               </Link>
             ))}

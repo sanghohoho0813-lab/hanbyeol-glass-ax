@@ -29,7 +29,7 @@ interface ShellData {
   company: { name: string; dataClass: string; practiceMode: boolean };
   mode: "demo" | "live";
   config: { version: number; status: string };
-  cost: { version: number; source: string } | null;
+  cost: { version: number; source: string; label: string; confirmed: boolean } | null;
   badges: Record<string, number>;
   today: string;
 }
@@ -85,10 +85,10 @@ export function AxShell({ children }: { children: ReactNode }) {
         <Link href="/ax" className={cx("hov flex h-16 shrink-0 items-center border-b border-[var(--t-shell-line)]", compact ? "justify-center px-2" : "px-5")} aria-label={compact ? "HANBYEOL GLASS AX 오늘의 업무" : undefined}>
           <Brand compact={compact} shell />
         </Link>
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <nav className="side-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
           {groups.map((g) => (
-            <div key={g.id} className="mb-3">
-              {!compact && <p className="px-2.5 pb-1.5 pt-1 text-[0.68rem] font-bold tracking-wide text-[var(--t-shell-muted)]">{g.label}</p>}
+            <div key={g.id} className="mb-2">
+              {!compact && <p className="px-2.5 pb-1 pt-1 text-[0.68rem] font-bold tracking-wide text-[var(--t-shell-muted)]">{g.label}</p>}
               {compact && <div className="mx-auto my-1.5 h-px w-8 bg-[var(--t-shell-line)]" aria-hidden />}
               <ul className="space-y-0.5">
                 {g.items.map((it) => (
@@ -153,10 +153,10 @@ export function AxShell({ children }: { children: ReactNode }) {
             <MobileCrumb />
             <LiveClock className="shrink-0 text-[0.74rem] text-ink-3" />
           </div>
-          {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT") && <HypothesisBanner config={shell.data.config} cost={shell.data.cost} />}
+          {shell.data && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.confirmed === false) && <HypothesisBanner config={shell.data.config} cost={shell.data.cost} />}
         </header>
         <OfflineBanner />
-        <main id="main" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
+        <main id="main" data-shell="ax" tabIndex={-1} className={cx("@container/main mx-auto w-full min-w-0 max-w-[1480px] flex-1 px-3 pb-28 pt-4 outline-none sm:px-5 lg:px-7 lg:pb-12 lg:pt-6")}>
           {denied ? (
             <div className="mx-auto max-w-lg py-10" data-testid="role-denied">
               <Notice tone="warn" title={`${current?.label} 화면은 ${ROLE_LABEL[me.role]} 권한으로 볼 수 없습니다`}>
@@ -272,9 +272,16 @@ function HypothesisBanner({ config, cost }: { config: ShellData["config"]; cost:
   const full = (
     <>
       제조조건 v{config.version}
-      {config.status === "CONFIRMED" ? " 공장 확인됨 · 원가 설정은 아직 " : "은 "}
-      <b>가설(수정 가능한 데모 설정값)</b>입니다
-      {cost && ` · 원가 설정 v${cost.version} (${cost.source === "DEMO_DEFAULT" ? "데모 기본값" : cost.source === "COST_TABLE" ? "원가표 확인" : cost.source === "CALIBRATION" ? "정산 보정" : "수기 수정"})`} — 공장 확인 전에는 계산 결과를 참고용으로만 쓰세요.
+      {config.status === "CONFIRMED" ? (
+        <>
+          {" "}공장 확인됨 · 원가 설정은 <b>원가표 확인 전</b>입니다
+        </>
+      ) : (
+        <>
+          은 <b>가설(수정 가능한 데모 설정값)</b>입니다
+        </>
+      )}
+      {cost && ` · 원가 설정 v${cost.version} (${cost.label})`} — 공장 확인 전에는 계산 결과를 참고용으로만 쓰세요.
     </>
   );
   return (
@@ -284,7 +291,7 @@ function HypothesisBanner({ config, cost }: { config: ShellData["config"]; cost:
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-7 w-full items-center gap-2 py-0.5 text-left" data-testid="hypothesis-toggle">
           <span className="min-w-0 flex-1 truncate">
             <b>가설 설정값</b> ·{" "}
-            {[config.status !== "CONFIRMED" && `제조조건 v${config.version}`, cost?.source === "DEMO_DEFAULT" && `원가 v${cost.version}`].filter(Boolean).join(" · ")} — 계산은 참고용
+            {[config.status !== "CONFIRMED" && `제조조건 v${config.version}`, cost?.confirmed === false && `원가 v${cost.version}`].filter(Boolean).join(" · ")} — 계산은 참고용
           </span>
           <span className="shrink-0 font-semibold underline underline-offset-2">{open ? "접기" : "자세히"}</span>
         </button>
@@ -314,7 +321,7 @@ function SideLink({ item, group, active, badge = 0, compact }: { item: NavItem; 
       aria-current={active ? "page" : undefined}
       className={cx(
         "hov press group relative flex items-center rounded-xl text-[0.86rem] font-semibold",
-        compact ? "h-11 justify-center" : "h-11 gap-2.5 px-2",
+        compact ? "h-11 justify-center" : "h-10 gap-2.5 px-2",
         active ? "bg-[var(--t-shell-active-bg)] text-[var(--t-shell-strong)]" : "text-[var(--t-shell-text)] hover:bg-[var(--t-shell-hover)]",
       )}
       data-testid={`nav-${item.href.replace(/\//g, "-").slice(1)}`}

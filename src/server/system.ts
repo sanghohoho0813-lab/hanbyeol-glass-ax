@@ -51,7 +51,7 @@ export async function seedCompanyMasters(tx: Tx, companyId: string, createdBy: s
   for (const m of DEMO_MATERIALS) await insertRow(tx, "materials", { id: m.id, company_id: companyId, code: m.code, name: m.name, base: m.base, thickness_mm: m.thicknessMm, coated: m.coated, active: true });
   for (const s of DEMO_SHEET_SKUS) await insertRow(tx, "sheet_skus", { id: s.id, company_id: companyId, material_id: s.materialId, width_mm: s.widthMm, height_mm: s.heightMm, unit_cost: s.unitCost, active: true });
   await insertRow(tx, "factory_configs", { id: newId("fcf"), company_id: companyId, version_no: 1, status: "HYPOTHESIS", config: DEMO_FACTORY_CONFIG, active: true, note: "초기 데모 설정값 — 실제 설비 규격·승인 제조조건으로 교체 필요", created_by: createdBy });
-  await insertRow(tx, "cost_params", { id: newId("cpr"), company_id: companyId, version_no: 1, source: "DEMO_DEFAULT", params: DEMO_COST_PARAMS, active: true, note: "초기 데모 원가 설정 — 실제 원가표로 교체 필요", created_by: createdBy });
+  await insertRow(tx, "cost_params", { id: newId("cpr"), company_id: companyId, version_no: 1, source: "DEMO_DEFAULT", base_source: "DEMO_DEFAULT", params: DEMO_COST_PARAMS, active: true, note: "초기 데모 원가 설정 — 실제 원가표로 교체 필요", created_by: createdBy });
   const eq: [string, string, string, Record<string, unknown>][] = [
     ["CUT-01", "자동 재단기", "CUT", { maxSheet: "3660×2440" }],
     ["EDGE-01", "직선 연마기", "EDGE", {}],

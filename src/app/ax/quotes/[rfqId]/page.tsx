@@ -225,8 +225,8 @@ function Actions({ d }: { d: Detail }) {
   const latest = d.quotes[0];
   const { me } = useSession();
   // 운영 배포에서 제조조건·원가가 아직 가설(데모 설정값)이면 대표만, 확인하고 발송할 수 있다 (서버가 같은 규칙으로 막는다)
-  const shell = useQuery<{ mode: string; config: { status: string }; cost: { source: string } | null }>("ax.shell", {});
-  const hyp = shell.data?.mode === "live" && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.source === "DEMO_DEFAULT");
+  const shell = useQuery<{ mode: string; config: { status: string }; cost: { confirmed: boolean } | null }>("ax.shell", {});
+  const hyp = shell.data?.mode === "live" && (shell.data.config.status !== "CONFIRMED" || shell.data.cost?.confirmed === false);
   const ack = hyp && me?.role === "ceo";
   const hypNotice = hyp && <Notice tone="warn">제조조건·원가 설정이 아직 가설(데모 설정값)입니다. {me?.role === "ceo" ? "이 가격을 거래처에 보내도 되는지 확인한 뒤 발송하세요 (확인 기록이 남습니다)." : "대표가 확인해야 발송할 수 있습니다."}</Notice>;
   const blocked = d.costing?.verdict === "BLOCKED";

@@ -115,11 +115,12 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           <span className="min-w-0 truncate">
                             <CaseNo v={r.case_no} href={`/ax/quotes/${r.id}`} /> {r.site_name || "—"} <span className="text-ink-3">· {ago(r.created_at)}</span>
                           </span>
-                          <span className="flex items-center gap-1.5">
+                          {/* 휴대폰: 상태 배지가 많은 줄은 접힌다 (한 줄 고정이라 화면이 옆으로 밀리던 결함) */}
+                          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                             {r.verdict && <SB map={VERDICT} v={r.verdict} />}
                             {r.quote_status && <SB map={QUOTE_STATUS} v={r.quote_status} />}
                             <SB map={RFQ_STATUS} v={r.status} />
-                            <span className="num w-24 text-right">{won(r.supply_amount)}</span>
+                            <span className="num min-w-24 text-right font-semibold">{won(r.supply_amount)}</span>
                           </span>
                         </li>
                       ))}

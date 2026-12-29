@@ -3,69 +3,13 @@
  * 실패 기준: 화면 오류(pageerror) · 콘솔 오류 · 서버 5xx · 빈 화면(dead-end)
  * 업무상 거부(400/403/409 등)는 정상 응답이다 (화면에 안내가 뜨는지 따로 본다).
  */
-import { expect, test, type Page } from "@playwright/test";
-import { api, loginAs, prefs, type Who } from "./helpers";
+import { test } from "@playwright/test";
+import { api, loginAs, prefs } from "./helpers";
+import { runWalk as run } from "./walker";
 
 test.beforeEach(async ({ context }) => {
   await prefs(context);
 });
-
-const SKIP = /logout|portal-logout|demo-reset|course-|present-start|tour-start|menu-open|device-|prefs|att-input/;
-
-async function walk(page: Page, path: string, problems: string[], stats: { clicks: number; pages: number }) {
-  await page.goto(path);
-  await page.waitForLoadState("networkidle");
-  stats.pages++;
-  const main = page.locator("main");
-  if ((await main.count()) && !((await main.innerText()).trim().length > 20)) problems.push(`${path}: 빈 화면`);
-  const sel = "main button:visible:not([disabled]), main [role=tab]:visible";
-  const n = Math.min(await page.locator(sel).count(), 45);
-  for (let i = 0; i < n; i++) {
-    const loc = page.locator(sel).nth(i);
-    if (!(await loc.count())) break;
-    const tid = (await loc.getAttribute("data-testid")) ?? "";
-    if (SKIP.test(tid)) continue;
-    try {
-      await loc.click({ timeout: 3000 });
-      stats.clicks++;
-      await page.waitForTimeout(150);
-      // 대화상자가 열렸으면 닫는다 (확정 버튼은 누르지 않음 — 열리는 것까지가 이 단계)
-      const dlg = page.getByRole("dialog");
-      if (await dlg.count()) {
-        await page.keyboard.press("Escape");
-        await page.waitForTimeout(100);
-        if (await dlg.count()) {
-          const close = dlg.getByRole("button", { name: /닫기|취소|아니오/ }).first();
-          if (await close.count()) await close.click({ timeout: 2000 }).catch(() => undefined);
-        }
-      }
-      if (new URL(page.url()).pathname !== path.split("?")[0]) {
-        await page.waitForLoadState("networkidle").catch(() => undefined);
-        await page.goto(path);
-        await page.waitForLoadState("networkidle");
-      }
-    } catch {
-      // 클릭 직전에 화면이 바뀌어 사라진 버튼 — 다음으로
-    }
-  }
-}
-
-async function run(page: Page, who: Who, paths: string[]) {
-  const problems: string[] = [];
-  page.on("pageerror", (e) => problems.push(`pageerror ${page.url()}: ${e.message.slice(0, 160)}`));
-  page.on("console", (m) => {
-    if (m.type() === "error" && !/Failed to load resource: the server responded with a status of 4\d\d/.test(m.text())) problems.push(`console ${page.url()}: ${m.text().slice(0, 160)}`);
-  });
-  page.on("response", (r) => {
-    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
-  });
-  await loginAs(page, who);
-  const stats = { clicks: 0, pages: 0 };
-  for (const p of paths) await walk(page, p, problems, stats);
-  console.log(`${who}: 화면 ${stats.pages} · 클릭 ${stats.clicks}`);
-  expect(problems, problems.slice(0, 12).join("\n")).toEqual([]);
-  expect(stats.clicks).toBeGreaterThan(paths.length);
-}
 
 test("클릭 전수 — 대표", async ({ page }) => {
   test.setTimeout(600_000);

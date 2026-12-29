@@ -1085,6 +1085,22 @@ create index if not exists shipments_customer_fk on shipments(customer_id);
 
 create index if not exists shipments_order_fk on shipments(order_id);
 
+-- 013_ai_choice
+alter table ai_action_log add column if not exists run_id text;
+
+alter table ai_action_log add column if not exists chosen text check (chosen in ('NEXT','DRAFT_COPY','DRAFT_APPLY'));
+
+alter table ai_action_log add column if not exists chosen_at timestamptz;
+
+create unique index if not exists ai_action_log_run on ai_action_log(run_id) where run_id is not null;
+
+-- 014_cost_base
+alter table cost_params add column if not exists base_source text check (base_source in ('DEMO_DEFAULT','MANUAL','COST_TABLE'));
+
+update cost_params set base_source = source where base_source is null and source <> 'CALIBRATION';
+
+update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null;
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;

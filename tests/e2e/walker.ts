@@ -1,0 +1,162 @@
+/**
+ * 클릭 전수 공통 도구 (06-walk PC · 14-walk-mobile 휴대폰·간편 보기)
+ * 화면의 버튼·탭을 모두 눌러 보고, 대화상자는 열리는 것까지 확인하고 닫는다.
+ * 실패 기준: 화면 오류 · 콘솔 오류 · 서버 5xx · 빈 화면 · 다른 요소에 가려 누를 수 없는 버튼 · 닫히지 않는 대화상자
+ *            (fit) 가로 넘침 · 화면 밖으로 나간 대화상자
+ */
+import { devices, expect, test, type Browser, type Page } from "@playwright/test";
+import { api, loginAs, prefs, type Who } from "./helpers";
+
+const SKIP = /logout|portal-logout|demo-reset|course-|present-start|tour-start|menu-open|device-|prefs|att-input/;
+const DIALOG = '[role="dialog"]:visible';
+const TARGETS = "main button:visible:not([disabled]), main [role=tab]:visible";
+
+const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** 대화상자가 화면 안에 있고 닫을 수 있는가 */
+async function checkDialog(page: Page, where: string, problems: string[], fit: boolean) {
+  const dlg = page.locator(DIALOG);
+  if (!(await dlg.count())) return;
+  if (fit) {
+    const vp = page.viewportSize()!;
+    const b = await dlg.last().boundingBox();
+    if (b && (b.x < -1 || b.x + b.width > vp.width + 1)) problems.push(`${where}: 대화상자가 화면 밖 (${Math.round(b.x)}~${Math.round(b.x + b.width)} / ${vp.width})`);
+    const inner = await dlg.last().evaluate((el) => {
+      // 대화상자 안 내용이 옆으로 잘리는가 (표처럼 스스로 가로 스크롤하는 상자는 제외)
+      const box = el.getBoundingClientRect();
+      for (const c of Array.from(el.querySelectorAll<HTMLElement>("*"))) {
+        const r = c.getBoundingClientRect();
+        if (!r.width || r.right <= box.right + 1) continue;
+        let p = c.parentElement;
+        let ok = false;
+        while (p && p !== el) {
+          if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth && p.getBoundingClientRect().right <= box.right + 1 && getComputedStyle(p).overflowY !== "auto") {
+            ok = true;
+            break;
+          }
+          p = p.parentElement;
+        }
+        if (!ok) return `${c.tagName.toLowerCase()} "${(c.textContent ?? "").trim().slice(0, 24)}"`;
+      }
+      return "";
+    });
+    if (inner) problems.push(`${where}: 대화상자 안 내용이 옆으로 넘침 — ${inner}`);
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(80);
+  if (await dlg.count()) {
+    const close = dlg.last().getByRole("button", { name: /닫기|취소|아니오/ }).first();
+    if (await close.count()) await close.click({ timeout: 2000 }).catch(() => undefined);
+    await page.waitForTimeout(80);
+    if (await dlg.count()) problems.push(`${where}: 대화상자가 닫히지 않음`);
+  }
+}
+
+async function walk(page: Page, path: string, problems: string[], stats: { clicks: number; pages: number }, fit: boolean) {
+  const open = async () => {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+  };
+  await open();
+  stats.pages++;
+  const main = page.locator("main");
+  if ((await main.count()) && !((await main.innerText()).trim().length > 20)) problems.push(`${path}: 빈 화면`);
+  if (fit) {
+    const o = await overflowOf(page);
+    if (o > 1) problems.push(`${path}: 가로 넘침 ${o}px`);
+  }
+  const n = Math.min(await page.locator(TARGETS).count(), 45);
+  for (let i = 0; i < n; i++) {
+    const loc = page.locator(TARGETS).nth(i);
+    if (!(await loc.count())) break;
+    const [tid, name] = await loc.evaluate((el) => [el.getAttribute("data-testid") ?? "", (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)]).catch(() => ["", ""]);
+    if (SKIP.test(tid)) continue;
+    const where = `${path} [${name}]`;
+    try {
+      await loc.click({ timeout: 3000 });
+    } catch (e) {
+      // 클릭 직전에 화면이 바뀌어 사라진 버튼은 다음으로 · 다른 요소에 가려 누를 수 없으면 결함
+      if (/intercepts pointer events/.test((e as Error).message) && (await loc.isVisible().catch(() => false))) problems.push(`${where}: 가려져서 누를 수 없음 — ${(e as Error).message.match(/<[^>]{0,90}/)?.[0] ?? ""}`);
+      continue;
+    }
+    stats.clicks++;
+    await page.waitForTimeout(150);
+    await checkDialog(page, where, problems, fit);
+    if (new URL(page.url()).pathname !== path.split("?")[0]) {
+      await page.waitForLoadState("networkidle").catch(() => undefined);
+      await open();
+    } else if (fit) {
+      const o = await overflowOf(page);
+      if (o > 1) problems.push(`${where} 누른 뒤: 가로 넘침 ${o}px`);
+    }
+  }
+}
+
+export async function runWalk(page: Page, who: Who, paths: string[], opts: { fit?: boolean; login?: boolean } = {}) {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(`pageerror ${page.url()}: ${e.message.slice(0, 160)}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/Failed to load resource: the server responded with a status of 4\d\d/.test(m.text())) problems.push(`console ${page.url()}: ${m.text().slice(0, 160)}`);
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  if (opts.login !== false) await loginAs(page, who);
+  const stats = { clicks: 0, pages: 0 };
+  for (const p of paths) await walk(page, p, problems, stats, !!opts.fit);
+  console.log(`${who}: 화면 ${stats.pages} · 클릭 ${stats.clicks}`);
+  expect(problems, [...new Set(problems)].slice(0, 14).join("\n")).toEqual([]);
+  expect(stats.clicks).toBeGreaterThan(paths.length);
+}
+
+// ─────────────── 휴대폰 (iPhone 13 에뮬레이션: 390px·터치·모바일 UA — 실기기 아님) ───────────────
+
+const { defaultBrowserType: _b, ...iphone } = devices["iPhone 13"];
+void _b;
+
+async function phone(browser: Browser, who: Who, view: "standard" | "simple") {
+  const ctx = await browser.newContext(iphone);
+  await prefs(ctx, { view });
+  const page = await ctx.newPage();
+  await loginAs(page, who);
+  return { ctx, page };
+}
+
+/** 상세 화면 주소는 그 계정이 볼 수 있는 실제 기록에서 고른다 */
+async function detail(page: Page, who: Who) {
+  if (who.startsWith("customer")) {
+    const h = (await api<{ orders: { id: string }[]; rfqs: { id: string }[] }>(page, "portal.home")).body.data;
+    return [...(h.rfqs[0] ? [`/portal/rfq/${h.rfqs[0].id}`] : []), ...(h.orders[0] ? [`/portal/orders/${h.orders[0].id}`] : [])];
+  }
+  const board = (await api<{ orders: { id: string }[]; plans: { id: string }[] }>(page, "prod.board")).body.data;
+  const plan = board.plans[0] ? [`/ax/production/plans/${board.plans[0].id}`] : [];
+  if (who === "production") return plan;
+  const rfq = (await api<{ id: string }[]>(page, "rfq.list")).body.data[0];
+  const cust = (await api<{ id: string }[]>(page, "customer.list")).body.data[0];
+  return [`/ax/quotes/${rfq.id}`, ...(board.orders[0] ? [`/ax/orders/${board.orders[0].id}`] : []), `/ax/customers/${cust.id}`, ...plan];
+}
+
+const AX_DAILY = ["/ax", "/ax/quotes", "/ax/production", "/ax/quality", "/ax/finance", "/ax/customers"];
+const AX_MANAGE = ["/ax/optimize", "/ax/profit", "/ax/coach", "/ax/evidence", "/ax/evidence?tab=basis", "/ax/settings", "/ax/admin", "/ax/why"];
+
+/** 휴대폰 클릭 전수 시험 묶음 — 두 보기를 파일로 나눠 묶음 실행에서 동시에 돈다 (시험 선언은 각 spec 파일에서: 실행 기록이 파일별로 남게) */
+export function phoneCases(view: "standard" | "simple") {
+  const label = view === "standard" ? "기본 보기" : "간편하게 보기";
+  const go = (name: string, who: Who, paths: string[], withDetail = false) => ({
+    name: `휴대폰 클릭 전수 · ${label} — ${name}`,
+    run: async ({ browser }: { browser: Browser }) => {
+      test.setTimeout(300_000);
+      const { ctx, page } = await phone(browser, who, view);
+      await runWalk(page, who, [...paths, ...(withDetail ? await detail(page, who) : [])], { fit: true, login: false });
+      await ctx.close();
+    },
+  });
+  return [
+    go("대표 매일 업무", "ceo", AX_DAILY),
+    go("대표 관리 화면", "ceo", AX_MANAGE),
+    go("대표 상세 화면", "ceo", [], true),
+    go("영업", "office", ["/ax", "/ax/quotes", "/ax/quotes/new", "/ax/customers", "/ax/finance", "/ax/coach"]),
+    go("생산", "production", ["/ax", "/ax/production", "/ax/quality", "/ax/optimize", "/ax/finance"], true),
+    go("거래처 포털", "customer:0", ["/portal", "/portal/request", "/portal/history", "/portal/inquiries", "/portal/account"], true),
+  ];
+}

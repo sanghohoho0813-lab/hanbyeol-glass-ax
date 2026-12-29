@@ -120,7 +120,7 @@ function Inner({ children }: { children: ReactNode }) {
           </div>
         )}
         <header ref={head} className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+var(--preview-h,2.25rem))]" : "top-[var(--demo-h,0px)]")}>
-          <div className="mx-auto flex h-14 max-w-6xl items-center gap-1.5 px-3 sm:gap-3 sm:px-4 lg:h-16">
+          <div className="mx-auto flex h-12 max-w-6xl items-center gap-1.5 px-3 sm:h-14 sm:gap-3 sm:px-4 lg:h-16">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#f1f2f4] md:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
               <Menu size={22} aria-hidden />
             </button>

@@ -199,3 +199,39 @@ describe("AI 버튼: 기록·외부 호출 없음", () => {
     expect(src).not.toMatch(/fetch\(|https?:\/\/|anthropic|openai|XMLHttpRequest/);
   });
 });
+
+describe("AI 버튼: 사용 지표", () => {
+  const choose = (key: string, args: unknown) => K.executeCommand(R.commandByName("ai.choose")!, actor(key), args, { idemKey: `ai-choose-${++n}-aaaaaaaa`, requestId: "t", isDemo: true, now: NOW }).then((r) => r.result as { recorded: boolean });
+  let n = 0;
+  type Usage = { ai: { days: number; actions: { id: string; runs: number; users: number; ok: number; next: number; draft: number }[] } };
+  const usage = async (key = "ceo") => (await q<Usage>(key, "evidence.overview", {})).ai.actions;
+
+  it("결과에서 고른 것은 본인 실행에만 · 한 번만 기록된다", async () => {
+    const res = await ai("office", "QUOTE_DECISION_ANALYSIS", { targetId: rfqs[0].id });
+    expect(res.runId).toMatch(/^air_/);
+    const before = (await usage()).find((x) => x.id === "QUOTE_DECISION_ANALYSIS")!;
+    // 다른 사람(대표·거래처)이 실행 번호를 알아도 기록할 수 없다
+    expect(await choose("ceo", { runId: res.runId, choice: "NEXT" })).toEqual({ recorded: false });
+    expect(await choose("custA", { runId: res.runId, choice: "NEXT" })).toEqual({ recorded: false });
+    expect(await choose("office", { runId: res.runId, choice: "DRAFT_COPY" })).toEqual({ recorded: true });
+    expect(await choose("office", { runId: res.runId, choice: "NEXT" })).toEqual({ recorded: false });
+    const after = (await usage()).find((x) => x.id === "QUOTE_DECISION_ANALYSIS")!;
+    expect(after).toMatchObject({ runs: before.runs, draft: before.draft + 1, next: before.next });
+    await expect(choose("office", { runId: res.runId, choice: "DONE" })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("화면 숫자 = 기록 수 · 선택은 실행보다 많을 수 없다 · 누가 눌렀는지는 돌려주지 않는다", async () => {
+    const rows = await sys<{ action_id: string; n: number; m: number }>(`select action_id, count(*)::int as n, count(distinct member_id)::int as m from ai_action_log where data_class = 'DEMO' group by 1`);
+    for (const who of ["ceo", "office", "production"]) {
+      const list = await usage(who);
+      expect(list.map((x) => x.id).sort()).toEqual(Object.keys(AI_ACTIONS).sort());
+      for (const x of list) {
+        const r = rows.find((y) => y.action_id === x.id);
+        expect([x.runs, x.users], `${who} ${x.id}`).toEqual([r?.n ?? 0, r?.m ?? 0]);
+        expect(x.next + x.draft).toBeLessThanOrEqual(x.runs);
+        expect(x.ok).toBeLessThanOrEqual(x.runs);
+      }
+      expect(JSON.stringify(list)).not.toMatch(/mem_|member/);
+    }
+  });
+});

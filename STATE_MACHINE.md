@@ -65,6 +65,7 @@ DB의 check 제약이 허용하지 않는 값은 저장 자체가 거부된다 (
 | `coach_missions.result_status` | `PENDING` · `SUCCESS` · `FAILURE` · `NO_RESULT` · `NOT_APPLICABLE` |
 | `coach_missions.status` | `SHOWN` · `ADOPTED` · `VERIFIED` · `EXPIRED` · `DISMISSED` |
 | `companies.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
+| `cost_params.base_source` | `DEMO_DEFAULT` · `MANUAL` · `COST_TABLE` |
 | `cost_params.source` | `DEMO_DEFAULT` · `MANUAL` · `COST_TABLE` · `CALIBRATION` |
 | `crm_activities.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `crm_activities.kind` | `CALL` · `VISIT` · `EMAIL` · `MEETING` · `NOTE` · `FOLLOWUP` |

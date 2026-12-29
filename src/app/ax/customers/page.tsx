@@ -63,7 +63,7 @@ function Customers() {
     <div>
       <PageHead
         title="거래처"
-        sub="거래처별 견적 전환·매출·실제 마진·미수금과 재주문 주기를 봅니다. 마진은 원가 정산이 끝난 주문만 실제 원가로 계산합니다."
+        sub="견적 전환·매출·미수금·재주문 주기를 봅니다. 마진은 원가 정산이 끝난 주문만 계산합니다."
         right={<CmdForm name="customer.create" title="거래처 등록" button={<><Plus size={16} /> 거래처 등록</>} variant="primary" size="md" fields={CUSTOMER_FIELDS} done="거래처를 등록했습니다." testid="customer-create" />}
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">

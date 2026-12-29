@@ -22,10 +22,11 @@
 ## 명령 (쓰기)
 
 <!-- GEN:commands -->
-명령 70개
+명령 71개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
+| `ai.choose` | ✓ | ✓ | ✓ | ✓ |  |
 | `calibration.decide` | ✓ | · | · | · |  |
 | `calibration.propose` | ✓ | · | · | · |  |
 | `closeout.recompute` | ✓ | · | · | · |  |

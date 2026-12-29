@@ -13,7 +13,7 @@ import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { DEMO_FACTORY_CONFIG, type FactoryConfig } from "@/lib/engine/config";
 import { STAGE_LABEL } from "@/lib/engine/schedule";
 import { elevated } from "../context";
-import { query, type Qx } from "../kernel";
+import { newId, query, type Qx } from "../kernel";
 import { dashboard, inquiryThread } from "./ops";
 import { productionBoard, qualityOverview } from "./production";
 import { rfqDetail } from "./sales";
@@ -306,8 +306,9 @@ export const aiRun = query({
       break;
   }
   // 사용 기록 (결과 본문은 남기지 않는다 · 앱 역할은 읽을 수 없는 내부 표)
+  const runId = newId("air");
   await elevated(qx.tx, () =>
-    qx.tx.query(`insert into ai_action_log (company_id, member_id, actor_role, action_id, target_id, mode, outcome, data_class) values ($1, $2, $3, $4, $5, $6, $7, $8)`, [qx.actor.companyId, qx.actor.memberId, qx.actor.role, def.id, a.targetId ?? null, out.method.join("+"), out.status, qx.actor.dataClass]),
+    qx.tx.query(`insert into ai_action_log (company_id, member_id, actor_role, action_id, target_id, mode, outcome, data_class, run_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [qx.actor.companyId, qx.actor.memberId, qx.actor.role, def.id, a.targetId ?? null, out.method.join("+"), out.status, qx.actor.dataClass, runId]),
   );
-  return out;
+  return { ...out, runId };
 });

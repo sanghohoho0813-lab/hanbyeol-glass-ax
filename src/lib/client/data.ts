@@ -164,3 +164,9 @@ export function useCommand() {
   }, []);
   return { run, busy, error, setError };
 }
+
+/** 사용 지표처럼 화면 데이터를 바꾸지 않는 기록: 조회를 다시 부르지 않고, 실패해도 사용자의 일을 막지 않는다 · 미리보기(읽기 전용)에서는 기록하지 않는다 */
+export function recordUsage(name: "ai.choose", args: { runId: string; choice: string }) {
+  if (preview) return;
+  void call("/api/commands", { json: { name, args }, headers: { "Idempotency-Key": newKey() } }).catch((e: Error) => console.warn("[usage]", name, e.message));
+}

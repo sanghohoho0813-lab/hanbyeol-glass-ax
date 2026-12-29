@@ -74,6 +74,7 @@ interface ED {
   kpis: KpiValue[];
   pilot: PilotSettings;
   plan: { week: number | null; phases: PlanPhase[] };
+  ai: { days: number; actions: { id: string; label: string; surface: "AX" | "PORTAL"; runs: number; users: number; ok: number; next: number; draft: number; lastAt: string | null }[] };
   summary: { changes: SummaryChange[]; actions: { key: string; title: string; route: string; note: string }[]; funnel: Funnel };
 }
 
@@ -113,7 +114,7 @@ function Evidence() {
     <div>
       <PageHead
         title="실증·성과"
-        sub="업무 이벤트에서 자동으로 만든 증거(Proof Event)와 KPI입니다. 실측·업무 재현시험·시뮬레이션·목표값을 서로 섞지 않고 구분해 표시합니다."
+        sub="업무 기록에서 자동으로 만든 증거와 KPI입니다. 실측·재현시험·시뮬레이션·목표값을 섞지 않습니다."
         right={
           <CmdButton name="evidence.sync" args={{}} icon={<RefreshCw size={16} />} done="업무 이벤트를 증거로 반영했습니다.">
             지금 반영
@@ -213,6 +214,7 @@ function Evidence() {
 
               </>
             )}
+            {tab === "basis" && <AiUsage ai={d.ai} demo={d.sampleClass === "DEMO"} />}
             {tab === "setup" && (
             <div className="grid gap-5 @4xl/main:grid-cols-2">
               <Section
@@ -270,8 +272,8 @@ function Evidence() {
 
             {tab === "basis" && (
             <Section
-              title={`Proof Event ${d.proofTotal.toLocaleString()}건`}
-              sub="Trigger → Decision → Why → Human Approval → Action → Result · 사건번호로 원 기록 추적"
+              title={`증거 기록 ${d.proofTotal.toLocaleString()}건`}
+              sub="Proof Event — 계기 → 판단 → 이유 → 사람 승인 → 실행 → 결과를 사건번호로 추적합니다"
               tour="evidence-proofs"
               testid="proof-list"
               right={
@@ -363,23 +365,23 @@ function Evidence() {
                           <span className="ml-auto text-[0.72rem] text-ink-3">{dt(p.created_at)}</span>
                         </div>
                         <dl className="mt-2 grid gap-x-4 gap-y-1 text-[0.8rem] @3xl/main:grid-cols-[110px_1fr]">
-                          <dt className="font-semibold text-ink-3">Trigger</dt>
+                          <dt className="font-semibold text-ink-3">계기</dt>
                           <dd>{p.trigger}</dd>
-                          <dt className="font-semibold text-ink-3">Decision</dt>
+                          <dt className="font-semibold text-ink-3">판단</dt>
                           <dd>
                             {p.decision} <span className="text-[0.72rem] text-ink-3">({p.decision_method})</span>
                           </dd>
                           {p.why && (
                             <>
-                              <dt className="font-semibold text-ink-3">Why</dt>
+                              <dt className="font-semibold text-ink-3">이유</dt>
                               <dd className="text-ink-2">{p.why}</dd>
                             </>
                           )}
-                          <dt className="font-semibold text-ink-3">Approval · Action</dt>
+                          <dt className="font-semibold text-ink-3">승인 · 실행</dt>
                           <dd>
                             {p.human_approval} · {p.action}
                           </dd>
-                          <dt className="font-semibold text-ink-3">Result</dt>
+                          <dt className="font-semibold text-ink-3">결과</dt>
                           <dd className={p.result ? "font-semibold" : "text-ink-3"}>{p.result || "결과 기록 대기"}</dd>
                         </dl>
                         <p className="mt-1.5 text-[0.7rem] text-ink-3">데이터 원천: {p.data_source}</p>
@@ -400,6 +402,43 @@ function Evidence() {
         )}
       </Q>
     </div>
+  );
+}
+
+/** AI 버튼 사용 — 실행한 횟수와 결과에서 사람이 고른 횟수만 (버튼이 보인 횟수·업무 성과가 아님) */
+function AiUsage({ ai, demo }: { ai: ED["ai"]; demo: boolean }) {
+  const used = ai.actions.some((a) => a.runs > 0);
+  return (
+    <Section title="AI 버튼 사용" sub={`최근 ${ai.days}일 · 실행한 횟수와, 결과를 보고 사람이 다음 행동이나 초안을 고른 횟수입니다${demo ? " (데모 기록)" : ""}`} testid="ai-usage">
+      {!used && <p className="mb-3 text-[0.84rem] text-ink-3">아직 실행 기록이 없습니다. 각 화면의 보라색 AI 버튼을 누르면 여기에 쌓입니다.</p>}
+      <ul className="grid gap-2.5 @2xl/main:grid-cols-2 @5xl/main:grid-cols-3">
+        {ai.actions.map((a) => {
+          const picked = a.next + a.draft;
+          return (
+            <li key={a.id} className="rounded-xl border border-line p-3.5" data-testid={`ai-usage-${a.id}`} data-runs={a.runs} data-picked={picked}>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[0.88rem] font-bold">{a.label}</p>
+                <span className="shrink-0 text-[0.72rem] text-ink-3">{a.surface === "AX" ? "내부 AX" : "거래처 포털"}</span>
+              </div>
+              {a.runs ? (
+                <>
+                  <p className="num mt-1.5 text-[1.05rem] font-extrabold">
+                    {picked} / {a.runs}회 <span className="text-[0.76rem] font-semibold text-ink-3">결과에서 선택</span>
+                  </p>
+                  <p className="num mt-0.5 text-[0.76rem] text-ink-3">
+                    사용자 {a.users}명 · 분석할 데이터 없음 {a.runs - a.ok}회 · 화면 이동 {a.next} · 초안 {a.draft}
+                    {a.lastAt ? ` · 마지막 ${day(a.lastAt)}` : ""}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1.5 text-[0.8rem] text-ink-3">실행 기록 없음</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-[0.76rem] text-ink-3">버튼이 화면에 보인 횟수는 세지 않습니다. 선택은 화면 이동·초안 사용까지만 뜻하며, 업무가 끝났거나 효과가 있었다는 뜻이 아닙니다.</p>
+    </Section>
   );
 }
 

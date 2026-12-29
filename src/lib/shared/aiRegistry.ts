@@ -133,7 +133,12 @@ export const AI_ACTIONS: Record<AiActionId, AiActionDef> = {
 };
 
 /** 결과 형식 — 모든 AI 버튼이 같은 형식으로 돌려준다 */
+/** 결과를 본 사람이 고른 것 (사용 지표) — 눌렀다는 사실만 기록하고, 업무가 끝났다는 뜻이 아니다 */
+export type AiChoice = "NEXT" | "DRAFT_COPY" | "DRAFT_APPLY";
+
 export interface AiResult {
+  /** 이번 실행 번호 (사용 지표 연결용 · 고객 화면 미리보기에서는 없음) */
+  runId?: string;
   actionId: AiActionId;
   modeLabel: string;
   method: AiMethod[];

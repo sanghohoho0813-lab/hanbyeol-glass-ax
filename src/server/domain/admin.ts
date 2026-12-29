@@ -1,6 +1,6 @@
 /** 관리: 사용자·거래처 포털 계정 · 회사 설정 · 제조조건/원가 설정 버전 · 원판 규격 · KPI 기준값 */
 import { randomBytes } from "node:crypto";
-import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG } from "@/lib/engine/config";
+import { COST_POLICY_KEYS, DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG } from "@/lib/engine/config";
 import { missingCompanyInfo, pickCompanyInfo } from "@/lib/shared/companyInfo";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
@@ -154,7 +154,7 @@ export const updateCostParams = command({
   roles: ["ceo"],
   args: v.obj({ patch: v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 40 }), groups: v.dflt(v.record(v.record(v.num({ min: 0, max: 100_000_000 }), { maxKeys: 20 }), { maxKeys: 10 }), {}), costTableConfirmed: v.dflt(v.bool(), false), note: v.str({ min: 2, max: 500, label: "변경 사유" }) }),
 }).run(async (cx, a) => {
-  const cur = await one<{ params: Record<string, unknown>; version_no: number }>(cx.tx, `select params, version_no from cost_params where active order by version_no desc limit 1`, []);
+  const cur = await one<{ params: Record<string, unknown>; version_no: number; base_source: string | null }>(cx.tx, `select params, version_no, base_source from cost_params where active order by version_no desc limit 1`, []);
   const merged: Record<string, unknown> = { ...(DEMO_COST_PARAMS as unknown as Record<string, unknown>), ...cur.params };
   for (const [k, val] of Object.entries(a.patch)) {
     if (typeof merged[k] !== "number") throw new AppError("VALIDATION", `알 수 없는 원가 항목: ${k}`);
@@ -165,9 +165,12 @@ export const updateCostParams = command({
     if (!merged[g] || typeof merged[g] !== "object") throw new AppError("VALIDATION", `알 수 없는 원가 묶음: ${g}`);
     merged[g] = { ...(merged[g] as Record<string, number>), ...vals };
   }
+  // 마진·반올림 같은 회사 정책값만 바꾸면 원가표 확인 상태를 유지한다 · 원가 값을 고치면 다시 확인해야 한다
+  const policyOnly = Object.keys(a.groups).length === 0 && Object.keys(a.patch).length > 0 && Object.keys(a.patch).every((k) => COST_POLICY_KEYS.has(k));
+  const base = a.costTableConfirmed ? "COST_TABLE" : policyOnly ? (cur.base_source ?? "MANUAL") : "MANUAL";
   const version = cur.version_no + 1;
   await cx.tx.query(`update cost_params set active = false where active`);
-  await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: a.costTableConfirmed ? "COST_TABLE" : "MANUAL", params: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
+  await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: a.costTableConfirmed ? "COST_TABLE" : "MANUAL", base_source: base, params: merged, active: true, note: a.note, created_by: cx.actor.memberId, created_at: cx.now });
   await cx.audit("cost_params", String(version), { version: cur.version_no }, { version, patch: a.patch, groups: a.groups, note: a.note });
   await cx.emit({ type: "COST_PARAMS_CHANGED", entityType: "cost_params", entityId: String(version), payload: { version } });
   return { version };

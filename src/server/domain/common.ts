@@ -58,9 +58,9 @@ export async function activeConfig(tx: Tx): Promise<FactoryConfig> {
  * 반환값을 화면 응답에 그대로 넣지 말 것 (응답은 역할별 DTO에서 원가를 뺀다 — tests/integration/staffCost.test.ts).
  */
 export async function activeCost(tx: Tx): Promise<CostParams> {
-  const r = (await elevated(tx, () => tx.query<{ params: CostParams; version_no: number; source: CostParams["source"] }>(`select params, version_no, source from cost_params where active order by version_no desc limit 1`)))[0];
+  const r = (await elevated(tx, () => tx.query<{ params: CostParams; version_no: number; source: CostParams["source"]; base_source: CostParams["baseSource"] }>(`select params, version_no, source, base_source from cost_params where active order by version_no desc limit 1`)))[0];
   if (!r) throw new AppError("CONFIG", "사용 중인 원가 설정이 없거나 이 역할로 볼 수 없습니다.");
-  return { ...DEMO_COST_PARAMS, ...r.params, version: r.version_no, source: r.source };
+  return { ...DEMO_COST_PARAMS, ...r.params, version: r.version_no, source: r.source, baseSource: r.base_source };
 }
 
 export async function materials(tx: Tx): Promise<Material[]> {

@@ -1,7 +1,10 @@
 /** 내부: 견적·수주 · 거래처 · 수익성 조회 (생산 담당에게는 판매가·마진 제외) */
 import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
-import { query } from "../kernel";
+import { query, type Qx } from "../kernel";
+import { CALIBRATION_MIN_N } from "../domain/finance";
+import { sampleClass } from "./evidence";
+import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy } from "@/lib/engine/calibration";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { closeoutRows, PAGE_ARGS, rfqRows } from "./lists";
 import { outstandingOf } from "../domain/billing";
@@ -136,6 +139,46 @@ export const customerDetail = query({ name: "customer.detail", roles: ["ceo", "o
 });
 
 // 원가·수익성은 대표 전용 (원가 정산·보정·원가 설정 버전)
+export const ACCURACY_DAYS = 180;
+
+/**
+ * 견적이 얼마나 맞았나 — 원가 설정 버전별 오차 + 어느 항목에서 벌어졌나 (대표 전용)
+ * 비교할 수 있는 정산만 쓰고(원판·잔재 원가가 빠진 정산 제외), 뺀 건수를 함께 돌려준다. 데모·운영 기록을 섞지 않는다.
+ */
+async function costAccuracy(qx: Qx) {
+  const cls = await sampleClass(qx.tx);
+  const like = UNUSABLE_CLOSEOUT.map((u) => `%${u}%`);
+  const bad = `exists (select 1 from jsonb_array_elements_text(coalesce(oc.actual->'missing','[]'::jsonb)) m where m like any($2::text[]))`;
+  const from = `from order_closeouts oc join orders o on o.id = oc.order_id join quote_costings qc on qc.quote_id = o.quote_id where oc.data_class = $1`;
+  const byVersion = await qx.tx.query<{ version: number; n: number; bias: number; abs: number }>(
+    `select qc.cost_params_version as version, count(*)::int as n, avg(oc.actual_cost::float / greatest(1, oc.est_cost) - 1) as bias, avg(abs(oc.actual_cost::float / greatest(1, oc.est_cost) - 1)) as abs ${from} and not ${bad} group by 1 order by 1`,
+    [cls, like],
+  );
+  const versions = await qx.tx.query<{ version: number; source: string }>(`select version_no as version, source from cost_params`);
+  const sums = COST_PARTS.map((p) => {
+    const of = (col: string) => (p.key === "material" ? `(oc.${col}->>'material')::float + (oc.${col}->>'remnantCredit')::float` : `(oc.${col}->>'${p.key}')::float`);
+    return `coalesce(sum(${of("est")}),0)::float as e_${p.key}, coalesce(sum(${of("actual")}),0)::float as a_${p.key}`;
+  }).join(", ");
+  const part = (
+    await qx.tx.query<Record<string, number>>(
+      `select count(*) filter (where not ${bad})::int as n, count(*) filter (where ${bad})::int as excluded from order_closeouts oc where oc.data_class = $1 and oc.computed_at > $3::timestamptz - interval '${ACCURACY_DAYS} days'`,
+      [cls, like, qx.now.toISOString()],
+    )
+  )[0];
+  const s = (await qx.tx.query<Record<string, number>>(`select coalesce(sum(oc.est_cost),0)::float as est, ${sums} from order_closeouts oc where oc.data_class = $1 and oc.computed_at > $3::timestamptz - interval '${ACCURACY_DAYS} days' and not ${bad}`, [cls, like, qx.now.toISOString()]))[0];
+  const acc: VersionAccuracy[] = byVersion.map((r) => ({ version: r.version, source: versions.find((v) => v.version === r.version)?.source ?? "", n: r.n, bias: Number(r.bias), abs: Number(r.abs) }));
+  return {
+    dataClass: cls,
+    days: ACCURACY_DAYS,
+    n: part.n,
+    excluded: part.excluded,
+    /** 항목별 (실제 − 예상): 한 건 평균 금액 · 예상 총원가 대비 비중 */
+    parts: COST_PARTS.map((p) => ({ key: p.key, label: p.label, perOrder: part.n ? Math.round((s[`a_${p.key}`] - s[`e_${p.key}`]) / part.n) : 0, share: s.est ? (s[`a_${p.key}`] - s[`e_${p.key}`]) / s.est : 0 })),
+    versions: acc,
+    effect: calibrationEffect(versions, acc, CALIBRATION_MIN_N, cls === "LIVE"),
+  };
+}
+
 export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], args: v.obj({ ...PAGE_ARGS }) }).run(async (qx, a) => {
   const list = await closeoutRows(qx, a);
   // 요약·업종별은 목록에 보이는 주문이 아니라 전체 주문으로
@@ -151,8 +194,9 @@ export const profitOverview = query({ name: "profit.overview", roles: ["ceo"], a
     `select c.segment, coalesce(sum(o.supply_amount),0)::float as revenue, coalesce(sum(coalesce(oc.actual_cost, qc.est_cost)),0)::float as cost
      from orders o join customers c on c.id = o.customer_id join quote_costings qc on qc.quote_id = o.quote_id left join order_closeouts oc on oc.order_id = o.id where o.status <> 'CANCELLED' group by c.segment order by min(o.confirmed_at)`,
   );
+  const accuracy = await costAccuracy(qx);
   const proposals = await qx.tx.query(`select * from calibration_proposals order by created_at desc limit 20`);
-  const costVersions = await qx.tx.query(`select version_no, source, active, note, created_at from cost_params order by version_no desc`);
+  const costVersions = await qx.tx.query(`select version_no, source, base_source, active, note, created_at from cost_params order by version_no desc`);
   const configVersions = await qx.tx.query(`select version_no, status, active, note, created_at from factory_configs order by version_no desc`);
-  return { orders: list.rows, total: list.total, summary: { ...summary, ratio: summary.ratio == null ? null : Number(summary.ratio) }, segments, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
+  return { orders: list.rows, total: list.total, summary: { ...summary, ratio: summary.ratio == null ? null : Number(summary.ratio) }, segments, accuracy, proposals, costVersions, configVersions, cost: await activeCost(qx.tx), config: await activeConfig(qx.tx) };
 });

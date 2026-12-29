@@ -2,8 +2,12 @@
 export const won = (n: number | null | undefined) => (n === null || n === undefined || Number.isNaN(n) ? "—" : `${Math.round(n).toLocaleString("ko-KR")}원`);
 export const man = (n: number | null | undefined) => {
   if (n === null || n === undefined) return "—";
+  // 만원 미만은 원 단위 그대로 ("0.0만원" 같은 표기 금지)
+  if (Math.abs(n) < 10_000) return `${Math.round(n).toLocaleString("ko-KR")}원`;
   const v = n / 10_000;
-  return v >= 100 ? `${(v / 10_000 >= 1 ? (v / 10_000).toFixed(2) + "억" : Math.round(v).toLocaleString() + "만")}원` : `${v.toFixed(v < 10 ? 1 : 0)}만원`;
+  const a = Math.abs(v);
+  if (a >= 10_000) return `${(v / 10_000).toFixed(2)}억원`;
+  return `${a >= 100 ? Math.round(v).toLocaleString("ko-KR") : v.toFixed(a < 10 ? 1 : 0)}만원`;
 };
 export const num = (n: number | null | undefined, d = 0) => (n === null || n === undefined ? "—" : n.toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: d }));
 export const pct = (r: number | null | undefined, d = 1) => (r === null || r === undefined ? "—" : `${(r * 100).toFixed(d)}%`);

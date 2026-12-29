@@ -90,15 +90,16 @@ export function Modal({ open, onClose, title, children, footer, wide, testid }: 
   );
 }
 
-export function Drawer({ open, onClose, title, children, side = "right", testid, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; side?: "right" | "left"; testid?: string; wide?: boolean }) {
+export function Drawer({ open, onClose, title, children, side = "right", testid, wide, action }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; side?: "right" | "left"; testid?: string; wide?: boolean; action?: ReactNode }) {
   const panel = useOverlay(open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[55]" data-testid={testid ?? "drawer"}>
       <div className="fade absolute inset-0 bg-[#0b0f14]/40" onClick={onClose} aria-hidden data-testid="drawer-backdrop" />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} className={cx("drawer-in absolute top-0 flex h-full flex-col bg-surface shadow-2xl", wide ? "w-[min(94vw,430px)]" : "w-[min(88vw,340px)]", side === "right" ? "right-0" : "left-0")} data-side={side}>
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 className="text-[1rem] font-bold">{title}</h2>
+        <div className="flex items-center gap-1 border-b border-line px-4 py-3">
+          <h2 className="mr-auto text-[1rem] font-bold">{title}</h2>
+          {action}
           <button type="button" onClick={onClose} className="hov press -mr-2 inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink-3 hover:bg-[#eef0f3]" aria-label="닫기" data-testid="drawer-close">
             <X size={20} />
           </button>

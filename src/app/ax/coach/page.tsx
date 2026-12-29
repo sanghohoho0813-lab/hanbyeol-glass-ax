@@ -55,7 +55,7 @@ export default function CoachPage() {
     <div>
       <PageHead
         title="AX 코치"
-        sub="오늘 처리하면 매출·원가·납기에 영향이 큰 일을 최대 3개 고릅니다. 실제 업무 기록(본인 계정)이 남아야 '검증 완료'가 됩니다."
+        sub="매출·원가·납기에 영향이 큰 일을 최대 3개 고릅니다. 본인 계정으로 한 업무 기록이 남아야 '검증 완료'입니다."
         right={
           <CmdButton name="coach.refresh" args={{}} icon={<RefreshCw size={16} />} done="오늘의 미션을 다시 골랐습니다.">
             다시 고르기

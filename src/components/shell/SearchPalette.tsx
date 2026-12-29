@@ -160,7 +160,7 @@ function Palette({ onClose, query, pages, mapHref, placeholder, hint }: { onClos
     <div className="fixed inset-0 z-[60] flex justify-center sm:items-start sm:px-4 sm:pt-[10dvh]" data-testid="search-palette">
       <div className="fade absolute inset-0 hidden bg-[#0b0f14]/45 sm:block" onClick={onClose} aria-hidden data-testid="search-backdrop" />
       <div ref={panel} role="dialog" aria-modal="true" aria-label="통합 검색" data-search className="relative flex h-dvh w-full flex-col overflow-hidden bg-surface sm:h-auto sm:max-h-[76dvh] sm:max-w-[640px] sm:rounded-[22px] sm:shadow-2xl">
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-4">
+        <div data-search-row className="m-2 flex shrink-0 items-center gap-2 rounded-2xl border border-line-strong bg-surface-2 px-2 py-0.5 sm:m-3">
           <Search size={20} className="ml-1 shrink-0 text-ink-3" aria-hidden />
           <input
             data-autofocus

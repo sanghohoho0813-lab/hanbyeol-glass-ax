@@ -44,7 +44,7 @@ function Finance() {
   const q = useQuery<FD>("finance.overview", list.args, { keep: true });
   return (
     <div>
-      <PageHead title="출하·매출" sub="출하(물건이 나감) · 인수(현장 수령) · 청구(세금계산서) · 입금은 서로 다른 단계입니다. 출하했지만 청구하지 않은 건과 기한 지난 미수금을 따로 봅니다." />
+      <PageHead title="출하·매출" sub="출하 → 인수 → 청구 → 입금을 따로 관리합니다. 미청구와 기한 지난 미수금은 놓치지 않게 먼저 보여줍니다." />
       <Q q={q} rows={8}>
         {(d) => {
           const unbilledN = d.counts.unbilled;

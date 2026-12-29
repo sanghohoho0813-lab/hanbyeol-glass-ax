@@ -34,7 +34,7 @@ export default function QualityPage() {
   const isCeo = me?.role === "ceo";
   return (
     <div>
-      <PageHead title="품질·재작업" sub="검사 결과는 불량 유형·원인과 함께 기록되고, 불합격 수량은 재작업 지시로 이어져 다음 생산계획에 자동 포함됩니다." right={
+      <PageHead title="품질·재작업" sub="불합격은 원인과 함께 기록되고, 재작업 지시로 이어져 다음 생산계획에 자동 포함됩니다." right={
           <>
             <AiButton actionId="QUALITY_CAUSE_ANALYSIS" />
             <Tabs value={days} onChange={setDays} items={[{ id: "30", label: "30일" }, { id: "90", label: "90일" }, { id: "365", label: "1년" }]} />

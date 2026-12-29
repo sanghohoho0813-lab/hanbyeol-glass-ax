@@ -5,6 +5,8 @@ import { useMemo } from "react";
 import { ListSearch, MoreRow, useListArgs, type ListArgs } from "@/components/lists";
 import { RefreshCw } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
+import { costSourceLabel, type CostParams } from "@/lib/engine/config";
+import type { CalibrationEffect, VersionAccuracy } from "@/lib/engine/calibration";
 import { useSession } from "@/lib/client/session";
 import { ORDER_STATUS_LABEL, ORDER_TONE } from "@/lib/client/labels";
 import { dt, man, pct, won } from "@/lib/client/format";
@@ -19,12 +21,14 @@ interface PD {
   summary: { closed: number; open: number; revenue: number; est: number; actual: number; ratio: number | null };
   segments: { segment: string; revenue: number; cost: number }[];
   proposals: { id: string; factor: string; sample_n: number; ratio_mean: number; ratio_sd: number; current_value: number; proposed_value: number; status: string; applied_version: number | null; created_at: string; decided_at: string | null }[];
-  costVersions: { version_no: number; source: string; active: boolean; note: string; created_at: string }[];
+  accuracy: { dataClass: "DEMO" | "LIVE"; days: number; n: number; excluded: number; parts: { key: string; label: string; perOrder: number; share: number }[]; versions: VersionAccuracy[]; effect: CalibrationEffect };
+  costVersions: { version_no: number; source: CostParams["source"]; base_source: CostParams["baseSource"]; active: boolean; note: string; created_at: string }[];
   configVersions: { version_no: number; status: string; active: boolean; note: string; created_at: string }[];
 }
 
 const SEG: Record<string, string> = { WINDOW: "창호업체", CONSTRUCTION: "건설사", INTERIOR: "인테리어", INSTALLER: "유리 시공", DISTRIBUTOR: "유통", ETC: "기타" };
 const FACTOR: Record<string, string> = { materialContingencyRate: "원판 예비율 (재료 예상 대비 실제)", breakageRate: "파손 예비율" };
+const signed = (v: number, f: (n: number) => string) => `${v > 0 ? "+" : ""}${f(v)}`;
 
 export default function ProfitPage() {
   const list = useListArgs();
@@ -32,7 +36,7 @@ export default function ProfitPage() {
   const { me } = useSession();
   return (
     <div>
-      <PageHead title="원가·수익성" sub="견적 때 예상한 원가와 실제 사용한 원판·공정·재작업·운송비를 주문별로 비교합니다. 차이가 쌓이면 원가 설정 보정을 제안하고, 대표가 승인해야 적용됩니다." />
+      <PageHead title="원가·수익성" sub="견적 때 예상한 원가와 실제 원가를 주문별로 비교합니다. 설정 보정은 대표가 승인해야 적용됩니다." />
       <Q q={q} rows={8}>
         {(d) => <Body d={d} isCeo={me?.role === "ceo"} list={list} busy={q.refreshing} />}
       </Q>
@@ -110,13 +114,14 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
           </>
         )}
       </Section>
+      <Accuracy a={d.accuracy} />
       <div className="grid gap-5 @4xl/main:grid-cols-2">
         <Section title="업종별 마진" sub="정산 완료는 실제 원가, 진행 중은 예상 원가 기준">
           <HBars items={bySeg} unit="%" />
         </Section>
         <Section
           title="원가 설정 보정 제안"
-          sub="정산 표본 5건 이상일 때, 실제 ÷ 예상 비율의 평균으로 계수를 제안 — 대표가 승인하면 새 원가 설정 버전이 만들어짐"
+          sub="정산 5건 이상이면 실제 ÷ 예상(이미 적용된 보정은 빼고) 평균으로 제안합니다 · 대표가 승인하면 새 버전"
           right={
             <CmdButton name="calibration.propose" args={{}} size="sm" icon={<RefreshCw size={14} />} done="보정 제안을 다시 계산했습니다.">
               다시 계산
@@ -124,7 +129,7 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
           }
         >
           {d.proposals.length === 0 ? (
-            <p className="text-[0.84rem] text-ink-3">제안이 없습니다 (정산 표본 부족 또는 차이가 작음).</p>
+            <p className="text-[0.84rem] text-ink-3">제안이 없습니다. 정산 표본이 5건보다 적거나, 지금 설정과 차이가 없습니다.</p>
           ) : (
             <ul className="space-y-2">
               {d.proposals.slice(0, 6).map((p) => (
@@ -155,13 +160,90 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
       </div>
       <div className="grid gap-5 @4xl/main:grid-cols-2">
         <Section title="원가 설정 버전" right={<Link href="/ax/settings?tab=cost" className="text-[0.8rem] font-semibold text-tink hover:underline">설정</Link>}>
-          <Versions rows={d.costVersions.map((v) => ({ no: v.version_no, active: v.active, tag: v.source === "DEMO_DEFAULT" ? "데모 기본값" : v.source === "CALIBRATION" ? "보정" : v.source, note: v.note, at: v.created_at }))} />
+          <Versions rows={d.costVersions.map((v) => ({ no: v.version_no, active: v.active, tag: costSourceLabel({ source: v.source, baseSource: v.base_source }), note: v.note, at: v.created_at }))} />
         </Section>
         <Section title="제조조건 버전" right={<Link href="/ax/settings?tab=factory" className="text-[0.8rem] font-semibold text-tink hover:underline">설정</Link>}>
           <Versions rows={d.configVersions.map((v) => ({ no: v.version_no, active: v.active, tag: v.status === "CONFIRMED" ? "공장 확인" : "가설", note: v.note, at: v.created_at }))} />
         </Section>
       </div>
     </div>
+  );
+}
+
+/**
+ * 견적이 얼마나 맞았나 — ① 어느 항목에서 벌어졌나 (0을 가운데 둔 막대) ② 원가 설정 버전별 오차 ③ 보정 전후
+ * 색은 좋고 나쁨이 아니라 방향: 황색 = 실제가 더 들었음(견적이 낮았음) · 파랑 = 덜 들었음(견적이 높았음)
+ */
+function Accuracy({ a }: { a: PD["accuracy"] }) {
+  const max = Math.max(1, ...a.parts.map((p) => Math.abs(p.perOrder)));
+  return (
+    <Section title="견적이 얼마나 맞았나" sub={`최근 ${a.days}일 정산 ${a.n.toLocaleString()}건 · 실제 원가 − 견적 때 예상 원가${a.dataClass === "DEMO" ? " (데모 가상 기록)" : ""}${a.excluded ? ` · 원판·잔재 원가 기록이 부족한 ${a.excluded}건 제외` : ""}`} testid="cost-accuracy">
+      {a.n === 0 ? (
+        <Empty title="아직 비교할 정산이 없습니다." sub="주문이 전량 인수되면 예상 원가와 실제 원가를 자동으로 비교합니다." />
+      ) : (
+        <div className="grid gap-6 @4xl/main:grid-cols-[1.15fr_1fr]">
+          <div>
+            <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">항목별 차이 (주문 1건 평균)</h3>
+            <div className="mb-1.5 flex justify-between text-[0.7rem] text-ink-3" aria-hidden>
+              <span>← 예상보다 덜 듦</span>
+              <span>예상보다 더 듦 →</span>
+            </div>
+            <ul className="space-y-2.5" data-testid="cost-parts">
+              {a.parts.map((p) => {
+                const w = (Math.abs(p.perOrder) / max) * 50;
+                return (
+                  <li key={p.key} className="hov-row -mx-2 rounded-lg px-2 py-1" title={`${p.label}: 주문 1건 평균 ${signed(p.perOrder, won)} · 예상 총원가의 ${signed(p.share, (x) => pct(x))}`}>
+                    <div className="mb-1 flex items-baseline justify-between gap-2 text-[0.8rem]">
+                      <span className="truncate font-semibold text-ink-2">{p.label}</span>
+                      <span className="num shrink-0 font-bold">
+                        {p.perOrder === 0 ? "차이 없음" : signed(p.perOrder, won)}
+                        <span className="ml-1 font-normal text-ink-3">{signed(p.share, (x) => pct(x))}</span>
+                      </span>
+                    </div>
+                    <div className="relative h-2 rounded-full bg-[#edf0f3]" aria-hidden>
+                      <span className="absolute inset-y-[-3px] left-1/2 w-px bg-line-strong" />
+                      {p.perOrder !== 0 && <span className={cx("absolute inset-y-0", p.perOrder > 0 ? "left-1/2 rounded-r-full bg-warn" : "right-1/2 rounded-l-full bg-[#315b9d]")} style={{ width: `${Math.max(0.8, w)}%` }} />}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-[0.72rem] text-ink-3">오른쪽 % 는 예상 총원가 대비 비중입니다. 실제 가공·강화 단가는 실측이 아니라 지금 원가 설정 단가 × 실제 수량으로 계산합니다.</p>
+          </div>
+          <div>
+            <h3 className="mb-2 text-[0.84rem] font-bold text-ink-2">원가 설정 버전별 정확도</h3>
+            <Effect e={a.effect} />
+            <ul className="mt-2 divide-y divide-line rounded-xl border border-line" data-testid="cost-versions-accuracy">
+              {a.versions.map((v) => (
+                <li key={v.version} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[0.82rem]">
+                  <span className="min-w-0">
+                    <b>v{v.version}</b> <span className="text-ink-3">{v.source === "CALIBRATION" ? "정산 보정" : ""} 정산 {v.n}건</span>
+                  </span>
+                  <span className="num shrink-0 text-right">
+                    <b>빗나간 크기 {pct(v.abs)}</b>
+                    <span className="block text-[0.72rem] text-ink-3">치우침 {signed(v.bias, (x) => pct(x))}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[0.72rem] text-ink-3">빗나간 크기 = 주문마다 |실제 − 예상| ÷ 예상의 평균 (작을수록 정확) · 치우침 = 같은 계산에 부호를 남긴 평균 (+면 견적이 원가를 낮게 잡음)</p>
+          </div>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Effect({ e }: { e: CalibrationEffect }) {
+  if (e.state === "NONE") return <p className="text-[0.82rem] text-ink-3">아직 적용한 보정이 없습니다. 보정을 적용하면 그 전후 견적의 정확도를 여기서 비교합니다.</p>;
+  if (e.state === "WAITING") return <Notice tone="info" title={`v${e.version} 보정 적용 — 결과 대기`}>이 버전으로 견적해 정산까지 끝난 주문이 아직 없습니다.</Notice>;
+  const change = `빗나간 크기 v${e.before.version} ${pct(e.before.abs)} (${e.before.n}건) → v${e.after.version} ${pct(e.after.abs)} (${e.after.n}건)`;
+  if (e.state === "DEMO") return <Notice tone="warn" title="보정 전후 — 데모 기록이라 효과로 쓸 수 없음">{change}</Notice>;
+  if (e.state === "SHORT") return <Notice tone="info" title={`보정 전후 — 표본 부족 (각 ${e.minN}건 이상 필요)`}>{change} · 아직 나아졌다고 말할 수 없습니다.</Notice>;
+  return (
+    <Notice tone={e.state === "BETTER" ? "ok" : e.state === "WORSE" ? "bad" : "info"} title={e.state === "BETTER" ? "보정 후 견적이 더 정확해졌습니다" : e.state === "WORSE" ? "보정 후 견적이 더 빗나갔습니다 — 보정값을 다시 확인하세요" : "보정 전후 차이가 거의 없습니다"}>
+      {change} · 단순 전후 비교이며 다른 조건 변화는 가려내지 않았습니다.
+    </Notice>
   );
 }
 

@@ -9,7 +9,7 @@ import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { command, insertRow, newId, nextNumber, one, updateVersioned, yymm, type Cx } from "../kernel";
 import { checkLines } from "@/lib/engine/rules";
-import { materialMap } from "@/lib/engine/config";
+import { costConfirmed, materialMap, type CostParams } from "@/lib/engine/config";
 import { marginGradeOf } from "@/lib/engine/salesView";
 import { elevated } from "../context";
 import { activeConfig, engineContext, lineSpecOf, materials as loadMaterials, type RfqLineRow } from "./common";
@@ -358,10 +358,10 @@ export const adjustQuote = command({
 async function assertSendable(cx: Cx, quoteId: string, ack: boolean) {
   if (cx.dataClass !== "LIVE") return;
   const cfg = (await cx.tx.query<{ status: string }>(`select status from factory_configs where active order by version_no desc limit 1`))[0];
-  const cost = (await elevated(cx.tx, () => cx.tx.query<{ source: string }>(`select source from cost_params where active order by version_no desc limit 1`)))[0];
-  const hyp = cfg?.status !== "CONFIRMED" || cost?.source === "DEMO_DEFAULT";
+  const cost = (await elevated(cx.tx, () => cx.tx.query<{ source: CostParams["source"]; baseSource: CostParams["baseSource"] }>(`select source, base_source as "baseSource" from cost_params where active order by version_no desc limit 1`)))[0];
+  const hyp = cfg?.status !== "CONFIRMED" || !costConfirmed(cost);
   if (!hyp) return;
-  if (cx.actor.role !== "ceo" || !ack) throw new AppError("STATE", "제조조건·원가 설정이 아직 가설(데모 설정값)입니다. 설정을 공장 기준으로 확정하거나, 대표가 확인한 뒤 발송하세요.", { needsCeoAck: true });
+  if (cx.actor.role !== "ceo" || !ack) throw new AppError("STATE", "제조조건·원가 설정이 아직 공장 확인 전입니다. 설정에서 공장 기준·실제 원가표로 확정하거나, 대표가 확인한 뒤 발송하세요.", { needsCeoAck: true });
   await cx.audit("quote", quoteId, null, { hypothesisAck: true, factoryConfig: cfg?.status ?? null, costSource: cost?.source ?? null });
 }
 

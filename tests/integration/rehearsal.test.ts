@@ -153,7 +153,15 @@ describe("Q11 운영 리허설 (빈 운영 DB → 첫 달 마감 → 백업 복�
     await expect(c("ceo", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true })).rejects.toMatchObject({ code: "STATE" });
     // GO_LIVE B1·B2: 공장 확인 제조조건 · 원가표 대조 원가 설정 (리허설에서는 기본값을 '확인'으로 가정해 새 버전 저장)
     await c("ceo", "config.factory", { patch: {}, status: "CONFIRMED", note: "리허설 — 공장 확인 가정" });
+    // 제조조건만 확인 · 원가는 숫자 하나만 수기로 고침 → 나머지는 여전히 데모 기본값이므로 발송 차단이 풀리지 않는다
+    await c("ceo", "config.cost", { patch: { cutPerPiece: 777 }, note: "숫자 하나만 수기 수정" });
+    await expect(c("office", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true })).rejects.toMatchObject({ code: "STATE" });
+    const shell = await q<{ cost: { confirmed: boolean; label: string } }>("ceo", "ax.shell");
+    expect(shell.cost).toMatchObject({ confirmed: false, label: "수기 수정 · 원가표 확인 전" });
     await c("ceo", "config.cost", { patch: {}, costTableConfirmed: true, note: "리허설 — 원가표 대조 가정" });
+    // 확인한 뒤 회사 정책값(목표 마진)만 바꾸면 확인 상태가 유지된다
+    await c("ceo", "config.cost", { patch: { targetMarginRate: 0.2 }, note: "목표 마진 정책 변경" });
+    expect((await q<{ cost: { confirmed: boolean } }>("ceo", "ax.shell")).cost.confirmed).toBe(true);
     await c("office", "quote.approve", { quoteId: d.quotes[0].id, expectedVersion: d.quotes[0].version, send: true });
     await c("cust", "quote.accept", { quoteId: d.quotes[0].id, expectedVersion: await ver("quotes", d.quotes[0].id) });
     orderId = (await c<{ orderId: string }>("cust", "order.confirm", { quoteId: d.quotes[0].id, poNo: "PO-RH-001" })).orderId;

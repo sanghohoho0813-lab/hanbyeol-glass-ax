@@ -7,6 +7,7 @@
  */
 import { elevated } from "../context";
 import { addDays } from "@/lib/engine/calendar";
+import { materialRatio, stats, usableCloseout } from "@/lib/engine/calibration";
 import { GLASS_KG_PER_M2_MM, type CostParams } from "@/lib/engine/config";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { areaM2 } from "@/lib/engine/types";
@@ -385,33 +386,35 @@ export const CALIBRATION_MIN_N = 5;
 export const proposeCalibration = command({ name: "calibration.propose", roles: ["ceo"], args: v.obj({}) }).run(async (cx) => {
   // 표본: 실측(LIVE) 정산만. 데모 배포는 데모 정산으로 시연하되 분류를 그대로 표시
   const cls = cx.dataClass === "DEMO" ? "DEMO" : "LIVE";
-  const rows = await cx.tx.query<{ est: CostComp; actual: CostComp & { missing: string[]; remakeIncluded?: number } }>(`select est, actual from order_closeouts where data_class = $1`, [cls]);
-  // 원판 소비·잔재 원가가 빠진 정산은 표본에서 뺀다 (0원 원판이 보정률을 끌어내리지 않게)
-  const usable = rows.filter((r) => !r.actual.missing?.some((m) => m.includes("재단 계획") || m.includes("잔재 원가") || m.includes("단가 확인 전")));
+  // 견적에 쓴 원가 설정 버전의 보정률을 함께 읽어, 보정하지 않은 예상과 비교한다 (applied)
+  const rows = await cx.tx.query<{ est: CostComp; actual: CostComp & { missing: string[]; remakeIncluded?: number }; applied: number | null }>(
+    `select oc.est, oc.actual, (cp.params->>'materialContingencyRate')::float as applied
+       from order_closeouts oc join orders o on o.id = oc.order_id join quote_costings qc on qc.quote_id = o.quote_id
+       left join cost_params cp on cp.company_id = oc.company_id and cp.version_no = qc.cost_params_version where oc.data_class = $1`,
+    [cls],
+  );
+  const usable = rows.filter((r) => usableCloseout(r.actual.missing));
   const cost = await activeCost(cx.tx);
-  const out: { factor: string; n: number; mean: number; sd: number; current: number; proposed: number }[] = [];
-  const stat = (xs: number[]) => {
-    const m = xs.reduce((s, x) => s + x, 0) / xs.length;
-    const sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, xs.length - 1));
-    return { m, sd };
-  };
+  const all: { factor: string; n: number; mean: number; sd: number; current: number; proposed: number }[] = [];
   if (usable.length >= CALIBRATION_MIN_N) {
-    // ① 원판 원가 보정률: 실제 원판 / 예상 원판
-    const mat = usable.filter((r) => r.est.material > 0 && r.actual.material > 0).map((r) => r.actual.material / r.est.material);
+    // ① 원판 원가 보정률: 실제 원판 / 보정 전 예상 원판
+    const mat = usable.filter((r) => r.est.material > 0 && r.actual.material > 0).map((r) => materialRatio({ estMaterial: r.est.material, actualMaterial: r.actual.material, appliedRate: Number(r.applied ?? 0) }));
     if (mat.length >= CALIBRATION_MIN_N) {
-      const s = stat(mat);
-      out.push({ factor: "materialContingencyRate", n: mat.length, mean: s.m, sd: s.sd, current: (cost as CostParams & { materialContingencyRate?: number }).materialContingencyRate ?? 0, proposed: Math.round((s.m - 1) * 1000) / 1000 });
+      const s = stats(mat);
+      all.push({ factor: "materialContingencyRate", n: mat.length, mean: s.mean, sd: s.sd, current: cost.materialContingencyRate ?? 0, proposed: Math.round((s.mean - 1) * 1000) / 1000 });
     }
     // ② 파손·재작업 손실률: 실제 재작업 원가 / 실제 직접원가
     // 재제작분은 원판·가공에 들어가 있으므로(합계에 이미 포함) 손실률은 기록된 재작업 비용 + 재제작 예상 손실로 본다
     const loss = usable.map((r) => (r.actual.rework + (r.actual.remakeIncluded ?? 0)) / Math.max(1, r.actual.total - r.actual.overhead));
-    const s2 = stat(loss);
-    out.push({ factor: "breakageRate", n: loss.length, mean: s2.m, sd: s2.sd, current: cost.breakageRate, proposed: Math.round(s2.m * 1000) / 1000 });
+    const s2 = stats(loss);
+    all.push({ factor: "breakageRate", n: loss.length, mean: s2.mean, sd: s2.sd, current: cost.breakageRate, proposed: Math.round(s2.mean * 1000) / 1000 });
   }
+  // 지금 값과 같으면(0.1%p 미만) 제안하지 않는다 — 승인할 것이 없는 제안을 쌓지 않게
+  const out = all.filter((p) => Math.abs(p.proposed - p.current) >= 0.001 - 1e-9);
   await cx.tx.query(`update calibration_proposals set status = 'DISMISSED', decided_at = now() where status = 'PROPOSED'`);
   for (const p of out) await insertRow(cx.tx, "calibration_proposals", { id: newId("cal"), company_id: cx.actor.companyId, factor: p.factor, sample_n: p.n, ratio_mean: p.mean, ratio_sd: p.sd, current_value: p.current, proposed_value: p.proposed, created_at: cx.now });
   await cx.emit({ type: "CALIBRATION_PROPOSED", entityType: "calibration", entityId: "-", payload: { samples: usable.length, proposals: out.length, minN: CALIBRATION_MIN_N, dataClass: cls } });
-  return { samples: usable.length, minN: CALIBRATION_MIN_N, proposals: out };
+  return { samples: usable.length, minN: CALIBRATION_MIN_N, proposals: out, unchanged: all.length - out.length };
 });
 
 export const decideCalibration = command({
@@ -423,10 +426,10 @@ export const decideCalibration = command({
   if (p.status !== "PROPOSED") throw stateError("이미 처리된 제안입니다.");
   let version: number | null = null;
   if (a.apply) {
-    const cur = await one<{ params: Record<string, unknown>; version_no: number }>(cx.tx, `select params, version_no from cost_params where active order by version_no desc limit 1`, []);
+    const cur = await one<{ params: Record<string, unknown>; version_no: number; base_source: string | null }>(cx.tx, `select params, version_no, base_source from cost_params where active order by version_no desc limit 1`, []);
     version = cur.version_no + 1;
     await cx.tx.query(`update cost_params set active = false where active`);
-    await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: "CALIBRATION", params: { ...cur.params, [p.factor]: p.proposed_value }, active: true, note: `보정 적용: ${p.factor} = ${p.proposed_value} (표본 ${p.sample_n}) ${a.note}`.trim(), created_by: cx.actor.memberId, created_at: cx.now });
+    await insertRow(cx.tx, "cost_params", { id: newId("cpr"), company_id: cx.actor.companyId, version_no: version, source: "CALIBRATION", base_source: cur.base_source ?? "DEMO_DEFAULT", params: { ...cur.params, [p.factor]: p.proposed_value }, active: true, note: `보정 적용: ${p.factor} = ${p.proposed_value} (표본 ${p.sample_n}) ${a.note}`.trim(), created_by: cx.actor.memberId, created_at: cx.now });
   }
   await cx.tx.query(`update calibration_proposals set status = $2, applied_version = $3, decided_by = $4, decided_at = now() where id = $1`, [a.proposalId, a.apply ? "APPLIED" : "DISMISSED", version, cx.actor.memberId]);
   await cx.audit("calibration", a.proposalId, { status: "PROPOSED" }, { applied: a.apply, version, factor: p.factor, value: p.proposed_value });

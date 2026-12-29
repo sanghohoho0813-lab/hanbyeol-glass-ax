@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { call } from "@/lib/client/api";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
-import type { CostParams, FactoryConfig } from "@/lib/engine/config";
+import { costConfirmed, costSourceLabel, type CostParams, type FactoryConfig } from "@/lib/engine/config";
 import { won } from "@/lib/client/format";
 import { COMPANY_INFO_FIELDS, type CompanyInfo } from "@/lib/shared/companyInfo";
 import { Q, Section } from "@/components/common";
@@ -22,7 +22,7 @@ interface SD {
   company: { name: string; biz_no: string; settings: { quoteValidityDays?: number; followUpDays?: number; practiceMode?: boolean; mergeWindowDays?: number; axOwner?: string; replyHours?: number; intakeAssigneeId?: string | null }; data_class: string };
   staff: { id: string; name: string; role: string }[];
   config: FactoryConfig & { status: string; version: number };
-  cost: (CostParams & { version: number; source: string }) | null;
+  cost: CostParams | null;
   mode: string;
 }
 
@@ -106,7 +106,7 @@ function Settings() {
   const q = useQuery<SD>("settings.get", {});
   return (
     <div>
-      <PageHead title="설정" sub="제조조건·원가는 바꿀 때마다 새 버전으로 남고, 이미 승인된 견적은 승인 당시 버전으로 고정됩니다. 변경은 대표만 할 수 있습니다." />
+      <PageHead title="설정" sub="제조조건·원가를 바꾸면 새 버전으로 남고, 승인된 견적은 당시 버전에 고정됩니다. 변경은 대표만 할 수 있습니다." />
       {sp.get("welcome") && <Notice tone="ok" title="최초 설정이 끝났습니다">제조조건과 원가 설정은 아직 &lsquo;가설(데모 설정값)&rsquo;입니다. 공장 기준으로 바꾸고 확인 상태로 저장해야 견적 금액을 실제로 쓸 수 있습니다. 이어서 운영 관리에서 직원 계정을 만드세요.</Notice>}
       <Tabs
         className="my-4"
@@ -345,10 +345,9 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
       toast("ok", `원가 설정 v${r.version}을 저장했습니다.`);
     }
   }
-  const SRC: Record<string, string> = { DEMO_DEFAULT: "데모 기본값", MANUAL: "수기 수정 (원가표 확인 전)", COST_TABLE: "실제 원가표 확인", CALIBRATION: "정산 기반 보정" };
   return (
     <div className="space-y-5">
-      <Notice tone={c.source === "COST_TABLE" || c.source === "CALIBRATION" ? "ok" : "warn"} title={`원가 설정 v${c.version} · ${SRC[c.source] ?? c.source}`}>
+      <Notice tone={costConfirmed(c) ? "ok" : "warn"} title={`원가 설정 v${c.version} · ${costSourceLabel(c)}`}>
         원판 단가는 원판 규격 탭(입고 LOT 단가가 있으면 실제 정산에 LOT 단가 사용)에서 관리합니다.
       </Notice>
       <Section title="공정·운송·마진">

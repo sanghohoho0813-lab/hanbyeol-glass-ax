@@ -113,6 +113,8 @@ export interface FactoryConfig {
 export interface CostParams {
   version: number;
   source: "DEMO_DEFAULT" | "MANUAL" | "COST_TABLE" | "CALIBRATION";
+  /** 원가 값의 바탕 — 보정·마진 정책만 바꾼 버전은 앞 버전의 바탕을 그대로 따른다 */
+  baseSource?: "DEMO_DEFAULT" | "MANUAL" | "COST_TABLE" | null;
   /** 원판 m² 단가 덮어쓰기 (재질 id → 원/m²). 비어 있으면 원판 매입단가 ÷ 원판 면적 */
   sheetPricePerM2: Record<string, number>;
   cutPerPiece: number;
@@ -253,6 +255,18 @@ export const DEMO_COST_PARAMS: CostParams = {
   priceRounding: 1000,
   vatRate: 0.1,
 };
+
+type CostSourceInfo = Pick<CostParams, "source" | "baseSource">;
+const baseOf = (c: CostSourceInfo) => c.baseSource ?? (c.source === "CALIBRATION" ? "DEMO_DEFAULT" : c.source);
+
+/** 실제 원가표로 확인한 설정인가 — 데모 기본값·수기 수정·그 위에 얹은 정산 보정은 아직 '확인 전' */
+export const costConfirmed = (c: CostSourceInfo | null | undefined) => !!c && baseOf(c) === "COST_TABLE";
+
+const BASE_LABEL = { DEMO_DEFAULT: "데모 기본값", MANUAL: "수기 수정 · 원가표 확인 전", COST_TABLE: "실제 원가표 확인" } as const;
+export const costSourceLabel = (c: CostSourceInfo) => (c.source === "CALIBRATION" ? `정산 보정 · 바탕은 ${BASE_LABEL[baseOf(c)]}` : BASE_LABEL[baseOf(c)]);
+
+/** 회사가 정하는 값 (원가 사실이 아님) — 이것만 바꾸면 원가표 확인 상태를 유지한다 */
+export const COST_POLICY_KEYS = new Set(["targetMarginRate", "floorMarginRate", "priceRounding", "vatRate"]);
 
 /** 원가 보정 대상 이름 (화면·코치 제목에 내부 키 대신) */
 export const CALIBRATION_FACTOR_LABEL: Record<string, string> = { materialContingencyRate: "원판 예비율", breakageRate: "파손 예비율" };

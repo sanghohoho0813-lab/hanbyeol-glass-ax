@@ -1055,6 +1055,25 @@ create index if not exists shipments_customer_fk on shipments(customer_id);
 create index if not exists shipments_order_fk on shipments(order_id)
 `,
   },
+  {
+    // AI 버튼 사용 지표: 실행한 결과에서 사람이 무엇을 골랐는지 (다음 행동 이동·초안 복사·입력칸에 넣기) — 결과 본문은 여전히 저장하지 않는다
+    name: "013_ai_choice",
+    sql: `
+alter table ai_action_log add column if not exists run_id text;
+alter table ai_action_log add column if not exists chosen text check (chosen in ('NEXT','DRAFT_COPY','DRAFT_APPLY'));
+alter table ai_action_log add column if not exists chosen_at timestamptz;
+create unique index if not exists ai_action_log_run on ai_action_log(run_id) where run_id is not null
+`,
+  },
+  {
+    // 원가 설정의 바탕(base_source): 정산 보정·정책값 변경은 바탕을 바꾸지 않는다 — 가설(데모 기본값)에 보정만 얹은 설정이 '실제 원가표 반영'으로 보이던 결함
+    name: "014_cost_base",
+    sql: `
+alter table cost_params add column if not exists base_source text check (base_source in ('DEMO_DEFAULT','MANUAL','COST_TABLE'));
+update cost_params set base_source = source where base_source is null and source <> 'CALIBRATION';
+update cost_params c set base_source = coalesce((select p.source from cost_params p where p.company_id = c.company_id and p.version_no < c.version_no and p.source <> 'CALIBRATION' order by p.version_no desc limit 1), 'DEMO_DEFAULT') where c.base_source is null
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */

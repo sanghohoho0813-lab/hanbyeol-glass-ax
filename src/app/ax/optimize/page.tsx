@@ -25,7 +25,7 @@ export default function OptimizePage() {
   const inv = useQuery<Inv>("inventory.overview", {});
   return (
     <div>
-      <PageHead title="원판·잔재 최적화" sub="같은 조각·같은 원판 규격·같은 칼날 두께로 일반 방식과 최적화 배치를 비교하고, 원판 LOT·잔재 재고를 관리합니다." />
+      <PageHead title="원판·잔재 최적화" sub="같은 조각·원판·칼날 조건으로 일반 방식과 최적화 배치를 비교하고, 원판·잔재 재고를 관리합니다." />
       <Tabs
         className="mb-4"
         value={tab}

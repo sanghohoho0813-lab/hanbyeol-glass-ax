@@ -47,7 +47,7 @@ export function Money({ v, unit = true, className }: { v: number | null | undefi
 }
 
 export function CaseNo({ v, href }: { v: string; href?: string }) {
-  const body = <span className="num rounded-md bg-[#eef0f3] px-1.5 py-0.5 text-[0.74rem] font-bold text-ink-2">{v}</span>;
+  const body = <span className="num whitespace-nowrap rounded-md bg-[#eef0f3] px-1.5 py-0.5 text-[0.74rem] font-bold text-ink-2">{v}</span>;
   return href ? (
     <Link href={href} className="hov press inline-block rounded-md hover:ring-2 hover:ring-active-soft">
       {body}

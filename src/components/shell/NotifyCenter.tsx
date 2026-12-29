@@ -43,10 +43,41 @@ export function NotifyBell({ query, mapHref, readOnly }: { query: "ax.notificati
           </span>
         )}
       </button>
-      <Drawer open={open} onClose={close} title="알림" wide testid="notify-drawer">
+      <Drawer open={open} onClose={close} title="알림" wide testid="notify-drawer" action={readOnly ? undefined : <ReadAll disabled={!q.data?.unread} />}>
         {open && <Panel q={q} onClose={close} mapHref={mapHref} readOnly={readOnly} internal={query === "ax.notifications"} />}
       </Drawer>
     </>
+  );
+}
+
+async function markRead(args: { ids?: string[]; all?: boolean }, toast: ReturnType<typeof useToast>) {
+  try {
+    await runCommand("notify.read", args);
+  } catch (e) {
+    toast("bad", (e as Error).message);
+  }
+}
+
+/** 서랍 제목 줄 오른쪽 (휴대폰에서도 탭과 줄이 갈리지 않게) */
+function ReadAll({ disabled }: { disabled: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      variant="ghost"
+      className="px-3 text-[0.84rem]"
+      icon={<CheckCheck size={16} aria-hidden />}
+      busy={busy}
+      disabled={disabled}
+      onClick={async () => {
+        setBusy(true);
+        await markRead({ all: true }, toast);
+        setBusy(false);
+      }}
+      data-testid="notify-read-all"
+    >
+      모두 읽음
+    </Button>
   );
 }
 
@@ -54,7 +85,6 @@ function Panel({ q, onClose, mapHref, readOnly, internal }: { q: ReturnType<type
   const router = useRouter();
   const toast = useToast();
   const [tab, setTab] = useState<"all" | "unread" | "mine">("all");
-  const [busy, setBusy] = useState(false);
   const items = useMemo(() => q.data?.items ?? [], [q.data]);
   const isNew = (n: Item) => !readOnly && !n.read;
   const shown = items.filter((n) => (tab === "unread" ? isNew(n) : tab === "mine" ? n.mine : true));
@@ -69,14 +99,7 @@ function Panel({ q, onClose, mapHref, readOnly, internal }: { q: ReturnType<type
     return [...m.entries()];
   }, [shown]);
 
-  const read = async (args: { ids?: string[]; all?: boolean }) => {
-    if (readOnly) return;
-    try {
-      await runCommand("notify.read", args);
-    } catch (e) {
-      toast("bad", (e as Error).message);
-    }
-  };
+  const read = (args: { ids: string[] }) => (readOnly ? Promise.resolve() : markRead(args, toast));
   const openItem = (n: Item) => {
     // 읽음 저장을 기다리지 않고 이동한다 (실패하면 알림만 다시 새 알림으로 남는다)
     if (isNew(n)) void read({ ids: [n.id] });
@@ -86,25 +109,8 @@ function Panel({ q, onClose, mapHref, readOnly, internal }: { q: ReturnType<type
   const mine = items.filter((n) => n.mine).length;
   return (
     <div className="flex min-h-full flex-col">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5 sm:px-4">
+      <div className="sticky top-0 z-10 border-b border-line bg-surface px-3 py-2.5 sm:px-4">
         <Tabs value={tab} onChange={setTab} items={[{ id: "all", label: "전체" }, ...(readOnly ? [] : [{ id: "unread" as const, label: "안 읽음", count: q.data?.unread || undefined }]), ...(internal && mine ? [{ id: "mine" as const, label: "내 담당", count: mine }] : [])]} />
-        {!readOnly && (
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<CheckCheck size={15} aria-hidden />}
-            busy={busy}
-            disabled={!q.data?.unread}
-            onClick={async () => {
-              setBusy(true);
-              await read({ all: true });
-              setBusy(false);
-            }}
-            data-testid="notify-read-all"
-          >
-            모두 읽음
-          </Button>
-        )}
       </div>
       <div className="flex-1 px-2 py-2">
         {q.error && <div className="p-2"><ErrorBox error={q.error} /></div>}

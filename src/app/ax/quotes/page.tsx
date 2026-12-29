@@ -94,7 +94,7 @@ function Quotes() {
     <div>
       <PageHead
         title="견적·수주"
-        sub="접수되는 순간 제조가능성·원판 배치·원가·납기·통합 생산을 계산해 초안 견적을 만들어 둡니다. 사람은 근거를 확인하고 승인합니다."
+        sub="접수 즉시 제조 가능 여부·원가·납기를 계산해 초안을 만듭니다. 근거를 확인하고 승인하세요."
         right={canCreate && <LinkButton href="/ax/quotes/new" variant="primary" icon={<Plus size={17} />}>전화·이메일 요청 입력</LinkButton>}
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">

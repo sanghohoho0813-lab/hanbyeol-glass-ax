@@ -1,4 +1,5 @@
 /** 내부: 대시보드 · 사이드바 배지 · 출하·매출·청구 · 운영 관리 · 설정 */
+import { costConfirmed, costSourceLabel } from "@/lib/engine/config";
 import { v } from "@/lib/shared/v";
 import { missingCompanyInfo, pickCompanyInfo } from "@/lib/shared/companyInfo";
 import { AppError } from "@/lib/shared/errors";
@@ -34,7 +35,7 @@ export const shell = query({ name: "ax.shell", roles: [...INTERNAL], args: v.obj
     inquiries: await n(tx, `select count(*)::int as n from inquiries where status = 'OPEN'`),
     coach: await n(tx, `select count(*)::int as n from coach_missions where member_id = $1 and day = $2 and status in ('SHOWN','ADOPTED')`, [qx.actor.memberId, qx.today]),
   };
-  return { company: { name: company?.name ?? "", dataClass: company?.data_class ?? "LIVE", practiceMode: !!company?.settings?.practiceMode }, mode: appMode(), config: { version: cfg.version, status: cfg.status }, cost: cost ? { version: cost.version, source: cost.source } : null, badges, today: qx.today };
+  return { company: { name: company?.name ?? "", dataClass: company?.data_class ?? "LIVE", practiceMode: !!company?.settings?.practiceMode }, mode: appMode(), config: { version: cfg.version, status: cfg.status }, cost: cost ? { version: cost.version, source: cost.source, label: costSourceLabel(cost), confirmed: costConfirmed(cost) } : null, badges, today: qx.today };
 });
 
 export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
