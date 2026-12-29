@@ -473,7 +473,7 @@ function AdjustButton({ d }: { d: Detail }) {
       >
         <div className="space-y-4">
           <div className="overflow-x-auto">
-            <table className="tbl min-w-[520px]">
+            <table className="tbl tbl-cards min-w-[520px]" data-cols="3">
               <thead>
                 <tr>
                   <th>품목</th>
@@ -485,10 +485,10 @@ function AdjustButton({ d }: { d: Detail }) {
               <tbody>
                 {d.quoteLines.map((l) => (
                   <tr key={l.line_no}>
-                    <td className="max-w-[240px] truncate text-[0.84rem]">{l.description}</td>
-                    <td className="num text-right">{l.qty}</td>
-                    <td className="num text-right text-ink-3">{won(l.unit_price)}</td>
-                    <td className="text-right">
+                    <td className="max-w-[240px] truncate text-[0.84rem]" data-c="sub">{l.description}</td>
+                    <td className="num text-right" data-label="수량">{l.qty}</td>
+                    <td className="num text-right text-ink-3" data-label="추천 단가">{won(l.unit_price)}</td>
+                    <td className="text-right" data-label="조정 단가">
                       <Input type="number" min={0} className="h-9 w-32 text-right" value={prices[l.line_no] ?? l.unit_price} onChange={(e) => setPrices({ ...prices, [l.line_no]: Math.max(0, Number(e.target.value) || 0) })} aria-label={`${l.line_no}번 품목 단가`} />
                     </td>
                   </tr>

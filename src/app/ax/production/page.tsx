@@ -133,18 +133,27 @@ function PlanBuilder({ d, canPlan }: { d: Board; canPlan: boolean }) {
         <>
           <ul className="divide-y divide-line rounded-2xl border border-line">
             {pending.map((o) => (
-              <li key={o.id} className="flex items-center gap-3 px-3 py-2.5">
-                {canPlan && <input type="checkbox" className="h-5 w-5 shrink-0" checked={sel.includes(o.id)} onChange={(e) => setSel(e.target.checked ? [...sel, o.id] : sel.filter((x) => x !== o.id))} aria-label={`${o.case_no} 선택`} />}
+              <li key={o.id} className="flex items-center gap-2 px-3 py-2.5">
+                {canPlan && (
+                  /* 손가락으로 누르기 쉬운 44px 영역 */
+                  <label className="-my-2 -ml-2 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
+                    <input type="checkbox" className="h-5 w-5" checked={sel.includes(o.id)} onChange={(e) => setSel(e.target.checked ? [...sel, o.id] : sel.filter((x) => x !== o.id))} aria-label={`${o.case_no} 선택`} />
+                  </label>
+                )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[0.88rem] font-semibold">
+                  <p className="text-[0.88rem] font-semibold">
                     <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
                   </p>
                   <p className="text-[0.74rem] text-ink-3">
                     {matsOf(o).join(" · ")} · 재단 남음 {o.toPlan}조각 · 약속 {day(o.promised_date)}
                   </p>
+                  {(o.late || o.priority < 5) && (
+                    <p className="mt-1 flex flex-wrap gap-1">
+                      {o.late && <Badge tone="bad">지연 위험</Badge>}
+                      {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
+                    </p>
+                  )}
                 </div>
-                {o.late && <Badge tone="bad">지연 위험</Badge>}
-                {o.priority < 5 && <Badge tone="warn">우선 {o.priority}</Badge>}
               </li>
             ))}
           </ul>
@@ -221,8 +230,8 @@ function FurnaceQueue({ d, canPlan }: { d: Board; canPlan: boolean }) {
       ) : (
         <ul className="space-y-2">
           {waiting.slice(0, 12).map((l) => (
-            <li key={l.id} className={cx("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-dashed border-line-strong bg-surface-2")}>
-              <div className="min-w-0 text-[0.82rem]">
+            <li key={l.id} className={cx("flex items-center justify-between gap-3 rounded-xl border px-3 py-2", l.plan_status === "CUT" ? "border-[#e2c3ae] bg-[#fdf6f1]" : "border-dashed border-line-strong bg-surface-2")}>
+              <div className="min-w-0 flex-1 text-[0.82rem]">
                 <p className="font-semibold">
                   <Flame size={14} className="mr-1 inline text-[#c0622f]" aria-hidden />
                   {l.load_no} · {l.process === "HS" ? "배강도" : "강화"} {l.thickness_mm}mm{l.coated ? " 코팅" : ""}
@@ -260,7 +269,7 @@ function LoadChart({ d }: { d: Board }) {
         <table className="min-w-[720px] border-separate border-spacing-1 text-[0.7rem]">
           <thead>
             <tr>
-              <th className="w-16 text-left font-semibold text-ink-3">공정</th>
+              <th className="sticky left-0 z-[1] w-16 bg-surface text-left font-semibold text-ink-3">공정</th>
               {days.map((x) => (
                 <th key={x} className="num font-semibold text-ink-3">
                   {x.slice(5).replace("-", "/")}
@@ -271,7 +280,7 @@ function LoadChart({ d }: { d: Board }) {
           <tbody>
             {stages.map((s) => (
               <tr key={s}>
-                <td className="font-semibold text-ink-2">{STAGE_LABEL[s] ?? s}</td>
+                <td className="sticky left-0 z-[1] whitespace-nowrap bg-surface pr-1 font-semibold text-ink-2">{STAGE_LABEL[s] ?? s}</td>
                 {d.loadByStage[s].map((x) => {
                   const r = d.capacity[s] ? x.sec / d.capacity[s] : 0;
                   return (
@@ -297,7 +306,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
         <Empty title="진행 중인 주문이 없습니다." />
       ) : (
         <div className="-mx-5 overflow-x-auto border-t border-line">
-          <table className="tbl min-w-[720px]">
+          <table className="tbl tbl-cards min-w-[720px]" data-cols="3">
             <thead>
               <tr>
                 <th>사건</th>
@@ -312,17 +321,17 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
             <tbody>
               {rows.map((o) => (
                 <tr key={o.id} className="hov-row">
-                  <td>
+                  <td data-c="title">
                     <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} />
                   </td>
-                  <td className="max-w-[200px] truncate font-semibold">{o.customer_name}</td>
-                  <td>
+                  <td className="max-w-[200px] truncate font-semibold" data-c="sub">{o.customer_name}</td>
+                  <td data-c="tag">
                     <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                   </td>
-                  <td className="num">{day(o.promised_date)}</td>
-                  <td className={cx("num", o.late && "font-bold text-bad")}>{day(o.planned_ship_date)}</td>
-                  <td className="num text-right">{o.priority}</td>
-                  <td className="text-right">
+                  <td className="num" data-label="약속 출하">{day(o.promised_date)}</td>
+                  <td className={cx("num", o.late && "font-bold text-bad")} data-label="계획 출하">{day(o.planned_ship_date)}</td>
+                  <td className="num text-right" data-label="우선순위">{o.priority}</td>
+                  <td className="text-right" data-c="act">
                     {!["READY_TO_SHIP", "PARTIALLY_SHIPPED", "ON_HOLD"].includes(o.status) && (
                       <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => onRush(o.id)} data-testid="rush-preview">
                         긴급 처리 영향

@@ -120,7 +120,7 @@ export default function CoachPage() {
                   <Empty title="기록이 없습니다." />
                 ) : (
                   <div className="-mx-5 overflow-x-auto border-y border-line">
-                    <table className="tbl min-w-[560px]">
+                    <table className="tbl tbl-cards min-w-[560px]" data-cols="3">
                       <thead>
                         <tr>
                           <th>사용자</th>
@@ -135,13 +135,13 @@ export default function CoachPage() {
                       <tbody>
                         {r.members.map((m) => (
                           <tr key={m.id}>
-                            <td className="font-semibold">{m.name}</td>
-                            <td className="num text-right">{m.shown}</td>
-                            <td className="num text-right">{m.adopted}</td>
-                            <td className="num text-right font-bold text-ok">{m.verified}</td>
-                            <td className="num text-right text-ink-3">{m.expired}</td>
-                            <td className="num text-right text-ink-3">{m.dismissed}</td>
-                            <td className="num text-right font-semibold">{pct(m.verifyRate)}</td>
+                            <td className="font-semibold" data-c="sub">{m.name}</td>
+                            <td className="num text-right" data-label="제안">{m.shown}</td>
+                            <td className="num text-right" data-label="시작">{m.adopted}</td>
+                            <td className="num text-right font-bold text-ok" data-label="검증 완료">{m.verified}</td>
+                            <td className="num text-right text-ink-3" data-label="만료">{m.expired}</td>
+                            <td className="num text-right text-ink-3" data-label="보류">{m.dismissed}</td>
+                            <td className="num text-right font-semibold" data-label="검증률">{pct(m.verifyRate)}</td>
                           </tr>
                         ))}
                       </tbody>

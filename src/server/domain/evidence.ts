@@ -15,6 +15,7 @@ import { addDays, calendarDaysBetween, todaySeoul } from "@/lib/engine/calendar"
 import { PILOT_DEFAULTS, RESULT_RULES, pilotOf, resultWindowOf } from "@/lib/engine/pilot";
 import { CALIBRATION_FACTOR_LABEL } from "@/lib/engine/config";
 import { AppError } from "@/lib/shared/errors";
+import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
 import { elevated } from "../context";
 import { billedShipment } from "./billing";
@@ -104,7 +105,7 @@ async function proofFromEvent(tx: Tx, companyId: string, e: EventRow, now: Date)
         ...base,
         event_type: "QUOTE_DECISION",
         trigger: `견적 요청 ${e.case_no}`,
-        decision: `판정 ${q.verdict} · 견적 ${q.supply_amount.toLocaleString()}원 · 예상원가 ${q.est_cost.toLocaleString()}원 · 마진 ${(((q.supply_amount - q.est_cost) / Math.max(1, q.supply_amount)) * 100).toFixed(1)}%`,
+        decision: `판정 ${VERDICT_NAME[q.verdict] ?? q.verdict} · 견적 ${q.supply_amount.toLocaleString()}원 · 예상원가 ${q.est_cost.toLocaleString()}원 · 마진 ${(((q.supply_amount - q.est_cost) / Math.max(1, q.supply_amount)) * 100).toFixed(1)}%`,
         decision_method: "RULE + OPTIMIZATION (견적 엔진) → 담당자 승인",
         why,
         human_approval: await memberName(tx, q.approved_by),

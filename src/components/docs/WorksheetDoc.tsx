@@ -8,7 +8,7 @@ import { useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, PROCESS_LABEL } from "@/lib/client/labels";
 import { num, ymd } from "@/lib/client/format";
 import { Q } from "@/components/common";
-import { FurnaceBed, SheetSvg, useRefColors, type VizStock } from "@/components/viz/NestingView";
+import { FurnaceBed, SheetSvg, useRefColors, markOf, type VizStock } from "@/components/viz/NestingView";
 import { DocPaper, DocQr, type Stamp } from "./DocPaper";
 
 interface Item {
@@ -44,12 +44,6 @@ interface WD {
 }
 
 const dot = (v: string | null | undefined) => (v ? ymd(v).replace(/-/g, ".") : "—");
-/** 조각 기호 A, B, … Z, AA — 배치도와 표를 눈으로 맞추는 용도 */
-export function markOf(i: number): string {
-  let s = "";
-  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
-}
 
 /** 같은 배치(크기·조각이 똑같은 원판)는 한 그림으로 묶고 장수를 적는다 — 종이가 불필요하게 길어지지 않게 */
 export function groupSheets(layout: VizStock[]): { s: VizStock; nos: number[] }[] {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { hangulWon } from "@/lib/shared/hangulMoney";
 import { missingCompanyInfo, pickCompanyInfo } from "@/lib/shared/companyInfo";
-import { groupLoads, groupSheets, markOf } from "@/components/docs/WorksheetDoc";
+import { groupLoads, groupSheets } from "@/components/docs/WorksheetDoc";
+import { markOf } from "@/components/viz/NestingView";
 
 describe("금액 한글 표기", () => {
   it.each([

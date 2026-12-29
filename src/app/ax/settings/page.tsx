@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { call } from "@/lib/client/api";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
-import { costConfirmed, costSourceLabel, type CostParams, type FactoryConfig } from "@/lib/engine/config";
+import { costConfirmed, costSourceLabel, EDGE_LABEL, INTERLAYER_LABEL, type CostParams, type FactoryConfig } from "@/lib/engine/config";
 import { won } from "@/lib/client/format";
 import { COMPANY_INFO_FIELDS, type CompanyInfo } from "@/lib/shared/companyInfo";
 import { Q, Section } from "@/components/common";
@@ -80,15 +80,18 @@ const COST_LABEL: Record<string, string> = {
   packagingPerOrder: "주문당 포장",
   deliveryBase: "운송 기본",
   deliveryPerKg: "운송 (kg당)",
-  overheadRate: "간접비율 (0~1)",
-  breakageRate: "파손 예비율 (0~1)",
-  materialContingencyRate: "원판 예비율 (0~1)",
-  remnantCreditRate: "잔재 환입률 (0~1)",
-  targetMarginRate: "목표 마진 (0~1)",
-  floorMarginRate: "최소 마진 (0~1)",
+  overheadRate: "간접비율 (%)",
+  breakageRate: "파손 예비율 (%)",
+  materialContingencyRate: "원판 예비율 (%)",
+  remnantCreditRate: "잔재 환입률 (%)",
+  targetMarginRate: "목표 마진 (%)",
+  floorMarginRate: "최소 마진 (%)",
   priceRounding: "가격 반올림 단위",
-  vatRate: "부가세율",
+  vatRate: "부가세율 (%)",
 };
+/** 비율은 0.08 이 아니라 8(%)로 보여 주고 받는다 — 저장은 0~1 그대로 */
+const isRate = (k: string) => k.endsWith("Rate");
+const toPct = (v: number) => Math.round(v * 10_000) / 100;
 
 export default function SettingsPage() {
   return (
@@ -284,7 +287,7 @@ function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
                   {its.map(([k, v]) => {
                     const editable = isCeo && k.split(".").length <= 3;
                     return (
-                      <Field key={k} label={LABEL[k.split(".").pop()!] ?? k.split(".").pop()} htmlFor={`fc-${k}`}>
+                      <Field key={k} label={LABEL[k.split(".").pop()!] ?? EDGE_LABEL[k.split(".").pop()!] ?? k.split(".").pop()} htmlFor={`fc-${k}`}>
                         <Input id={`fc-${k}`} type="number" step="any" value={edit[k] ?? v} disabled={!editable} onChange={(e) => setEdit({ ...edit, [k]: Number(e.target.value) })} className={cx(edit[k] !== undefined && edit[k] !== v && "border-warn bg-warn-soft/40")} />
                       </Field>
                     );
@@ -354,7 +357,7 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
         <div className="grid gap-3 @2xl/main:grid-cols-2 @5xl/main:grid-cols-4">
           {nums.map(([k, v]) => (
             <Field key={k} label={COST_LABEL[k] ?? k} htmlFor={`cp-${k}`}>
-              <Input id={`cp-${k}`} type="number" step="any" value={patch[k] ?? v} disabled={!isCeo} onChange={(e) => setPatch({ ...patch, [k]: Number(e.target.value) })} className={cx(patch[k] !== undefined && patch[k] !== v && "border-warn bg-warn-soft/40")} />
+              <Input id={`cp-${k}`} type="number" step="any" value={isRate(k) ? toPct(patch[k] ?? v) : patch[k] ?? v} {...(isRate(k) ? { min: 0, max: 100 } : {})} disabled={!isCeo} onChange={(e) => setPatch({ ...patch, [k]: isRate(k) ? Math.round(Number(e.target.value) * 100) / 10_000 : Number(e.target.value) })} className={cx(patch[k] !== undefined && patch[k] !== v && "border-warn bg-warn-soft/40")} />
             </Field>
           ))}
         </div>
@@ -365,7 +368,7 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
           <Section key={gk} title={gk === "edgePerM" ? "연마 (m당)" : gk === "interlayerPerM2" ? "중간막 (㎡당)" : gk === "sheetPricePerM2" ? "원판 ㎡당 가격 (재질별 덮어쓰기)" : gk}>
             <div className="grid gap-3 @2xl/main:grid-cols-3">
               {Object.entries(g).map(([k, v]) => (
-                <Field key={k} label={k} htmlFor={`cg-${gk}-${k}`}>
+                <Field key={k} label={EDGE_LABEL[k] ?? INTERLAYER_LABEL[k] ?? k} htmlFor={`cg-${gk}-${k}`}>
                   <Input id={`cg-${gk}-${k}`} type="number" value={gp[gk]?.[k] ?? v} disabled={!isCeo} onChange={(e) => setGp({ ...gp, [gk]: { ...(gp[gk] ?? {}), [k]: Number(e.target.value) } })} />
                 </Field>
               ))}
@@ -375,7 +378,7 @@ function Cost({ d, isCeo }: { d: SD; isCeo: boolean }) {
       {isCeo && (
         <Section title="새 버전으로 저장">
           <Toggle checked={confirmed} onChange={setConfirmed} label="한별강화 실제 원가표와 대조해 확인했습니다" id="cp-confirm" />
-          <p className="mt-1 text-[0.74rem] text-ink-3">체크하지 않으면 &lsquo;수기 수정(원가표 확인 전)&rsquo;으로 남고, 실증 준비 상태의 원가 항목이 충족되지 않습니다.</p>
+          <p className="mt-1 text-[0.74rem] text-ink-3">원가 값을 고치고 체크하지 않으면 &lsquo;원가표 확인 전&rsquo;으로 남아 운영에서 견적 발송 때 대표 확인이 필요합니다. 목표·최소 마진, 반올림, 부가세율만 바꾸면 지금 상태가 유지됩니다.</p>
           <div className="mt-3">
             <Field label="변경 사유" required htmlFor="cp-note">
               <Input id="cp-note" value={note} onChange={(e) => setNote(e.target.value)} />

@@ -6,7 +6,7 @@ import { ChevronDown } from "lucide-react";
 import { useFold } from "@/components/view";
 import { KPI_CONTRACTS, type KpiValue } from "@/lib/engine/kpi";
 import { MARGIN_GRADE_LABEL, type MarginGrade } from "@/lib/engine/salesView";
-import { EVENT_LABEL, lab } from "@/lib/client/labels";
+import { EVENT_LABEL, lab, plainVerdict, ROUTE_REASON } from "@/lib/client/labels";
 import { dt, num, pct, won } from "@/lib/client/format";
 import type { ApiError } from "@/lib/client/api";
 import { Badge, Card, CardHead, Empty, ErrorBox, LoadingBlock, cx, type Tone } from "@/components/ui/ui";
@@ -57,8 +57,8 @@ export function CaseNo({ v, href }: { v: string; href?: string }) {
   );
 }
 
-/** 막대 목록 (가로) — 각 항목 값과 단위를 글자로도 표시 */
-export function HBars({ items, unit = "", max, tone = "theme", format }: { items: { label: string; value: number; sub?: string }[]; unit?: string; max?: number; tone?: "theme" | "warn" | "bad" | "ok"; format?: (v: number) => string }) {
+/** 막대 목록 (가로) — 각 항목 값과 단위를 글자로도 표시 · minus: 빼는 항목 (− 부호 + 속이 빈 막대, 더하는 항목과 헷갈리지 않게) */
+export function HBars({ items, unit = "", max, tone = "theme", format }: { items: { label: string; value: number; sub?: string; minus?: boolean }[]; unit?: string; max?: number; tone?: "theme" | "warn" | "bad" | "ok"; format?: (v: number) => string }) {
   const m = max ?? Math.max(1, ...items.map((i) => i.value));
   const bar = tone === "bad" ? "bg-bad" : tone === "warn" ? "bg-warn" : tone === "ok" ? "bg-ok" : "bg-[var(--t-chart-1)]";
   if (!items.length) return <p className="py-3 text-[0.82rem] text-ink-3">기록이 없습니다.</p>;
@@ -69,13 +69,14 @@ export function HBars({ items, unit = "", max, tone = "theme", format }: { items
           <div className="mb-1 flex items-baseline justify-between gap-2 text-[0.8rem]">
             <span className="truncate font-semibold text-ink-2">{it.label}</span>
             <span className="num shrink-0 font-bold">
+              {it.minus && "−"}
               {format ? format(it.value) : num(it.value)}
               {unit}
               {it.sub && <span className="ml-1 font-normal text-ink-3">{it.sub}</span>}
             </span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-[#edf0f3]">
-            <div className={cx("grow-x h-full rounded-full", bar)} style={{ width: `${Math.min(100, (it.value / m) * 100)}%` }} />
+            <div className={cx("grow-x h-full rounded-full", it.minus ? "border border-line-strong bg-surface" : bar)} style={{ width: `${Math.min(100, (it.value / m) * 100)}%` }} />
           </div>
         </li>
       ))}
@@ -186,7 +187,7 @@ export function CaseTimeline({ events, title = "사건 이력" }: { events: Even
               <span className={cx("absolute -left-[23px] top-1 h-3 w-3 rounded-full border-2 border-surface", /BLOCK|DEFECT|CANCEL|REJECT|VOID|DECLIN/.test(e.type) ? "bg-bad" : /SENT|CONFIRMED|DONE|DELIVERED|PAYMENT|CLOSED/.test(e.type) ? "bg-ok" : "bg-[var(--t-chart-1)]")} aria-hidden />
               <p className="text-[0.86rem] font-semibold text-ink">{EVENT_LABEL[e.type] ?? e.type}</p>
               <p className="text-[0.72rem] text-ink-3">
-                {dt(e.created_at)} · {e.actor_name ?? (e.actor_role === "system" ? "시스템 자동" : e.actor_role ?? "")}
+                {dt(e.created_at)} · {e.actor_name ?? "시스템 자동"}
                 {describePayload(e)}
               </p>
             </li>
@@ -200,8 +201,8 @@ export function CaseTimeline({ events, title = "사건 이력" }: { events: Even
 function describePayload(e: EventRow): string {
   const p = e.payload ?? {};
   const bits: string[] = [];
-  if (typeof p.verdict === "string") bits.push(`판정 ${p.verdict}`);
-  if (typeof p.reason === "string" && p.reason) bits.push(`사유: ${p.reason}`);
+  if (typeof p.verdict === "string") bits.push(`판정 ${plainVerdict(p.verdict)}`);
+  if (typeof p.reason === "string" && p.reason) bits.push(`사유: ${ROUTE_REASON[p.reason] ?? p.reason}`);
   if (typeof p.planNo === "string") bits.push(p.planNo);
   if (typeof p.shipmentNo === "string") bits.push(p.shipmentNo);
   if (typeof p.invoiceNo === "string") bits.push(p.invoiceNo);

@@ -147,7 +147,7 @@ function Lab({ materials }: { materials: Inv["materials"] }) {
             <>
               <Section primary title={`${r.material.name} · 조각 ${r.pieces}개`} sub={`${r.source} · 칼날 ${r.conditions.kerfMm}mm · 트림 ${r.conditions.trimMm}mm · 원판 ${r.conditions.sheetSizes.join(", ")} · 회전 ${r.conditions.rotation ? "허용" : "금지"}`} testid="lab-result">
                 <div className="-mx-5 overflow-x-auto border-y border-line">
-                  <table className="tbl min-w-[620px]">
+                  <table className="tbl tbl-fit min-w-[620px]">
                     <thead>
                       <tr>
                         <th />
@@ -265,7 +265,7 @@ function Sheets({ d }: { d: Inv }) {
         }
       >
         <div className="-mx-5 overflow-x-auto border-t border-line">
-          <table className="tbl min-w-[640px]">
+          <table className="tbl tbl-cards min-w-[640px]" data-cols="3">
             <thead>
               <tr>
                 <th>재질</th>
@@ -280,15 +280,15 @@ function Sheets({ d }: { d: Inv }) {
             <tbody>
               {d.skus.map((s) => (
                 <tr key={s.id} className="hov-row">
-                  <td className="font-semibold">{mat.get(s.materialId) ?? s.materialId}</td>
-                  <td className="num">
+                  <td className="font-semibold" data-c="title">{mat.get(s.materialId) ?? s.materialId}</td>
+                  <td className="num" data-c="tag">
                     {s.widthMm}×{s.heightMm}
                   </td>
-                  <td className="num text-right">{s.onHand}</td>
-                  <td className="num text-right text-ink-3">{s.reserved}</td>
-                  <td className={cx("num text-right font-bold", s.available <= 0 ? "text-bad" : s.available < 5 ? "text-warn" : "")}>{s.available}</td>
-                  {isCeo && <td className="num text-right">{won(s.unitCost)}</td>}
-                  <td className="text-right">
+                  <td className="num text-right" data-label="재고">{s.onHand}</td>
+                  <td className="num text-right text-ink-3" data-label="예약">{s.reserved}</td>
+                  <td className={cx("num text-right font-bold", s.available <= 0 ? "text-bad" : s.available < 5 ? "text-warn" : "")} data-label="가용">{s.available}</td>
+                  {isCeo && <td className="num text-right" data-label="기준 단가">{won(s.unitCost)}</td>}
+                  <td className="text-right" data-c="act">
                     {(me?.role === "ceo" || me?.role === "production") && (
                       <ReasonButton name="inventory.adjust" args={{ skuId: s.id }} title={`재고 조정 · ${s.id}`} label="조정 사유 (실사 차이·파손 등)" size="sm" variant="ghost" done="재고를 조정했습니다." extra={(v, set) => (
                         <Field label="조정 수량 (+ 증가 / − 감소)" htmlFor="adj-d">
@@ -307,7 +307,7 @@ function Sheets({ d }: { d: Inv }) {
       </Section>
       <Section title="입고 LOT" sub={isCeo ? "재단 시 먼저 들어온 LOT부터 소비(FIFO) — 실제 원가 정산에 LOT 단가 사용" : "재단 시 먼저 들어온 LOT부터 소비(FIFO) · 단가는 대표 전용"}>
         <div className="-mx-5 overflow-x-auto border-t border-line">
-          <table className="tbl min-w-[620px]">
+          <table className="tbl tbl-cards min-w-[620px]" data-cols="3">
             <thead>
               <tr>
                 <th>LOT</th>
@@ -322,13 +322,13 @@ function Sheets({ d }: { d: Inv }) {
             <tbody>
               {d.lots.map((l) => (
                 <tr key={l.id}>
-                  <td className="font-semibold">{l.lot_no}</td>
-                  <td className="num text-[0.82rem]">{l.sku_id}</td>
-                  <td className="text-[0.82rem]">{l.supplier || "—"}</td>
-                  <td className="num">{day(l.received_on)}</td>
-                  <td className="num text-right">{l.qty_received}</td>
-                  <td className="num text-right font-semibold">{l.remaining}</td>
-                  {isCeo && <td className="num text-right">{won(l.unit_cost)}</td>}
+                  <td className="font-semibold" data-c="title">{l.lot_no}</td>
+                  <td className="num text-[0.82rem]" data-c="sub">{l.sku_id}</td>
+                  <td className="text-[0.82rem]" data-c="wide" data-label="공급사">{l.supplier || "—"}</td>
+                  <td className="num" data-label="입고일">{day(l.received_on)}</td>
+                  <td className="num text-right" data-label="입고 수량">{l.qty_received}</td>
+                  <td className="num text-right font-semibold" data-label="남음">{l.remaining}</td>
+                  {isCeo && <td className="num text-right" data-label="단가">{won(l.unit_cost)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -411,7 +411,7 @@ function Moves({ d }: { d: Inv }) {
   return (
     <Section title="최근 원판 입출고 (원장)" sub="재고 수량은 이 기록의 합으로만 바뀝니다 (직접 수정 없음)">
       <div className="-mx-5 overflow-x-auto border-t border-line">
-        <table className="tbl min-w-[640px]">
+        <table className="tbl tbl-cards min-w-[640px]">
           <thead>
             <tr>
               <th>시각</th>
@@ -425,14 +425,14 @@ function Moves({ d }: { d: Inv }) {
           <tbody>
             {d.moves.map((m) => (
               <tr key={m.id}>
-                <td className="num text-[0.8rem]">{dt(m.created_at)}</td>
-                <td>
+                <td className="num text-[0.8rem]" data-c="title">{dt(m.created_at)}</td>
+                <td data-c="tag">
                   <Badge tone={m.kind === "CONSUME" ? "warn" : m.kind === "RECEIPT" ? "ok" : m.kind === "ADJUST" ? "bad" : "neutral"}>{MOVE[m.kind] ?? m.kind}</Badge>
                 </td>
-                <td className="num text-[0.8rem]">{m.sku_id}</td>
-                <td className="num text-right">{m.d_on_hand > 0 ? `+${m.d_on_hand}` : m.d_on_hand || ""}</td>
-                <td className="num text-right text-ink-3">{m.d_reserved > 0 ? `+${m.d_reserved}` : m.d_reserved || ""}</td>
-                <td className="max-w-[240px] truncate text-[0.8rem] text-ink-3">{[m.plan_no, m.lot_no && `LOT ${m.lot_no}`, m.note].filter(Boolean).join(" · ")}</td>
+                <td className="num text-[0.8rem]" data-c="sub">{m.sku_id}</td>
+                <td className="num text-right" data-label="재고 변화">{m.d_on_hand > 0 ? `+${m.d_on_hand}` : m.d_on_hand || ""}</td>
+                <td className="num text-right text-ink-3" data-label="예약 변화">{m.d_reserved > 0 ? `+${m.d_reserved}` : m.d_reserved || ""}</td>
+                <td className="max-w-[240px] truncate text-[0.8rem] text-ink-3" data-c="full">{[m.plan_no, m.lot_no && `LOT ${m.lot_no}`, m.note].filter(Boolean).join(" · ")}</td>
               </tr>
             ))}
           </tbody>

@@ -14,7 +14,7 @@ import { NATURE_LABEL, type PilotSettings, type PlanPhase, type SummaryChange, t
 import { EVIDENCE_LABEL, type EvidenceClass } from "@/lib/shared/roles";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
-import { PROOF_STATUS } from "@/lib/client/labels";
+import { plainVerdict, PROOF_STATUS } from "@/lib/client/labels";
 import { day, dt } from "@/lib/client/format";
 import { downloadCsv, fetchAllRows } from "@/lib/client/csv";
 import { MoreRow, PAGE } from "@/components/lists";
@@ -167,7 +167,7 @@ function Evidence() {
 
             <Section title="KPI 계약" sub="대시보드·리포트·AX 코치가 같은 정의를 씁니다">
               <div className="-mx-5 overflow-x-auto border-t border-line">
-                <table className="tbl min-w-[960px]">
+                <table className="tbl tbl-cards min-w-[960px]">
                   <thead>
                     <tr>
                       <th>KPI</th>
@@ -182,25 +182,25 @@ function Evidence() {
                   <tbody>
                     {KPI_CONTRACTS.map((c) => (
                       <tr key={c.key} className="align-top">
-                        <td className="min-w-[150px]">
+                        <td className="min-w-[150px]" data-c="sub">
                           <b>{c.name}</b>
                           <span className="block text-[0.72rem] text-ink-3">
                             {c.area} · {c.unit} · {c.better === "lower" ? "낮을수록 좋음" : "높을수록 좋음"}
                           </span>
                         </td>
-                        <td className="text-[0.78rem]">{c.formula}</td>
-                        <td className="text-[0.76rem] text-ink-2">
+                        <td className="text-[0.78rem]" data-c="full" data-label="계산식">{c.formula}</td>
+                        <td className="text-[0.76rem] text-ink-2" data-c="full" data-label="분자 · 분모">
                           {c.numerator}
                           <br />÷ {c.denominator}
                         </td>
-                        <td className="text-[0.74rem] text-ink-3">{c.source}</td>
-                        <td className="text-[0.76rem]">
+                        <td className="text-[0.74rem] text-ink-3" data-c="full" data-label="원천 데이터">{c.source}</td>
+                        <td className="text-[0.76rem]" data-label="기간 · 비교">
                           {c.period}
                           <br />
                           <span className="text-ink-3">{c.comparison}</span>
                         </td>
-                        <td className="num text-right">{c.minSample}</td>
-                        <td className="text-[0.76rem]">
+                        <td className="num text-right" data-label="최소 표본">{c.minSample}</td>
+                        <td className="text-[0.76rem]" data-c="full" data-label="담당 · 결측 처리">
                           {c.owner}
                           <br />
                           <span className="text-ink-3">{c.missing}</span>
@@ -369,7 +369,7 @@ function Evidence() {
                           <dd>{p.trigger}</dd>
                           <dt className="font-semibold text-ink-3">판단</dt>
                           <dd>
-                            {p.decision} <span className="text-[0.72rem] text-ink-3">({p.decision_method})</span>
+                            {plainVerdict(p.decision)} <span className="text-[0.72rem] text-ink-3">({p.decision_method})</span>
                           </dd>
                           {p.why && (
                             <>
@@ -477,11 +477,11 @@ function SummaryTab({ d, onTab }: { d: ED; onTab: (t: TabId) => void }) {
             {d.summary.actions.map((a, i) => (
               <li key={a.key} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3.5 py-3">
                 <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[0.8rem] font-bold text-white">{i + 1}</span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-[1_1_12rem]">
                   <span className="block text-[0.88rem] font-semibold">{a.title}</span>
                   <span className="block text-[0.74rem] text-ink-3">{a.note}</span>
                 </span>
-                <LinkButton href={a.route} size="sm" icon={<ArrowRight size={15} />}>
+                <LinkButton href={a.route} size="sm" className="ml-auto" icon={<ArrowRight size={15} />}>
                   바로 가기
                 </LinkButton>
               </li>

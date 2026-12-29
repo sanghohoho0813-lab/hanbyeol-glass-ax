@@ -353,6 +353,10 @@ html[data-motion="reduce"] *::after {
   white-space: nowrap;
   background: var(--color-surface-2);
 }
+/* 숫자 열의 제목은 숫자와 같은 쪽으로 (레이어 밖 .tbl th 가 text-right 를 이기던 어긋남) */
+.tbl th.text-right {
+  text-align: right;
+}
 .tbl td {
   padding: 0.7rem 0.75rem;
   border-bottom: 1px solid var(--color-line);
@@ -361,6 +365,127 @@ html[data-motion="reduce"] *::after {
 }
 .tbl tr:last-child td {
   border-bottom: 0;
+}
+/* 좁은 화면의 표 — 옆으로 밀어야 보이던 값·버튼을 화면 안으로 (기능을 숨기지 않고 모양만 바꾼다)
+   · tbl-cards: 기록 목록 → 한 줄이 카드 한 장 (data-label = 열 이름, data-c = title·tag·sub·full·act 자리)
+   · tbl-fit: 숫자 비교표 → 항목 이름을 한 줄로 올리고 값만 나란히 */
+@container main (width < 42rem) {
+  .tbl-cards,
+  .tbl-cards tbody {
+    display: block;
+    min-width: 0;
+  }
+  .tbl-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tbl-cards tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem 1rem;
+    align-items: start;
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .tbl-cards[data-cols="3"] tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tbl-cards tr:last-child {
+    border-bottom: 0;
+  }
+  .tbl-cards td {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tbl-cards td.num {
+    white-space: nowrap;
+  }
+  .tbl-cards[data-cols="3"] td.num {
+    font-size: 0.84rem;
+    letter-spacing: -0.01em;
+  }
+  .tbl-cards td:empty {
+    display: none;
+  }
+  .tbl-cards td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--color-ink-3);
+  }
+  .tbl-cards td[data-c="title"] {
+    order: -3;
+    align-self: center;
+  }
+  .tbl-cards[data-cols="3"] td[data-c="title"] {
+    grid-column: span 2;
+  }
+  .tbl-cards td[data-c="tag"] {
+    order: -2;
+    justify-self: end;
+    align-self: center;
+  }
+  .tbl-cards td[data-c="sub"] {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+  .tbl-cards td[data-c="full"] {
+    grid-column: 1 / -1;
+  }
+  .tbl-cards td[data-c="wide"] {
+    grid-column: span 2;
+  }
+  .tbl-cards td[data-c="act"] {
+    order: 9;
+    grid-column: 1 / -1;
+    text-align: right;
+  }
+  .tbl-fit,
+  .tbl-fit :is(thead, tbody) {
+    display: block;
+    min-width: 0;
+  }
+  .tbl-fit tr {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0.55rem 1.25rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .tbl-fit thead tr {
+    background: var(--color-surface-2);
+  }
+  .tbl-fit tbody tr:last-child {
+    border-bottom: 0;
+  }
+  /* 항목 이름은 한 줄 전체, 값은 그 아래 같은 폭으로 나란히 */
+  .tbl-fit :is(th, td) {
+    flex: 1 1 30%; /* 값 2~3칸 (0으로 두면 첫 칸과 같은 줄에 폭 0으로 붙는다) */
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    word-break: keep-all;
+  }
+  .tbl-fit :is(th, td):first-child {
+    flex: 0 0 100%;
+    padding-bottom: 0.1rem;
+    font-size: 0.78rem;
+    color: var(--color-ink-2);
+  }
+  .tbl-fit th:empty {
+    display: none;
+  }
 }
 
 /* 유리 질감 배경 (고객 플랫폼) */

@@ -179,7 +179,7 @@ export default function TodayPage() {
                     {d.lateRisk.map((o) => (
                       <li key={o.id} className="flex items-center justify-between gap-3 py-2.5">
                         <div className="min-w-0">
-                          <p className="truncate text-[0.88rem] font-semibold">
+                          <p className="text-[0.88rem] font-semibold">
                             <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> {o.customer_name}
                           </p>
                           <p className="text-[0.74rem] text-ink-3">
@@ -424,10 +424,11 @@ function InboxSection({ rows, overdue }: { rows: InboxRow[]; overdue: number }) 
         <ul className="divide-y divide-line" data-testid="inbox">
           {list.slice(0, 8).map((r) => (
             <li key={`${r.kind}-${r.id}`}>
-              <Link href={r.route} className="hov hov-row flex min-h-[48px] flex-wrap items-center gap-x-3 gap-y-1 py-2.5" data-testid="inbox-row">
+              <Link href={r.route} className="hov hov-row flex min-h-[48px] flex-wrap items-center gap-x-3 gap-y-1.5 py-3 @2xl/main:py-2.5" data-testid="inbox-row">
                 <Badge tone={r.kind === "RFQ" ? "info" : "neutral"}>{r.kind === "RFQ" ? "견적 요청" : "문의"}</Badge>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[0.88rem] font-semibold">
+                {/* 좁은 화면: 종류·기한을 첫 줄에, 제목은 아래 줄 전체 폭으로 (한 단어씩 세로로 쪼개지던 결함) */}
+                <span className="order-3 w-full min-w-0 @2xl/main:order-none @2xl/main:w-auto @2xl/main:flex-1">
+                  <span className="block text-[0.88rem] font-semibold @2xl/main:truncate">
                     {r.case_no && <span className="num mr-1 text-ink-3">{r.case_no}</span>}
                     {r.customer_name} · {r.title}
                   </span>
@@ -435,8 +436,10 @@ function InboxSection({ rows, overdue }: { rows: InboxRow[]; overdue: number }) 
                     다음: <b className="text-ink-2">{r.next.label}</b> · 담당 {r.assignee_name ?? "미지정"}
                   </span>
                 </span>
-                <DueBadge at={r.reply_due_at} state={r.dueState} />
-                <ArrowRight size={15} className="text-ink-3" aria-hidden />
+                <span className="ml-auto flex items-center gap-2 @2xl/main:ml-0">
+                  <DueBadge at={r.reply_due_at} state={r.dueState} />
+                  <ArrowRight size={15} className="text-ink-3" aria-hidden />
+                </span>
               </Link>
             </li>
           ))}

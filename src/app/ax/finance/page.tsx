@@ -278,11 +278,14 @@ function Billing({ d, list, busy }: { d: FD; list: ListArgs; busy: boolean }) {
       )}
       {a && (
         <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-5">
+          {/* 좁은 화면에서는 합계가 한 줄 전체 (홀수 칸이 비지 않게) */}
+          <div className="col-span-2 grid @4xl/main:col-span-1">
+            <Stat label="미수 합계" value={man(a.total)} />
+          </div>
           <Stat label="기한 전" value={man(a.notDue)} />
           <Stat label="1~30일 경과" value={man(a.d1_30)} tone={a.d1_30 ? "warn" : undefined} />
           <Stat label="31~60일 경과" value={man(a.d31_60)} tone={a.d31_60 ? "bad" : undefined} />
           <Stat label="61일 이상" value={man(a.d61)} tone={a.d61 ? "bad" : undefined} />
-          <Stat label="미수 합계" value={man(a.total)} />
         </div>
       )}
       <Section
@@ -302,7 +305,7 @@ function Billing({ d, list, busy }: { d: FD; list: ListArgs; busy: boolean }) {
         ) : (
         <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
-            <table className="tbl min-w-[760px]">
+            <table className="tbl tbl-cards min-w-[760px]">
               <thead>
                 <tr>
                   <th>청구</th>
@@ -319,20 +322,20 @@ function Billing({ d, list, busy }: { d: FD; list: ListArgs; busy: boolean }) {
                   const overdue = ["ISSUED", "PARTIALLY_PAID"].includes(i.status) && i.due_on < todayStr();
                   return (
                     <tr key={i.id} className="hov-row">
-                      <td className="num font-semibold">
+                      <td className="num font-semibold" data-c="title">
                         {i.invoice_no}
                         <span className="block text-[0.7rem] font-normal text-ink-3">{i.case_no}</span>
                       </td>
-                      <td className="max-w-[160px] truncate">{i.customer_name}</td>
-                      <td className="num text-[0.8rem]">
+                      <td className="max-w-[160px] truncate" data-c="sub">{i.customer_name}</td>
+                      <td className="num text-[0.8rem]" data-c="full" data-label="발행 · 기한">
                         {day(i.issued_on)} · <span className={cx(overdue && "font-bold text-bad")}>{day(i.due_on)}</span>
                       </td>
-                      <td className="num text-right">{won(i.total)}</td>
-                      <td className={cx("num text-right font-semibold", i.outstanding > 0 && overdue && "text-bad")}>{i.outstanding ? won(i.outstanding) : "—"}</td>
-                      <td>
+                      <td className="num text-right" data-label="합계">{won(i.total)}</td>
+                      <td className={cx("num text-right font-semibold", i.outstanding > 0 && overdue && "text-bad")} data-label="미수">{i.outstanding ? won(i.outstanding) : "—"}</td>
+                      <td data-c="tag">
                         <SB map={INVOICE_STATUS} v={i.status} />
                       </td>
-                      <td className="whitespace-nowrap text-right">
+                      <td className="whitespace-nowrap text-right" data-c="act">
                         {["ISSUED", "PARTIALLY_PAID"].includes(i.status) && (
                           <CmdForm
                             name="payment.record"
@@ -373,11 +376,15 @@ function Billing({ d, list, busy }: { d: FD; list: ListArgs; busy: boolean }) {
           <ul className="divide-y divide-line">
             {d.payments.map((p) => (
               <li key={p.id} className={cx("flex flex-wrap items-center justify-between gap-2 py-2 text-[0.84rem]", p.status !== "ACTIVE" && "opacity-50")}>
-                <span>
-                  <span className="num">{day(p.paid_on)}</span> · {p.customer_name} · {p.invoice_no} · {PAY_METHOD[p.method] ?? p.method}
-                  {p.note && <span className="text-ink-3"> · {p.note}</span>}
+                <span className="min-w-0 flex-[1_1_10rem]">
+                  <b className="block font-semibold @2xl/main:inline">{p.customer_name}</b>
+                  <span className="text-ink-3">
+                    <span className="hidden @2xl/main:inline"> · </span>
+                    <span className="num">{day(p.paid_on)}</span> · {PAY_METHOD[p.method] ?? p.method} · <span className="num whitespace-nowrap">{p.invoice_no}</span>
+                    {p.note && ` · ${p.note}`}
+                  </span>
                 </span>
-                <span className="flex items-center gap-2">
+                <span className="ml-auto flex items-center gap-1">
                   <span className="num font-semibold">{won(p.amount)}</span>
                   {p.status === "ACTIVE" ? (
                     <ReasonButton name="payment.void" args={{ paymentId: p.id }} title="입금 정정 (취소)" label="정정 사유" size="sm" variant="ghost" done="입금을 정정했습니다.">

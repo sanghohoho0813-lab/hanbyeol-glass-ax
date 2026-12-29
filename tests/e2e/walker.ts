@@ -1,8 +1,8 @@
 /**
  * 클릭 전수 공통 도구 (06-walk PC · 14-walk-mobile 휴대폰·간편 보기)
  * 화면의 버튼·탭을 모두 눌러 보고, 대화상자는 열리는 것까지 확인하고 닫는다.
- * 실패 기준: 화면 오류 · 콘솔 오류 · 서버 5xx · 빈 화면 · 다른 요소에 가려 누를 수 없는 버튼 · 닫히지 않는 대화상자
- *            (fit) 가로 넘침 · 화면 밖으로 나간 대화상자
+ * 실패 기준: 화면 오류 · 내부 코드가 그대로 보이는 글자 · 콘솔 오류 · 서버 5xx · 빈 화면 · 다른 요소에 가려 누를 수 없는 버튼 · 닫히지 않는 대화상자
+ *            (fit) 가로 넘침 · 화면 밖으로 나간 대화상자 · 좁은 칸에서 쪼개진 글자
  */
 import { devices, expect, test, type Browser, type Page } from "@playwright/test";
 import { api, loginAs, prefs, type Who } from "./helpers";
@@ -12,6 +12,34 @@ const DIALOG = '[role="dialog"]:visible';
 const TARGETS = "main button:visible:not([disabled]), main [role=tab]:visible";
 
 const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/**
+ * 눌린 글자: 한 줄에 몇 글자씩 3줄 이상으로 쪼개지거나, 좁은 칸에서 말줄임으로 거의 안 보이는 글자
+ * (가로 넘침은 없지만 읽을 수 없는 상태 — '오늘의 업무' 접수함이 한 단어씩 세로로 쪼개지던 결함의 재발 방지)
+ */
+const squeezed = (page: Page) =>
+  page.evaluate(() => {
+    const out = new Set<string>();
+    const w = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      const t = (w.currentNode.textContent ?? "").trim();
+      const el = w.currentNode.parentElement;
+      if (t.length < 6 || !el || !el.offsetParent || getComputedStyle(el).visibility === "hidden") continue;
+      const range = document.createRange();
+      range.selectNodeContents(w.currentNode);
+      const lines = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 1).map((r) => Math.round(r.top))).size;
+      let cut = false;
+      for (let e: HTMLElement | null = el, i = 0; e && i < 3; e = e.parentElement, i++) if (getComputedStyle(e).textOverflow === "ellipsis" && e.scrollWidth > e.clientWidth + 1 && e.clientWidth < 70) cut = true;
+      if ((lines >= 3 && t.length / lines < 5.5) || cut) out.add(`"${t.slice(0, 28)}" ${cut ? "말줄임으로 거의 안 보임" : `${lines}줄로 쪼개짐`}`);
+    }
+    return [...out].slice(0, 5);
+  });
+
+/** 화면에 그대로 나온 내부 코드·계산 오류 글자 (예: REQUEST_ROUTED · undefined · NaN · -0원). 환경변수 이름은 운영 안내에 필요하므로 제외 */
+const rawCodes = async (page: Page) => {
+  const t = await page.locator("main").innerText().catch(() => "");
+  return [...new Set([...t.matchAll(/\b[A-Z]{2,}_[A-Z][A-Z_]*\b|\bundefined\b|\bNaN\b|\[object Object\]|(?<![\d.,])-0(?:원|%|\.0%)/g)].map((m) => m[0]))].filter((x) => !/^(CRON_SECRET|DATABASE_URL|APP_MODE|HB_[A-Z_]+|DB_[A-Z_]+|SETUP_CODE)$/.test(x)).slice(0, 5);
+};
 
 /** 대화상자가 화면 안에 있고 닫을 수 있는가 */
 async function checkDialog(page: Page, where: string, problems: string[], fit: boolean) {
@@ -61,9 +89,11 @@ async function walk(page: Page, path: string, problems: string[], stats: { click
   stats.pages++;
   const main = page.locator("main");
   if ((await main.count()) && !((await main.innerText()).trim().length > 20)) problems.push(`${path}: 빈 화면`);
+  for (const x of await rawCodes(page)) problems.push(`${path}: 내부 코드가 그대로 보임 — ${x}`);
   if (fit) {
     const o = await overflowOf(page);
     if (o > 1) problems.push(`${path}: 가로 넘침 ${o}px`);
+    for (const x of await squeezed(page)) problems.push(`${path}: 글자가 눌림 — ${x}`);
   }
   const n = Math.min(await page.locator(TARGETS).count(), 45);
   for (let i = 0; i < n; i++) {
@@ -85,9 +115,12 @@ async function walk(page: Page, path: string, problems: string[], stats: { click
     if (new URL(page.url()).pathname !== path.split("?")[0]) {
       await page.waitForLoadState("networkidle").catch(() => undefined);
       await open();
-    } else if (fit) {
+    } else {
+      for (const x of await rawCodes(page)) problems.push(`${where} 누른 뒤: 내부 코드가 그대로 보임 — ${x}`);
+      if (!fit) continue;
       const o = await overflowOf(page);
       if (o > 1) problems.push(`${where} 누른 뒤: 가로 넘침 ${o}px`);
+      for (const x of await squeezed(page)) problems.push(`${where} 누른 뒤: 글자가 눌림 — ${x}`);
     }
   }
 }

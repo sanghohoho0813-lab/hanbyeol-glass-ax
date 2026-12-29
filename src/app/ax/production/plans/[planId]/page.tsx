@@ -9,9 +9,9 @@ import { LOAD_STATUS, PLAN_STATUS } from "@/lib/client/labels";
 import { day, dt, pct, won } from "@/lib/client/format";
 import { CaseNo, Q, SB, Section } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
-import { FurnaceBed, NestingView, type VizStock } from "@/components/viz/NestingView";
+import { FurnaceBed, markOf, NestingView, type VizStock } from "@/components/viz/NestingView";
 import { useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, ErrorBox, Field, Input, LinkButton, Notice, PageHead, Select } from "@/components/ui/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, LinkButton, Notice, PageHead, Select, Stat } from "@/components/ui/ui";
 import { usePageCrumb } from "@/components/shell/crumb";
 
 interface Metrics {
@@ -49,6 +49,8 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
         const bed = cfg.data?.config.furnace;
         // it.pieces는 완제품 장수 — 접합은 한 장에 여러 판을 자르므로 조각 수는 배치도에서 센다
         const cutOf = (ref: string) => p.layout.reduce((t, s) => t + s.placements.filter((x) => x.ref === ref).length, 0);
+        const names = new Map(d.items.map((it) => [it.order_line_id, `${it.case_no} · ${it.line_no}. ${it.description}`]));
+        const marks = new Map(d.items.map((it, i) => [it.order_line_id, markOf(i)]));
         return (
           <div>
             <PageHead
@@ -61,7 +63,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                 </span>
               }
               title={`${p.plan_no} · ${p.material_id}`}
-              sub={`${p.engine_version} · ${p.algorithm} · 작성 ${dt(p.created_at)}${p.released_at ? ` · 지시 ${dt(p.released_at)}` : ""}${p.cut_at ? ` · 재단 ${dt(p.cut_at)}` : ""}`}
+              sub={`작성 ${dt(p.created_at)}${p.released_at ? ` · 지시 ${dt(p.released_at)}` : ""}${p.cut_at ? ` · 재단 ${dt(p.cut_at)}` : ""}`}
               right={
                 <>
                   <LinkButton href={`/ax/production/plans/${p.id}/print`} icon={<Printer size={16} />} testid="plan-print">
@@ -87,18 +89,18 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
             {m.shortageSheets > 0 && <Notice tone="bad" title={`원판 ${m.shortageSheets}장 부족`}>입고 후 작업 지시할 수 있습니다. 원판·잔재 최적화 화면에서 입고를 기록하세요.</Notice>}
             <div className="mt-4 space-y-5">
               <div className="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
-                <Mini label="신규 원판" v={`${m.newSheets}장`} sub={b ? `일반 방식 ${b.newSheets}장` : undefined} good={!!b && m.newSheets < b.newSheets} />
-                <Mini label="사용률" v={pct(m.utilization)} sub={b ? `일반 방식 ${pct(b.utilization)}` : undefined} />
-                <Mini label="사용 잔재 · 새 잔재" v={`${m.remnantsUsed} · ${m.reusableRemnants}장`} />
+                <Stat label="신규 원판" value={`${m.newSheets}장`} sub={b ? <span className={m.newSheets < b.newSheets ? "font-semibold text-ok" : undefined}>일반 방식 {b.newSheets}장</span> : undefined} />
+                <Stat label="사용률" value={pct(m.utilization)} sub={b ? `일반 방식 ${pct(b.utilization)}` : undefined} />
+                <Stat label="사용 잔재 · 새 잔재" value={`${m.remnantsUsed} · ${m.reusableRemnants}장`} />
                 {p.cost_metrics ? (
-                  <Mini label="신규 원판 원가" v={won(p.cost_metrics.newSheetCost ?? null)} sub={p.cost_metrics.baselineNewSheetCost != null ? `일반 방식 ${won(p.cost_metrics.baselineNewSheetCost)}` : undefined} />
+                  <Stat label="신규 원판 원가" value={won(p.cost_metrics.newSheetCost ?? null)} sub={p.cost_metrics.baselineNewSheetCost != null ? `일반 방식 ${won(p.cost_metrics.baselineNewSheetCost)}` : undefined} />
                 ) : (
-                  <Mini label="폐기 면적" v={`${m.scrapAreaM2.toFixed(2)}㎡`} sub={b ? `일반 방식 ${b.scrapAreaM2.toFixed(2)}㎡` : undefined} good={!!b && m.scrapAreaM2 < b.scrapAreaM2} />
+                  <Stat label="폐기 면적" value={`${m.scrapAreaM2.toFixed(2)}㎡`} sub={b ? <span className={m.scrapAreaM2 < b.scrapAreaM2 ? "font-semibold text-ok" : undefined}>일반 방식 {b.scrapAreaM2.toFixed(2)}㎡</span> : undefined} />
                 )}
               </div>
-              <p className="text-[0.74rem] text-ink-3">일반 방식 = 같은 조각을 선반형(FFDH)·기본 규격 1종·잔재 미사용으로 배치한 비교 기준 (한별강화의 실제 현재 재단 방식은 확인 전). 개선 효과의 실측은 재단 완료 기록이 쌓인 뒤 실증·성과 화면에서 봅니다.</p>
+              <p className="text-[0.74rem] text-ink-3">일반 방식 = 같은 조각을 선반형(FFDH)·기본 규격 1종·잔재 미사용으로 배치한 비교 기준 (한별강화의 실제 현재 재단 방식은 확인 전). 개선 효과의 실측은 재단 완료 기록이 쌓인 뒤 실증·성과 화면에서 봅니다. 계산 방식: {p.algorithm} ({p.engine_version})</p>
               <Section primary title="배치도" sub={`조각 ${m.pieces}개 · 칼날·트림 반영 실제 좌표`}>
-                <NestingView stocks={p.layout} max={12} width={240} testid="plan-layout" />
+                <NestingView stocks={p.layout} names={names} max={12} width={240} testid="plan-layout" />
               </Section>
               <div className="grid gap-5 @4xl/main:grid-cols-2">
                 <Section title="포함된 주문 조각">
@@ -106,6 +108,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                     {d.items.map((it) => (
                       <li key={it.order_line_id} className="flex items-center justify-between gap-2 py-2">
                         <span className="min-w-0 truncate">
+                          <b className="num mr-1 text-ink-2">{marks.get(it.order_line_id)}</b>
                           <CaseNo v={it.case_no} href={`/ax/orders/${it.order_id}`} /> {it.customer_name} · {it.line_no}. {it.description}
                         </span>
                         <span className="num shrink-0 text-right font-semibold">
@@ -145,7 +148,7 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                           </span>
                           <SB map={LOAD_STATUS} v={l.status} />
                         </div>
-                        {bed && <FurnaceBed placements={l.layout} bedW={bed.bedWidthMm} bedL={bed.bedLengthMm} width={232} title={`${Math.round(l.cycle_sec / 60)}분 · ${day(l.planned_date)}`} />}
+                        {bed && <FurnaceBed placements={l.layout} marks={marks} bedW={bed.bedWidthMm} bedL={bed.bedLengthMm} width={232} title={`${Math.round(l.cycle_sec / 60)}분 · ${day(l.planned_date)}`} />}
                         {canAct && l.status === "PLANNED" && p.status === "CUT" && (
                           <div className="mt-2">
                             <CmdButton name="load.done" args={{ loadId: l.id, expectedVersion: l.version }} size="sm" variant="primary" done={`${l.load_no} 강화 완료`}>
@@ -167,15 +170,6 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
   );
 }
 
-function Mini({ label, v, sub, good }: { label: string; v: string; sub?: string; good?: boolean }) {
-  return (
-    <Card className="p-4">
-      <p className="text-[0.76rem] font-semibold text-ink-3">{label}</p>
-      <p className="num mt-1 text-[1.3rem] font-extrabold">{v}</p>
-      {sub && <p className={good ? "text-[0.74rem] font-semibold text-ok" : "text-[0.74rem] text-ink-3"}>{sub}</p>}
-    </Card>
-  );
-}
 
 function CutDoneForm({ d }: { d: PlanD }) {
   const p = d.plan;

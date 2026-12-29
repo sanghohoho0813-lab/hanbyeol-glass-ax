@@ -1,4 +1,5 @@
 /** 화면 표시용 상태 이름 · 색 (서버 상태값과 1:1 — 상태값을 바꾸면 여기도 바꾼다) */
+import { VERDICT_NAME } from "@/lib/shared/verdict";
 import type { Tone } from "@/components/ui/ui";
 export { ORDER_STATUS_LABEL, CUSTOMER_STAGE_LABEL } from "@/lib/engine/progress";
 export { PRODUCT_LABEL, PROCESS_LABEL, EDGE_LABEL, INTERLAYER_LABEL } from "@/lib/engine/config";
@@ -121,7 +122,18 @@ export const EVENT_LABEL: Record<string, string> = {
   PASSWORD_RESET: "비밀번호 초기화",
   BASELINE_RECORDED: "Baseline 기록",
   SKU_UPDATED: "원판 규격 변경",
+  REQUEST_ROUTED: "담당자 자동 배정",
+  REQUEST_REASSIGNED: "담당자 변경",
+  FILE_DELETED: "첨부 삭제",
+  FILE_VISIBILITY_CHANGED: "첨부 공개 범위 변경",
+  IMPORT_COMMITTED: "자료 이관",
+  IMPORT_REVERTED: "자료 이관 되돌리기",
 };
+/** 이벤트에 남은 배정 사유 코드 → 화면 문구 */
+export const ROUTE_REASON: Record<string, string> = { NEW: "새 요청", CUSTOMER_FOLLOWUP: "거래처가 추가로 남김" };
+
+/** 기록에 코드로 남은 판정 이름을 화면 문구로 (예전 기록 예: "판정 RECOMMEND" → "판정 수주 권장") */
+export const plainVerdict = (t: string) => t.replace(/\b(RECOMMEND|CONDITIONAL|REVIEW|BLOCKED)\b/g, (k) => VERDICT_NAME[k] ?? k);
 
 export function lab(map: L, k: string | null | undefined): [string, Tone] {
   return (k && map[k]) || [k ?? "—", "neutral"];

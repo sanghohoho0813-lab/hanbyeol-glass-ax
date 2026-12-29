@@ -36,7 +36,7 @@ export function DecisionCard({ r, override }: { r: QuoteResult; override?: { rea
           </p>
         </div>
         {v !== "BLOCKED" && (
-          <div className="text-right">
+          <div className="@2xl/main:text-right">
             <p className="num text-[1.5rem] font-extrabold">{won(override?.adjusted ?? r.price.recommended)}</p>
             <p className="text-[0.74rem] text-ink-3">
               {override ? "조정 공급가" : "추천 공급가"} ·{" "}
@@ -130,7 +130,7 @@ export function PriceCard({ r }: { r: QuoteResult }) {
         ]}
       />
       <div className="-mx-5 mt-4 overflow-x-auto border-t border-line">
-        <table className="tbl min-w-[560px]">
+        <table className="tbl tbl-cards min-w-[560px]" data-cols="3">
           <thead>
             <tr>
               <th>품목</th>
@@ -144,12 +144,12 @@ export function PriceCard({ r }: { r: QuoteResult }) {
           <tbody>
             {r.price.lines.map((l) => (
               <tr key={l.key}>
-                <td className="max-w-[260px] truncate">{l.label || `품목 ${l.key.replace(/^L/, "")}`}</td>
-                <td className="num text-right">{l.qty}</td>
-                <td className="num text-right">{l.areaM2.toFixed(2)}㎡</td>
-                <td className="num text-right">{won(l.unitPrice)}</td>
-                <td className="num text-right font-semibold">{won(l.amount)}</td>
-                <td className="num text-right text-ink-3">{won(l.cost)}</td>
+                <td className="max-w-[260px] truncate" data-c="sub">{l.label || `품목 ${l.key.replace(/^L/, "")}`}</td>
+                <td className="num text-right" data-label="수량">{l.qty}</td>
+                <td className="num text-right" data-label="면적">{l.areaM2.toFixed(2)}㎡</td>
+                <td className="num text-right" data-label="단가">{won(l.unitPrice)}</td>
+                <td className="num text-right font-semibold" data-label="금액">{won(l.amount)}</td>
+                <td className="num text-right text-ink-3" data-label="원가">{won(l.cost)}</td>
               </tr>
             ))}
           </tbody>
@@ -175,7 +175,7 @@ function SalesPriceCard({ r }: { r: QuoteResult }) {
         ]}
       />
       <div className="-mx-5 mt-4 overflow-x-auto border-t border-line">
-        <table className="tbl min-w-[480px]">
+        <table className="tbl tbl-cards min-w-[480px]" data-cols="3">
           <thead>
             <tr>
               <th>품목</th>
@@ -188,11 +188,11 @@ function SalesPriceCard({ r }: { r: QuoteResult }) {
           <tbody>
             {r.price.lines.map((l) => (
               <tr key={l.key}>
-                <td className="max-w-[260px] truncate">{l.label || `품목 ${l.key.replace(/^L/, "")}`}</td>
-                <td className="num text-right">{l.qty}</td>
-                <td className="num text-right">{l.areaM2.toFixed(2)}㎡</td>
-                <td className="num text-right">{won(l.unitPrice)}</td>
-                <td className="num text-right font-semibold">{won(l.amount)}</td>
+                <td className="max-w-[260px] truncate" data-c="sub">{l.label || `품목 ${l.key.replace(/^L/, "")}`}</td>
+                <td className="num text-right" data-label="수량">{l.qty}</td>
+                <td className="num text-right" data-label="면적">{l.areaM2.toFixed(2)}㎡</td>
+                <td className="num text-right" data-label="단가">{won(l.unitPrice)}</td>
+                <td className="num text-right font-semibold" data-label="금액">{won(l.amount)}</td>
               </tr>
             ))}
           </tbody>
@@ -210,7 +210,7 @@ export function CostMergeCard({ r }: { r: QuoteResult }) {
     <div className={cx("grid gap-5", c && "@4xl:grid-cols-2")}>
       {c && (
         <Section title="원가 구성" sub={`원판 ${c.sheets}장 · 강화로 ${c.loads}회 기준`}>
-          <HBars items={Object.entries(COST_LABEL).map(([k, label]) => ({ label, value: Math.abs((c as unknown as Record<string, number>)[k] ?? 0) })).filter((x) => x.value > 0)} format={(v) => won(v)} />
+          <HBars items={Object.entries(COST_LABEL).map(([k, label]) => ({ label, value: Math.abs((c as unknown as Record<string, number>)[k] ?? 0), minus: k === "remnantCredit" })).filter((x) => x.value > 0)} format={(v) => won(v)} />
           <p className="num mt-3 border-t border-line pt-2 text-right text-[0.86rem] font-bold">합계 {won(c.total)}</p>
         </Section>
       )}
@@ -220,7 +220,7 @@ export function CostMergeCard({ r }: { r: QuoteResult }) {
         ) : (
           <>
             <div className="-mx-5 overflow-x-auto border-y border-line">
-              <table className="tbl min-w-[420px]">
+              <table className="tbl tbl-fit min-w-[420px]">
                 <thead>
                   <tr>
                     <th />
@@ -294,7 +294,7 @@ export function NestingCard({ r }: { r: QuoteResult }) {
     <Section title="원판·잔재 배치" sub="같은 조각·같은 원판·같은 칼날 두께로 일반 방식(선반형 FFDH 모사)과 최적화 배치를 비교 — 자동 검증 결과 포함" testid="nesting-card">
       {r.nesting.length > 1 && <Tabs className="mb-3" value={mat} onChange={setMat} items={r.nesting.map((x) => ({ id: x.materialId, label: `${x.materialName} (${x.pieces})` }))} />}
       <div className="-mx-5 overflow-x-auto border-y border-line">
-        <table className="tbl min-w-[520px]">
+        <table className="tbl tbl-fit min-w-[520px]">
           <thead>
             <tr>
               <th>{n.materialName}</th>
@@ -434,15 +434,15 @@ export function CalcSteps({ r }: { r: QuoteResult }) {
             <div key={g} className="mt-3">
               <p className="mb-1 text-[0.78rem] font-bold text-ink-2">{g}</p>
               <div className="overflow-x-auto">
-                <table className="tbl min-w-[520px]">
+                <table className="tbl tbl-cards min-w-[520px]">
                   <tbody>
                     {r.calcSteps
                       .filter((s) => s.group === g)
                       .map((s, i) => (
                         <tr key={i}>
-                          <td className="w-[34%] text-[0.8rem]">{s.label}</td>
-                          <td className="text-[0.74rem] text-ink-3">{s.formula}</td>
-                          <td className="num whitespace-nowrap text-right text-[0.82rem] font-semibold">
+                          <td className="w-[34%] text-[0.8rem]" data-c="title">{s.label}</td>
+                          <td className="text-[0.74rem] text-ink-3" data-c="full">{s.formula}</td>
+                          <td className="num whitespace-nowrap text-right text-[0.82rem] font-semibold" data-c="tag">
                             {num(s.value, s.unit === "원" ? 0 : 2)} {s.unit}
                           </td>
                         </tr>

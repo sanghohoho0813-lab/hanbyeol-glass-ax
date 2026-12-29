@@ -145,7 +145,7 @@ function OpsPanel({ isCeo, counts }: { isCeo: boolean; counts?: Record<string, n
           </li>
           <li className="flex justify-between gap-2 py-2">
             <span>매일 점검 작업 (견적 만료·증거 반영)</span>
-            <span>{ops.cronConfigured ? <Badge tone="ok">CRON_SECRET 설정됨</Badge> : <Badge tone="warn">미설정 — 수동 반영 필요</Badge>}</span>
+            <span>{ops.cronConfigured ? <Badge tone="ok">CRON_SECRET 설정됨</Badge> : <Badge tone="warn">미설정 · 수동 반영</Badge>}</span>
           </li>
           <li className="flex justify-between gap-2 py-2">
             <span>최초 설정 보호 코드</span>
@@ -225,7 +225,7 @@ function Audit() {
                       <span className="num text-ink-3">#{r.seq} {dt(r.at)}</span> · <b>{r.command}</b> · {r.entity_type} {r.case_no && <span className="num">{r.case_no}</span>}
                     </span>
                     <span className="text-ink-3">
-                      {r.actor_name ?? r.actor_role}
+                      {r.actor_name ?? (r.actor_role in ROLE_LABEL ? `${ROLE_LABEL[r.actor_role as Role]} · 자동` : "시스템 자동")}
                     </span>
                   </button>
                   {openSeq === r.seq && (

@@ -69,7 +69,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                       공급가 {won(qt.supply_amount)} + 부가세 {won(qt.vat)}
                     </p>
                   </div>
-                  <div className="text-right text-[0.84rem]">
+                  <div className="text-[0.84rem] @2xl/main:text-right">
                     <p className={shipPassed ? "font-bold text-bad" : undefined}>
                       출하 가능일 <b className={shipPassed ? "line-through decoration-1" : undefined}>{day(qt.ship_date)}</b>
                       {shipPassed && " (지남)"}
@@ -85,7 +85,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="tbl min-w-[480px]">
+                  <table className="tbl tbl-cards min-w-[480px]" data-cols="3">
                     <thead>
                       <tr>
                         <th>품목</th>
@@ -97,10 +97,10 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                     <tbody>
                       {d.quoteLines.map((l) => (
                         <tr key={l.line_no}>
-                          <td className="text-[0.84rem]">{l.description}</td>
-                          <td className="num text-right">{l.qty}</td>
-                          <td className="num text-right">{won(l.unit_price)}</td>
-                          <td className="num text-right font-semibold">{won(l.amount)}</td>
+                          <td className="text-[0.84rem]" data-c="sub">{l.description}</td>
+                          <td className="num text-right" data-label="수량">{l.qty}</td>
+                          <td className="num text-right" data-label="단가">{won(l.unit_price)}</td>
+                          <td className="num text-right font-semibold" data-label="금액">{won(l.amount)}</td>
                         </tr>
                       ))}
                     </tbody>

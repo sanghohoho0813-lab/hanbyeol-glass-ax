@@ -27,7 +27,15 @@ interface PD {
 }
 
 const SEG: Record<string, string> = { WINDOW: "창호업체", CONSTRUCTION: "건설사", INTERIOR: "인테리어", INSTALLER: "유리 시공", DISTRIBUTOR: "유통", ETC: "기타" };
-const FACTOR: Record<string, string> = { materialContingencyRate: "원판 예비율 (재료 예상 대비 실제)", breakageRate: "파손 예비율" };
+const FACTOR: Record<string, string> = { materialContingencyRate: "원판 예비율", breakageRate: "파손 예비율" };
+type Proposal = PD["proposals"][number];
+/** 제안의 근거를 문장으로 — 원판은 비율(1.04 = 4% 더), 파손은 손실률 그대로 */
+const why = (p: Proposal) => {
+  const m = p.factor === "materialContingencyRate" ? p.ratio_mean - 1 : p.ratio_mean;
+  return p.factor === "materialContingencyRate" ? `정산 ${p.sample_n}건에서 원판이 계획보다 평균 ${pct(Math.abs(m))} ${m >= 0 ? "더" : "덜"} 들었습니다` : `정산 ${p.sample_n}건에서 파손·재작업이 직접원가의 평균 ${pct(m)}였습니다`;
+};
+/** 주문마다 들쭉날쭉한 정도에 비해 차이가 작으면 (평균 오차 범위의 2배 안) 우연일 수 있다고 알린다 */
+const shaky = (p: Proposal) => p.sample_n > 0 && Math.abs(p.proposed_value - p.current_value) < (2 * p.ratio_sd) / Math.sqrt(p.sample_n);
 const signed = (v: number, f: (n: number) => string) => `${v > 0 ? "+" : ""}${f(v)}`;
 
 export default function ProfitPage() {
@@ -50,23 +58,68 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
     return { rev, estMargin: rev ? (rev - est) / rev : null, actMargin: rev ? (rev - act) / rev : null, mean: ratio === null ? null : ratio - 1 };
   }, [d.summary]);
   const bySeg = useMemo(() => d.segments.map((g) => ({ label: SEG[g.segment] ?? g.segment, value: Math.round((g.revenue ? (g.revenue - g.cost) / g.revenue : 0) * 1000) / 10, sub: man(g.revenue) })), [d.segments]);
-  const cls = d.orders[0]?.data_class;
+  const cls = d.accuracy.dataClass;
   return (
     <div className="space-y-5">
       {cls === "DEMO" && <Notice tone="warn" title="데모 데이터">아래 원가·마진은 가상 시나리오 결과입니다. 실제 한별강화의 원가가 아닙니다.</Notice>}
       <div className="grid grid-cols-2 gap-3 @4xl/main:grid-cols-4">
         <Stat label="원가 정산 완료 주문" value={d.summary.closed.toLocaleString()} sub={`진행 중 ${d.summary.open.toLocaleString()}건`} />
-        <Stat label="정산 주문 매출" value={man(s.rev)} />
-        <Stat label="예상 마진 → 실제 마진" value={`${pct(s.estMargin)} → ${pct(s.actMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
+        <Stat label="정산 주문 매출" value={man(s.rev)} sub="공급가 기준" />
+        <Stat label="실제 마진" value={pct(s.actMargin)} sub={`견적 때 예상 ${pct(s.estMargin)}`} tone={s.actMargin !== null && s.estMargin !== null && s.actMargin < s.estMargin ? "warn" : undefined} />
         <Stat label="실제−예상 원가 차이율 (평균)" value={s.mean === null ? "—" : `${s.mean > 0 ? "+" : ""}${pct(s.mean)}`} tone={s.mean !== null && s.mean > 0.05 ? "bad" : undefined} sub="+면 견적이 원가를 낮게 잡음" />
       </div>
+      <Accuracy a={d.accuracy} />
+      <Section
+          title="원가 설정 보정 제안"
+          sub="정산 5건 이상의 평균으로 계산합니다. 대표가 승인해야 다음 견적부터 적용됩니다."
+          right={
+            <CmdButton name="calibration.propose" args={{}} size="sm" icon={<RefreshCw size={14} />} done="보정 제안을 다시 계산했습니다.">
+              다시 계산
+            </CmdButton>
+          }
+        >
+          {d.proposals.length === 0 ? (
+            <p className="text-[0.84rem] text-ink-3">제안이 없습니다. 정산 표본이 5건보다 적거나, 지금 설정과 차이가 없습니다.</p>
+          ) : (
+            <ul className="grid gap-3 @3xl/main:grid-cols-2">
+              {d.proposals.slice(0, 6).map((p) => (
+                <li key={p.id} className="rounded-xl border border-line p-3.5 text-[0.82rem]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{FACTOR[p.factor] ?? p.factor}</span>
+                    <Badge tone={p.status === "APPLIED" ? "ok" : p.status === "DISMISSED" ? "neutral" : "warn"}>{p.status === "APPLIED" ? `적용 (v${p.applied_version})` : p.status === "DISMISSED" ? "보류·대체" : "승인 대기"}</Badge>
+                  </div>
+                  <p className="num mt-1.5 text-[1.05rem]">
+                    <span className="text-ink-3">{pct(p.current_value)} →</span> <b>{pct(p.proposed_value)}</b>
+                  </p>
+                  <p className="mt-1 text-ink-2">
+                    {why(p)} <span className="text-ink-3">(주문별 편차 ±{pct(p.ratio_sd)})</span>
+                  </p>
+                  {p.status === "PROPOSED" && shaky(p) && (
+                    <p className="mt-1 text-[0.78rem] font-semibold text-warn">주문별 편차에 비해 차이가 작아 우연일 수 있습니다. 정산이 더 쌓인 뒤 다시 계산하는 것도 방법입니다.</p>
+                  )}
+                  <p className="num mt-1 text-[0.72rem] text-ink-3">{dt(p.created_at)} 계산</p>
+                  {isCeo && p.status === "PROPOSED" && (
+                    <div className="mt-2 flex gap-2">
+                      <ReasonButton name="calibration.decide" args={{ proposalId: p.id, apply: true }} field="note" min={0} title="보정 적용" label="메모 (선택)" body="새 원가 설정 버전이 만들어지고 이후 견적부터 적용됩니다. 이미 승인된 견적 스냅샷은 바뀌지 않습니다." size="sm" variant="primary" ok="적용" done="보정을 적용했습니다." testid="calibration-apply">
+                        적용
+                      </ReasonButton>
+                      <ReasonButton name="calibration.decide" args={{ proposalId: p.id, apply: false }} field="note" min={0} title="보정 보류" label="메모 (선택)" size="sm" variant="ghost" ok="보류" done="보류했습니다.">
+                        보류
+                      </ReasonButton>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+      </Section>
       <Section primary title="주문별 원가 정산" sub="실제 = 소비된 원판 LOT 단가 · 실제 실적 수량 · 완료된 강화로 · 재작업 비용 · 기록된 운송비" tour="profit-closeout" testid="closeout-table" right={<ListSearch list={list} placeholder="사건번호·거래처" busy={busy} />}>
         {d.orders.length === 0 ? (
           <Empty title={list.q ? `‘${list.q}’에 맞는 주문이 없습니다.` : "주문이 없습니다."} />
         ) : (
           <>
           <div className="-mx-5 overflow-x-auto border-t border-line">
-            <table className="tbl min-w-[860px]">
+            <table className="tbl tbl-cards min-w-[860px]" data-cols="3">
               <thead>
                 <tr>
                   <th>사건</th>
@@ -86,24 +139,24 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
                   const am = o.actual_cost === null ? null : (o.supply_amount - o.actual_cost) / o.supply_amount;
                   return (
                     <tr key={o.id} className="hov-row">
-                      <td>
+                      <td data-c="title">
                         <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} />
                       </td>
-                      <td className="max-w-[180px] truncate font-semibold">{o.customer_name}</td>
-                      <td>
+                      <td className="max-w-[180px] truncate font-semibold" data-c="sub">{o.customer_name}</td>
+                      <td data-c="tag">
                         <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                       </td>
-                      <td className="num text-right">{won(o.supply_amount)}</td>
-                      <td className="num text-right">
+                      <td className="num text-right" data-label="공급가">{won(o.supply_amount)}</td>
+                      <td className="num text-right" data-label="예상 원가">
                         {won(o.est_cost)}
                         {o.basis === "MERGED" && <span className="block text-[0.66rem] text-ink-3">통합 생산 기준</span>}
                       </td>
-                      <td className="num text-right">{o.actual_cost === null ? <span className="text-ink-3">진행 중</span> : won(o.actual_cost)}</td>
-                      <td className={cx("num text-right font-semibold", diff !== null && diff > 0 ? "text-bad" : diff !== null && diff < 0 ? "text-ok" : "")}>{diff === null ? "—" : `${diff > 0 ? "+" : ""}${pct(diff / o.est_cost)}`}</td>
-                      <td className="num text-right">
+                      <td className="num text-right" data-label="실제 원가">{o.actual_cost === null ? <span className="text-ink-3">진행 중</span> : won(o.actual_cost)}</td>
+                      <td className={cx("num text-right font-semibold", diff !== null && diff > 0 ? "text-bad" : diff !== null && diff < 0 ? "text-ok" : "")} data-label="차이">{diff === null ? "—" : `${diff > 0 ? "+" : ""}${pct(diff / o.est_cost)}`}</td>
+                      <td className="num whitespace-nowrap text-right" data-c="wide" data-label="예상 → 실제 마진">
                         {pct(o.est_margin_rate)} → <b className={cx(am !== null && am < 0.08 && "text-bad")}>{pct(am)}</b>
                       </td>
-                      <td className="text-[0.74rem] text-warn">{o.missing ? `${o.missing}건` : ""}</td>
+                      <td className="text-[0.74rem] text-warn" data-label={o.missing ? "기록 부족" : undefined}>{o.missing ? `${o.missing}건` : ""}</td>
                     </tr>
                   );
                 })}
@@ -114,51 +167,10 @@ function Body({ d, isCeo, list, busy }: { d: PD; isCeo: boolean; list: ListArgs;
           </>
         )}
       </Section>
-      <Accuracy a={d.accuracy} />
-      <div className="grid gap-5 @4xl/main:grid-cols-2">
+      <div className="grid gap-5 @4xl/main:grid-cols-3">
         <Section title="업종별 마진" sub="정산 완료는 실제 원가, 진행 중은 예상 원가 기준">
           <HBars items={bySeg} unit="%" />
         </Section>
-        <Section
-          title="원가 설정 보정 제안"
-          sub="정산 5건 이상이면 실제 ÷ 예상(이미 적용된 보정은 빼고) 평균으로 제안합니다 · 대표가 승인하면 새 버전"
-          right={
-            <CmdButton name="calibration.propose" args={{}} size="sm" icon={<RefreshCw size={14} />} done="보정 제안을 다시 계산했습니다.">
-              다시 계산
-            </CmdButton>
-          }
-        >
-          {d.proposals.length === 0 ? (
-            <p className="text-[0.84rem] text-ink-3">제안이 없습니다. 정산 표본이 5건보다 적거나, 지금 설정과 차이가 없습니다.</p>
-          ) : (
-            <ul className="space-y-2">
-              {d.proposals.slice(0, 6).map((p) => (
-                <li key={p.id} className="rounded-xl border border-line p-3 text-[0.82rem]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{FACTOR[p.factor] ?? p.factor}</span>
-                    <Badge tone={p.status === "APPLIED" ? "ok" : p.status === "DISMISSED" ? "neutral" : "warn"}>{p.status === "APPLIED" ? `적용 (v${p.applied_version})` : p.status === "DISMISSED" ? "보류·대체" : "승인 대기"}</Badge>
-                  </div>
-                  <p className="num mt-1">
-                    {p.current_value} → <b>{p.proposed_value}</b> · 표본 {p.sample_n}건 · 평균 비율 {p.ratio_mean.toFixed(3)} (표준편차 {p.ratio_sd.toFixed(3)})
-                  </p>
-                  <p className="text-[0.72rem] text-ink-3">{dt(p.created_at)}</p>
-                  {isCeo && p.status === "PROPOSED" && (
-                    <div className="mt-2 flex gap-2">
-                      <ReasonButton name="calibration.decide" args={{ proposalId: p.id, apply: true }} field="note" min={0} title="보정 적용" label="메모 (선택)" body="새 원가 설정 버전이 만들어지고 이후 견적부터 적용됩니다. 이미 승인된 견적 스냅샷은 바뀌지 않습니다." size="sm" variant="primary" ok="적용" done="보정을 적용했습니다." testid="calibration-apply">
-                        적용
-                      </ReasonButton>
-                      <ReasonButton name="calibration.decide" args={{ proposalId: p.id, apply: false }} field="note" min={0} title="보정 보류" label="메모 (선택)" size="sm" variant="ghost" ok="보류" done="보류했습니다.">
-                        보류
-                      </ReasonButton>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      </div>
-      <div className="grid gap-5 @4xl/main:grid-cols-2">
         <Section title="원가 설정 버전" right={<Link href="/ax/settings?tab=cost" className="text-[0.8rem] font-semibold text-tink hover:underline">설정</Link>}>
           <Versions rows={d.costVersions.map((v) => ({ no: v.version_no, active: v.active, tag: costSourceLabel({ source: v.source, baseSource: v.base_source }), note: v.note, at: v.created_at }))} />
         </Section>

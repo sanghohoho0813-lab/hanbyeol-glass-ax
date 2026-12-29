@@ -398,7 +398,7 @@ function CloseoutCard({ c, orderId }: { c: NonNullable<Detail["closeout"]>; orde
       right={<CmdButton name="closeout.recompute" args={{ orderId }} size="sm" done="원가 정산을 다시 계산했습니다.">다시 계산</CmdButton>}
     >
       <div className="-mx-5 overflow-x-auto border-y border-line">
-        <table className="tbl min-w-[460px]">
+        <table className="tbl tbl-fit min-w-[460px]">
           <thead>
             <tr>
               <th>항목</th>

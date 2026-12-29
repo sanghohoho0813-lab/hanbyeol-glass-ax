@@ -27,6 +27,13 @@ export interface VizStock {
 
 const PALETTE = ["#4f7fd9", "#d98b4f", "#3f9e7a", "#9a6fd1", "#c9566a", "#3d9fb5", "#b49a3a", "#6b7a8f", "#d46fa6", "#5aa04b"];
 
+/** 조각 기호 A, B, … Z, AA — 배치도와 표를 눈으로 맞추는 용도 */
+export function markOf(i: number): string {
+  let s = "";
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
 export function useRefColors(stocks: VizStock[]) {
   return useMemo(() => {
     const m = new Map<string, string>();
@@ -94,9 +101,11 @@ export function SheetSvg({ s, colors, width = 260, label, marks, plain }: { s: V
   );
 }
 
-export function NestingView({ stocks, max = 8, width = 230, legend = true, testid }: { stocks: VizStock[]; max?: number; width?: number; legend?: boolean; testid?: string }) {
+/** names: 조각 묶음 번호(내부 ID) → 사람이 읽는 이름. 있으면 A·B 기호를 그림과 범례에 함께 쓴다 (작업지시서와 같은 기호) */
+export function NestingView({ stocks, max = 8, width = 230, legend = true, names, testid }: { stocks: VizStock[]; max?: number; width?: number; legend?: boolean; names?: Map<string, string>; testid?: string }) {
   const [all, setAll] = useState(false);
   const colors = useRefColors(stocks);
+  const marks = useMemo(() => (names ? new Map([...names.keys()].map((ref, i) => [ref, markOf(i)])) : undefined), [names]);
   const shown = all ? stocks : stocks.slice(0, max);
   return (
     <div data-testid={testid}>
@@ -104,7 +113,7 @@ export function NestingView({ stocks, max = 8, width = 230, legend = true, testi
         <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-[0.7rem] text-ink-2">
           {[...colors.entries()].slice(0, 12).map(([ref, c]) => (
             <span key={ref} className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} aria-hidden /> {ref}
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} aria-hidden /> {marks?.get(ref) && <b>{marks.get(ref)}</b>} {names?.get(ref) ?? ref}
             </span>
           ))}
           <span className="inline-flex items-center gap-1">
@@ -117,7 +126,7 @@ export function NestingView({ stocks, max = 8, width = 230, legend = true, testi
       )}
       <div className="flex flex-wrap gap-3">
         {shown.map((s, i) => (
-          <SheetSvg key={`${s.stockId}-${i}`} s={s} colors={colors} width={width} label={`${i + 1}. ${s.kind === "REMNANT" ? "잔재" : "원판"}`} />
+          <SheetSvg key={`${s.stockId}-${i}`} s={s} colors={colors} width={width} marks={marks} label={`${i + 1}. ${s.kind === "REMNANT" ? "잔재" : "원판"}`} />
         ))}
       </div>
       {stocks.length > max && (

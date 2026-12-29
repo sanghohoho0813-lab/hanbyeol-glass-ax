@@ -5,6 +5,7 @@
  *   → 영업·생산·거래처에게 원가·마진이 화면에서 오지 않는 것과 똑같이 AI 결과에도 들어갈 수 없다.
  * 기록: 실행할 때마다 ai_action_log에 (누가·무엇을·결과 유무) 한 줄 — 내용(결과 본문)은 남기지 않는다.
  */
+import { VERDICT_NAME } from "@/lib/shared/verdict";
 import { AppError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { AI_ACTIONS, AI_ENGINE_VERSION, AI_MODE_LABEL, PRODUCT_USES, type AiActionId, type AiResult, type ProductUse } from "@/lib/shared/aiRegistry";
@@ -20,7 +21,6 @@ import { rfqDetail } from "./sales";
 
 const DEFECT_TYPE: Record<string, string> = { BREAKAGE: "파손", SCRATCH: "스크래치", DISTORTION: "왜곡(평활도)", DIMENSION: "치수", EDGE: "가장자리", HOLE: "타공", BUBBLE: "기포", DELAMINATION: "접합 박리", COATING: "코팅", OTHER: "기타" };
 const DEFECT_CAUSE: Record<string, string> = { MATERIAL: "원판", CUTTING: "재단", PROCESSING: "가공", TEMPERING: "강화", LAMINATING: "접합", HANDLING: "취급·운반", ORDER_INFO: "주문 정보", UNKNOWN: "미확인" };
-const VERDICT_LABEL: Record<string, string> = { RECOMMEND: "수주 권장", CONDITIONAL: "조건부 수주", REVIEW: "검토 필요", BLOCKED: "제조 불가" };
 const won = (n: number | null | undefined) => (n == null ? "—" : `${Math.round(n).toLocaleString("ko-KR")}원`);
 const COMMON_LIMITS = ["학습된 AI 모델이 아니라 이 시스템의 규칙·집계 결과입니다.", "입력된 기록만큼만 반영합니다 (기록 안 된 현장 상황은 모릅니다)."];
 
@@ -108,7 +108,7 @@ async function quoteAnalysis(qx: Qx, rfqId: string): Promise<AiResult> {
   return {
     ...base(id, qx),
     status: "OK",
-    top: { title: topTitle, reason: `판정 ${VERDICT_LABEL[v] ?? v}${r.cost.basis === "MERGED" ? " · 기존 주문과 통합 생산 기준" : ""}${adjusted ? ` · 견적 ${latest!.revision}차에서 금액 조정됨` : ""}` },
+    top: { title: topTitle, reason: `판정 ${VERDICT_NAME[v] ?? v}${r.cost.basis === "MERGED" ? " · 기존 주문과 통합 생산 기준" : ""}${adjusted ? ` · 견적 ${latest!.revision}차에서 금액 조정됨` : ""}` },
     reasons: [...reasons, ...alt],
     risks,
     missing: rfq.requested_date ? [] : ["거래처 희망 출하일이 비어 있습니다 — 납기 비교 불가"],

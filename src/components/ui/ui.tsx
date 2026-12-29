@@ -89,7 +89,7 @@ export function PageHead({ title, sub, right, kicker }: { title: ReactNode; sub?
         <h1 className="page-h1 text-[1.45rem] font-extrabold leading-tight tracking-tight text-ink sm:text-[1.6rem] md:text-[1.75rem]" data-same={typeof title === "string" && !kicker ? "" : undefined}>
           {title}
         </h1>
-        {sub && <p className="mt-1 max-w-3xl text-[0.9rem] text-ink-3">{sub}</p>}
+        {sub && <p className="mt-1 max-w-3xl break-keep text-[0.82rem] text-ink-3 @2xl/main:text-[0.9rem]">{sub}</p>}
       </div>
       {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
     </header>
@@ -103,12 +103,12 @@ export function Stat({ label, value, sub, tone, onClick, href, icon, testid }: {
         <span className="text-[0.8rem] font-semibold text-ink-3">{label}</span>
         {icon}
       </div>
-      <div className={cx("num mt-1.5 text-[1.75rem] font-extrabold leading-none tracking-tight", tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-ink")}>{value}</div>
+      <div className={cx("num mt-1.5 break-keep text-[clamp(1.25rem,17cqi,1.75rem)] font-extrabold leading-none tracking-tight", tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-ink")}>{value}</div>
       {sub && <div className="mt-1.5 text-[0.76rem] text-ink-3">{sub}</div>}
     </>
   );
   // 버튼은 내용을 가운데로 모으므로 위에서부터 채운다 (옆 카드와 숫자 줄이 맞게)
-  const cls = "flex flex-col items-stretch justify-start rounded-[var(--radius-card)] border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)]";
+  const cls = "@container flex min-w-0 flex-col items-stretch justify-start rounded-[var(--radius-card)] border border-line bg-surface p-4 text-left shadow-[var(--shadow-card)]";
   if (href)
     return (
       <Link href={href} className={cx(cls, "hov hov-lift press")} data-testid={testid}>
@@ -258,7 +258,7 @@ export function Tabs<T extends string>({ value, onChange, items, className }: { 
 
 export function KV({ items, cols = 2 }: { items: [ReactNode, ReactNode][]; cols?: 1 | 2 | 3 | 4 }) {
   return (
-    <dl className={cx("grid gap-x-6 gap-y-3", cols === 1 ? "grid-cols-1" : cols === 2 ? "grid-cols-1 sm:grid-cols-2" : cols === 3 ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-2 lg:grid-cols-4")}>
+    <dl className={cx("grid gap-x-6 gap-y-3", cols === 1 ? "grid-cols-1" : cols === 2 ? "grid-cols-2" : cols === 3 ? "grid-cols-2 lg:grid-cols-3" : "grid-cols-2 lg:grid-cols-4")}>
       {items.map(([k, v], i) => (
         <div key={i} className="min-w-0">
           <dt className="text-[0.75rem] font-semibold text-ink-3">{k}</dt>

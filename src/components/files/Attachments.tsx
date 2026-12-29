@@ -77,8 +77,8 @@ function Upload({ targets, role, onDone, portal }: { targets: { value: string; l
     <div className="mt-3 rounded-xl border border-dashed border-line-strong p-3">
       <div className="flex flex-wrap items-end gap-2">
         {targets.length > 1 && (
-          <label className="text-[0.78rem] font-semibold text-ink-2">
-            대상
+          <label className="block text-[0.78rem] font-semibold text-ink-2">
+            <span className="block">대상</span>
             <Select className="mt-1 w-auto min-w-[9rem]" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="첨부 대상">
               {targets.map((t) => (
                 <option key={t.value} value={t.value}>
@@ -89,8 +89,8 @@ function Upload({ targets, role, onDone, portal }: { targets: { value: string; l
           </label>
         )}
         {!portal && (
-          <label className="text-[0.78rem] font-semibold text-ink-2">
-            공개 범위
+          <label className="block text-[0.78rem] font-semibold text-ink-2">
+            <span className="block">공개 범위</span>
             <Select className="mt-1 w-auto" value={vis} onChange={(e) => setVis(e.target.value as Vis)} aria-label="공개 범위" data-testid="att-visibility">
               <option value="INTERNAL">내부 전용</option>
               <option value="CUSTOMER">거래처 공유</option>

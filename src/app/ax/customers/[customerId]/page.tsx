@@ -116,11 +116,11 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                             <CaseNo v={r.case_no} href={`/ax/quotes/${r.id}`} /> {r.site_name || "—"} <span className="text-ink-3">· {ago(r.created_at)}</span>
                           </span>
                           {/* 휴대폰: 상태 배지가 많은 줄은 접힌다 (한 줄 고정이라 화면이 옆으로 밀리던 결함) */}
-                          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5 @2xl/main:w-auto">
                             {r.verdict && <SB map={VERDICT} v={r.verdict} />}
                             {r.quote_status && <SB map={QUOTE_STATUS} v={r.quote_status} />}
                             <SB map={RFQ_STATUS} v={r.status} />
-                            <span className="num min-w-24 text-right font-semibold">{won(r.supply_amount)}</span>
+                            <span className="num ml-auto min-w-24 text-right font-semibold">{won(r.supply_amount)}</span>
                           </span>
                         </li>
                       ))}
@@ -134,11 +134,11 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                           <span>
                             <CaseNo v={o.case_no} href={`/ax/orders/${o.id}`} /> <span className="text-ink-3">발주 {day(o.confirmed_at)} · 약속 {day(o.promised_date)}</span>
                           </span>
-                          <span className="flex items-center gap-2">
+                          <span className="flex w-full min-w-0 flex-wrap items-center gap-2 @2xl/main:w-auto">
                             <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
-                            <span className="num">{won(o.supply_amount)}</span>
+                            <span className="num ml-auto font-semibold">{won(o.supply_amount)}</span>
                             {d.canCost ? (
-                              <span className={cx("num w-28 text-right text-[0.78rem]", o.actual_cost != null && o.supply_amount > 0 && (o.supply_amount - o.actual_cost) / o.supply_amount < 0.08 ? "text-bad" : "text-ink-3")}>
+                              <span className={cx("num text-right text-[0.78rem] @2xl/main:w-28", o.actual_cost != null && o.supply_amount > 0 && (o.supply_amount - o.actual_cost) / o.supply_amount < 0.08 ? "text-bad" : "text-ink-3")}>
                                 마진 {o.actual_cost == null ? `예상 ${pct(o.est_margin_rate ?? null)}` : pct((o.supply_amount - o.actual_cost) / o.supply_amount)}
                               </span>
                             ) : (
@@ -161,7 +161,7 @@ export default function CustomerPage({ params }: { params: Promise<{ customerId:
                             <span className="num">
                               {i.invoice_no} · 발행 {day(i.issued_on)} · 기한 {day(i.due_on)}
                             </span>
-                            <span className="flex items-center gap-2">
+                            <span className="flex w-full items-center justify-between gap-2 @2xl/main:w-auto">
                               <span className="num">
                                 {won(i.total)} {i.outstanding > 0 && <b className="text-warn">미수 {won(i.outstanding)}</b>}
                               </span>

@@ -34,9 +34,9 @@ export function InquiryList({ initialOpen }: { initialOpen?: string | null }) {
             <ul className="mt-2 divide-y divide-line">
               {rows.map((r) => (
                 <li key={r.id}>
-                  <button type="button" onClick={() => setOpen(r.id)} className="hov hov-row flex w-full items-center justify-between gap-3 px-5 py-3 text-left" data-testid="inquiry-row">
-                    <span className="min-w-0">
-                      <span className="block truncate text-[0.9rem] font-semibold">{r.subject}</span>
+                  <button type="button" onClick={() => setOpen(r.id)} className="hov hov-row flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-5 py-3 text-left" data-testid="inquiry-row">
+                    <span className="min-w-0 flex-[1_1_15rem]">
+                      <span className="block @2xl/main:truncate text-[0.9rem] font-semibold">{r.subject}</span>
                       <span className="block text-[0.74rem] text-ink-3">
                         {r.customer_name} {r.case_no && `· ${r.case_no}`} · {dt(r.updated_at)} · 담당 {r.assignee_name ?? "미지정"}
                       </span>
