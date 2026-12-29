@@ -368,7 +368,7 @@ function PreviewButton({ compact }: { compact?: boolean }) {
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="어느 거래처의 화면을 볼까요?">
         <p className="mb-3 text-[0.82rem] text-ink-3">선택한 거래처 계정과 같은 서버 권한으로 포털을 엽니다. 원가·마진·다른 거래처 정보는 서버에서 제외되어 화면에 도착하지 않으며, 저장은 할 수 없습니다(읽기 전용).</p>
-        <Input placeholder="거래처 이름 검색" value={q} onChange={(e) => setQ(e.target.value)} aria-label="거래처 검색" />
+        <Input type="search" placeholder="거래처 이름 검색" value={q} onChange={(e) => setQ(e.target.value)} aria-label="거래처 검색" />
         <div className="mt-3 max-h-[50dvh] space-y-1 overflow-y-auto">
           {opts.loading && <LoadingBlock rows={3} />}
           {list.map((c) => (

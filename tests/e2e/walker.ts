@@ -101,10 +101,20 @@ async function checkDialog(page: Page, where: string, problems: string[], fit: b
     for (const x of await squeezed(page, '[role="dialog"]')) problems.push(`${where}: 대화상자 안 글자가 눌림 — ${x}`);
     for (const x of await cutInputs(page, '[role="dialog"]')) problems.push(`${where}: 대화상자 입력값이 잘림 — ${x}`);
   }
-  const lost = await typeTwo(page, dlg.last().locator(FIELDS).first());
+  const field = dlg.last().locator(FIELDS).first();
+  const has = (await field.count()) > 0;
+  const read = () => field.evaluate((e) => [(e as HTMLInputElement).value, (e as HTMLInputElement).type] as const).catch(() => ["", "gone"] as const);
+  const [v0] = has ? await read() : [""];
+  const lost = await typeTwo(page, field);
   if (lost) problems.push(`${where}: 대화상자 ${lost}`);
+  const [v1, kind] = has ? await read() : ["", "gone"];
   await page.keyboard.press("Escape");
   await page.waitForTimeout(80);
+  // 적던 내용이 있으면 먼저 묻고, 없으면 바로 닫힌다
+  const ask = page.getByTestId("overlay-ask-close");
+  if (await ask.count()) await ask.click({ timeout: 2000 });
+  else if (has && v1 !== v0 && kind !== "search" && kind !== "gone") problems.push(`${where}: 적던 내용('${v1}')이 있는데 묻지 않고 닫힘`);
+  await page.waitForTimeout(40);
   if (await dlg.count()) {
     const close = dlg.last().getByRole("button", { name: /닫기|취소|아니오/ }).first();
     if (await close.count()) await close.click({ timeout: 2000 }).catch(() => undefined);

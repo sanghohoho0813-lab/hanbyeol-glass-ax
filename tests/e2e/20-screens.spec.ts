@@ -209,3 +209,59 @@ test("현장 입력 창: 자판으로 두 자리 수량을 끝까지 칠 수 있
     await ctx.close();
   }
 });
+
+test("입력 창: 적던 내용이 있으면 바깥 누르기·Esc·닫기로 바로 닫히지 않고 먼저 묻는다 · 적은 것이 없으면 바로 닫힌다 (PC·휴대폰)", async ({ browser }) => {
+  for (const view of [{ viewport: { width: 1280, height: 900 } }, { ...devices["iPhone 13"] }]) {
+    const ctx = await browser.newContext(view);
+    await prefs(ctx);
+    const page = await ctx.newPage();
+    await loginAs(page, "office");
+    await page.goto("/ax/customers");
+    const openBtn = page.getByRole("button", { name: "거래처 등록" }).first();
+    const box = page.getByRole("dialog");
+    const ask = page.getByTestId("overlay-ask");
+    const outside = () => page.getByTestId("modal-backdrop").click({ position: { x: 5, y: 5 } });
+
+    // 아무것도 안 적었으면 바로 닫힌다
+    await openBtn.click();
+    await expect(box).toBeVisible();
+    await outside();
+    await expect(box).toHaveCount(0);
+
+    await openBtn.click();
+    const name = box.locator("input").first();
+    await name.click();
+    await page.keyboard.type("적던 거래처", { delay: 20 });
+    await outside();
+    await expect(ask).toContainText("닫으면 사라집니다");
+    await noHorizontalOverflow(page);
+    expect((await page.getByTestId("overlay-ask-keep").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.getByTestId("overlay-ask-keep").click();
+    await expect(ask).toHaveCount(0);
+    await expect(name).toHaveValue("적던 거래처");
+    await expect(name).toBeFocused(); // 적던 자리로 돌아간다
+
+    // Esc: 묻는다 → 다시 Esc: 계속 적기 · 한글 조합 중의 Esc는 창과 상관없다
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })));
+    await expect(ask).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(ask).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+    await expect(box).toBeVisible();
+
+    // 닫기(X) → 묻고 → 지우고 닫기
+    await page.getByTestId("overlay-close").click();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(box).toHaveCount(0);
+
+    // 적었다가 원래대로 지웠으면 묻지 않는다
+    await openBtn.click();
+    await box.locator("input").first().click();
+    await page.keyboard.type("가");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    await ctx.close();
+  }
+});

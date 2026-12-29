@@ -10,7 +10,7 @@ import { Button, ErrorBox, Field, Input, Notice, Select } from "@/components/ui/
 function TempShown({ pw, who, onClose }: { pw: string; who: string; onClose: () => void }) {
   const toast = useToast();
   return (
-    <Modal open onClose={onClose} title="임시 비밀번호 (한 번만 표시)" footer={<Button onClick={onClose}>확인했습니다</Button>}>
+    <Modal open sticky onClose={onClose} title="임시 비밀번호 (한 번만 표시)" footer={<Button onClick={onClose}>확인했습니다</Button>}>
       <div className="space-y-3">
         <p className="text-[0.86rem] text-ink-2">{who}에게 안전한 방법(전화·대면)으로 전달하세요. 첫 로그인 때 본인 비밀번호로 바꿔야 합니다. 이 창을 닫으면 다시 볼 수 없습니다.</p>
         <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-4 py-3">

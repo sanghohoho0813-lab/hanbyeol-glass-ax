@@ -81,6 +81,10 @@ test("빈 운영 DB 최초 설정 → 운영 데이터로 첫 견적", async ({ 
   await page.getByTestId("member-create-ok").click();
   await expect(page.getByTestId("temp-password")).toBeVisible();
   officeTempPw = (await page.getByTestId("temp-password").innerText()).trim();
+  // 한 번만 보여 주는 창: 바깥을 누르거나 Esc를 눌러도 닫히지 않는다
+  await page.keyboard.press("Escape");
+  await page.getByTestId("modal-backdrop").click({ position: { x: 5, y: 5 } });
+  await expect(page.getByTestId("temp-password")).toBeVisible();
 
   // 운영 첫 견적: 직원 대리 입력 → 자동 계산 → 증거 분류 LIVE
   const r = await cmd("rfq.submit", { customerId, channel: "PHONE", clientKey: `live-first-${Date.now()}`, lines: [{ kind: "TEMPERED", plies: [{ materialId: "CL8", process: "TEMPER" }], widthMm: 900, heightMm: 1800, qty: 3, edge: "FLAT_POLISH" }] });
