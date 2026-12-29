@@ -2,7 +2,7 @@
 /** 주문 진행 — 줄별 수량(재단·강화·접합·검사·출하) · 공정 일정 · 실적/검사(정정) · 재작업 · 출하·청구 · 예상 vs 실제 원가 · 사건 이력 */
 import Link from "next/link";
 import { use } from "react";
-import { Ban, Pause, Play, RotateCcw, Zap } from "lucide-react";
+import { Ban, Pause, Play, Printer, RotateCcw, Zap } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { Attachments } from "@/components/files/Attachments";
@@ -303,7 +303,12 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                             {s.shipment_no} · {s.lines.reduce((t, l) => t + l.qty, 0)}장 · {day(s.planned_date)}
                             {d.canPrice && s.delivery_cost !== undefined && <span className="text-ink-3"> · 운송비 {s.delivery_cost === null ? "미기록" : won(s.delivery_cost)}</span>}
                           </span>
-                          <SB map={SHIP_STATUS} v={s.status} />
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <SB map={SHIP_STATUS} v={s.status} />
+                            <LinkButton href={`/ax/finance/shipments/${s.id}/print`} size="sm" variant="ghost" icon={<Printer size={14} />} testid="shipment-print" label={`${s.shipment_no} ${d.canPrice ? "거래명세서" : "출고증"} 보기`}>
+                              {d.canPrice ? "명세서" : "출고증"}
+                            </LinkButton>
+                          </span>
                         </li>
                       ))}
                     </ul>

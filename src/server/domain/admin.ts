@@ -1,6 +1,7 @@
 /** 관리: 사용자·거래처 포털 계정 · 회사 설정 · 제조조건/원가 설정 버전 · 원판 규격 · KPI 기준값 */
 import { randomBytes } from "node:crypto";
 import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG } from "@/lib/engine/config";
+import { missingCompanyInfo, pickCompanyInfo } from "@/lib/shared/companyInfo";
 import { AppError, stateError } from "@/lib/shared/errors";
 import { v } from "@/lib/shared/v";
 import { hashPassword, normalizeEmail } from "../auth";
@@ -83,6 +84,35 @@ export const updateSettings = command({
   await cx.audit("company", cx.actor.companyId, { name: c.name, settings: c.settings }, { name: a.companyName ?? c.name, settings: next });
   await cx.emit({ type: "SETTINGS_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: next });
   return { settings: next };
+});
+
+/** 출력 문서(견적서·거래명세서)에 찍히는 회사 정보 — 대표가 직접 입력 (시스템이 값을 만들지 않는다) */
+export const updateCompanyInfo = command({
+  name: "company.info",
+  roles: ["ceo"],
+  args: v.obj({
+    bizNo: v.dflt(v.str({ max: 20, label: "사업자등록번호" }), ""),
+    ceoName: v.dflt(v.str({ max: 40, label: "대표자명" }), ""),
+    address: v.dflt(v.str({ max: 160, label: "사업장 주소" }), ""),
+    phone: v.dflt(v.str({ max: 30, label: "대표 전화" }), ""),
+    fax: v.dflt(v.str({ max: 30, label: "팩스" }), ""),
+    email: v.dflt(v.str({ max: 120, label: "대표 이메일" }), ""),
+    bizType: v.dflt(v.str({ max: 60, label: "업태" }), ""),
+    bizItem: v.dflt(v.str({ max: 60, label: "종목" }), ""),
+    bankAccount: v.dflt(v.str({ max: 100, label: "입금 계좌" }), ""),
+  }),
+}).run(async (cx, a) => {
+  const { bizNo, ...rest } = a;
+  const digits = bizNo.replace(/\D/g, "");
+  if (bizNo.trim() && digits.length !== 10) throw new AppError("VALIDATION", "사업자등록번호는 숫자 10자리입니다.", { fieldErrors: { bizNo: "숫자 10자리로 입력하세요 (예: 000-00-00000)" } });
+  const c = await one<{ biz_no: string; info: Record<string, unknown> }>(cx.tx, `select biz_no, info from companies where id = $1 for update`, [cx.actor.companyId]);
+  // 이 명령이 다루는 항목만 바꾸고 info의 다른 값은 그대로 둔다
+  const info = { ...c.info, ...pickCompanyInfo(rest) };
+  const no = digits ? `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}` : "";
+  await cx.tx.query(`update companies set biz_no = $2, info = $3, updated_at = now() where id = $1`, [cx.actor.companyId, no, JSON.stringify(info)]);
+  await cx.audit("company", cx.actor.companyId, { bizNo: c.biz_no, info: c.info }, { bizNo: no, info });
+  await cx.emit({ type: "SETTINGS_UPDATED", entityType: "company", entityId: cx.actor.companyId, payload: { companyInfo: true } });
+  return { missing: missingCompanyInfo(no, pickCompanyInfo(info)) };
 });
 
 /** 제조조건 새 버전 (대표 승인) — 공장 확인 여부(HYPOTHESIS/CONFIRMED)를 함께 기록 */

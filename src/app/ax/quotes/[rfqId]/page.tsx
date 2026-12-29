@@ -2,7 +2,7 @@
 /** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
 import Link from "next/link";
 import { use, useMemo, useState } from "react";
-import { ArrowRight, Calculator, FileDown, PencilLine, Send, ShieldX } from "lucide-react";
+import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
@@ -78,6 +78,11 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                 biz && (
                   <>
                     <AiButton actionId="QUOTE_DECISION_ANALYSIS" targetId={d.rfq.id} />
+                    {latest && (latest.supply_amount ?? 0) > 0 && (
+                      <LinkButton href={`/ax/quotes/${d.rfq.id}/print/${latest.id}`} icon={<Printer size={16} />} testid="quote-print">
+                        견적서
+                      </LinkButton>
+                    )}
                     <Actions d={d} />
                   </>
                 )
@@ -194,6 +199,11 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                             {x.approved_by_name ? `승인 ${x.approved_by_name}` : `작성 ${x.created_by_name ?? "자동 접수"}`}
                             {x.sent_at && ` · 발송 ${dt(x.sent_at)}`}
                           </p>
+                          {(x.supply_amount ?? 0) > 0 && (
+                            <LinkButton href={`/ax/quotes/${d.rfq.id}/print/${x.id}`} size="sm" variant="ghost" className="mt-1 -ml-2" icon={<Printer size={14} />} label={`${x.revision}차 견적서 보기`}>
+                              견적서 보기
+                            </LinkButton>
+                          )}
                           {x.decision_note && <p className="mt-1 text-[0.76rem] text-ink-2">거래처: {x.decision_note}</p>}
                         </li>
                       ))}

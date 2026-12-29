@@ -1,5 +1,5 @@
 /** 실증·KPI·AX Coach 조회 */
-import { KPI_CONTRACTS, deltaGate, deltaOf, median, type KpiKey, type KpiValue } from "@/lib/engine/kpi";
+import { goodGlassM2, KPI_CONTRACTS, deltaGate, deltaOf, median, type KpiKey, type KpiValue } from "@/lib/engine/kpi";
 import { addDays } from "@/lib/engine/calendar";
 import { areaM2 } from "@/lib/engine/types";
 import { v } from "@/lib/shared/v";
@@ -74,12 +74,18 @@ async function computeKpisInner(tx: Tx, from: string, to: string): Promise<KpiVa
       }
       const cost = Number((await tx.query<{ c: number }>(`select coalesce(sum(-m.d_on_hand * coalesce(l.unit_cost, s.unit_cost)),0)::float as c from inventory_moves m left join sheet_lots l on l.id = m.lot_id join sheet_skus s on s.id = m.sku_id where m.ref_id = $1 and m.kind = 'CONSUME'`, [p.id]))[0].c);
       const items = await tx.query<{ order_line_id: string; pieces: number; passed_qty: number; qty: number; spec: { widthMm: number; heightMm: number; plies: { materialId: string }[] } }>(`select i.order_line_id, i.pieces, ol.passed_qty, ol.qty, ol.spec from cut_plan_items i join order_lines ol on ol.id = i.order_line_id where i.cut_plan_id = $1`, [p.id]);
-      // 이 계획의 조각 중 합격분 = 조각 수 × (합격 제품의 이 재질 판 수 ÷ 이 줄·재질을 자른 모든 계획의 조각 수)
-      const area = items.reduce((s, it) => {
-        const pliesM = it.spec.plies.filter((x) => x.materialId === p.material_id).length || 1;
-        const total = totals.get(`${it.order_line_id}|${p.material_id}`) ?? it.pieces;
-        return s + it.pieces * Math.min(1, (it.passed_qty * pliesM) / Math.max(1, total)) * areaM2(it.spec.widthMm, it.spec.heightMm);
-      }, 0);
+      const area = items.reduce(
+        (s, it) =>
+          s +
+          goodGlassM2({
+            units: it.pieces,
+            totalUnits: totals.get(`${it.order_line_id}|${p.material_id}`) ?? it.pieces,
+            passed: it.passed_qty,
+            plies: it.spec.plies.filter((x) => x.materialId === p.material_id).length,
+            unitM2: areaM2(it.spec.widthMm, it.spec.heightMm),
+          }),
+        0,
+      );
       if (area <= 0) {
         excluded["검사 미기록"] = (excluded["검사 미기록"] ?? 0) + 1;
         continue;

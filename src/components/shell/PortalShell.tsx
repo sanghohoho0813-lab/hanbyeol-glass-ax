@@ -16,7 +16,9 @@ import { Drawer } from "@/components/ui/overlay";
 import { Badge, LinkButton, LoadingBlock, Notice, cx } from "@/components/ui/ui";
 import { ViewToggle } from "@/components/view";
 import { PortalCrumb, portalPlace } from "./crumb";
-import { Brand, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, useHeadHeightVar } from "./parts";
+import { NotifyBell } from "./NotifyCenter";
+import { GlobalSearch } from "./SearchPalette";
+import { Brand, BrandMark, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, useHeadHeightVar } from "./parts";
 
 interface PortalCtx {
   preview: string | null;
@@ -34,6 +36,8 @@ const NAV = [
   { href: "/portal/account", label: "내 정보", icon: UserRound },
 ];
 
+const SEARCH_PAGES = NAV.map((n) => ({ ...n, words: { "/portal/request": "새 견적 주문 발주", "/portal/history": "주문 내역 출하 청구서 입금 진행", "/portal/inquiries": "상담 질문", "/portal/account": "계정 비밀번호 연락처" }[n.href] }));
+
 export function PortalShell({ children }: { children: ReactNode }) {
   return (
     <Suspense>
@@ -50,7 +54,9 @@ function Inner({ children }: { children: ReactNode }) {
   const as = sp.get("as");
   const internal = !!me && me.role !== "customer";
   const preview = internal && as && /^cus_[A-Za-z0-9_\-]{6,40}$/.test(as) ? as : null;
-  const [armed, setArmed] = useState(false);
+  // 조회가 어느 거래처로 나갈지 정해진 뒤에만 화면을 그린다 (undefined = 아직)
+  const [armedFor, setArmedFor] = useState<string | null | undefined>(undefined);
+  const armed = armedFor === preview;
   const [drawer, setDrawer] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const head = useRef<HTMLElement>(null);
@@ -61,7 +67,7 @@ function Inner({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setPreviewCustomer(preview);
-    setArmed(true);
+    setArmedFor(preview);
     return () => setPreviewCustomer(null);
   }, [preview]);
   // 데모: 로그인 화면 없이 바로 거래처 데모 계정(마지막에 고른 거래처, 없으면 첫 거래처)으로 들어간다 · 운영은 로그인 화면
@@ -74,7 +80,7 @@ function Inner({ children }: { children: ReactNode }) {
   const href = (p: string) => (preview ? `${p}${p.includes("?") ? "&" : "?"}as=${preview}` : p);
   const home = useQuery<{ customer: { name: string } }>(me && armed && (me.role === "customer" || preview) ? "portal.home" : null, {});
 
-  if (!ready || !me)
+  if (!ready || !me || (preview && !armed))
     return (
       <div className="p-6">
         <DemoEnterNotice entering={auto.entering} />
@@ -101,7 +107,7 @@ function Inner({ children }: { children: ReactNode }) {
   const doLogout = () => void logout().then(() => router.replace("/login"));
   return (
     <Ctx.Provider value={{ preview, href, readOnly: !!preview }}>
-      <div className="min-h-[calc(100dvh-var(--demo-h,0px))] bg-[#f6f6f4]">
+      <div className="doc-shell min-h-[calc(100dvh-var(--demo-h,0px))] bg-[#f6f6f4]">
         <OfflineBanner />
         {preview && (
           <div ref={banner} className="no-print sticky top-[var(--demo-h,0px)] z-40 flex flex-wrap items-center justify-between gap-2 bg-[#1d2733] px-4 py-2 text-[0.8rem] text-white" data-testid="preview-banner">
@@ -114,12 +120,19 @@ function Inner({ children }: { children: ReactNode }) {
           </div>
         )}
         <header ref={head} className={cx("no-print sticky z-30 border-b border-line/80 bg-white/90 backdrop-blur-md", preview ? "top-[calc(var(--demo-h,0px)+var(--preview-h,2.25rem))]" : "top-[var(--demo-h,0px)]")}>
-          <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 lg:h-16">
+          <div className="mx-auto flex h-14 max-w-6xl items-center gap-1.5 px-3 sm:gap-3 sm:px-4 lg:h-16">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#f1f2f4] md:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
               <Menu size={22} aria-hidden />
             </button>
             <Link href={href("/portal")} className="min-w-0 shrink">
-              <Brand sub={false} />
+              {/* 휴대폰: 거래처가 아는 회사 이름만 짧게 (검색·알림 자리 확보) */}
+              <span className="inline-flex items-center gap-2 sm:hidden">
+                <BrandMark size={28} />
+                <span className="truncate text-[0.92rem] font-extrabold tracking-tight text-ink">㈜한별강화</span>
+              </span>
+              <span className="hidden sm:inline-flex">
+                <Brand sub={false} />
+              </span>
             </Link>
             <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-0.5 text-[0.72rem] font-bold text-ink-3 xl:inline">거래처 포털</span>
             <nav className="ml-auto hidden min-w-0 items-center gap-1 md:flex" aria-label="포털 메뉴">
@@ -132,12 +145,15 @@ function Inner({ children }: { children: ReactNode }) {
                 );
               })}
             </nav>
-            <div className="ml-auto flex shrink-0 items-center gap-1 md:ml-1">
+            <div className="ml-auto flex shrink-0 items-center sm:gap-1 md:ml-1">
               <ViewToggle compact className="hidden xl:block" />
               {appMode !== "demo" && render === "native" && <DeviceSwitch className="hidden xl:inline-flex" />}
+              <GlobalSearch query="portal.search" pages={SEARCH_PAGES} mapHref={href} compact placeholder="주문 번호·현장·품목" hint="주문·견적 번호, 현장 이름, 발주번호, 품목으로 찾을 수 있습니다." />
+              <NotifyBell query="portal.notifications" mapHref={href} readOnly={!!preview} />
               <PrefsButton />
+              {/* 로그아웃: 넓은 화면은 상단, 휴대폰은 전체 메뉴 맨 아래 (잘못 누르기 쉬운 자리에 검색·알림을 둔다 — D-42) */}
               {!preview && (
-                <button type="button" onClick={doLogout} className="hov press inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink-3 hover:bg-[#f1f2f4] lg:h-9 lg:w-9" aria-label="로그아웃" data-testid="portal-logout">
+                <button type="button" onClick={doLogout} className="hov press hidden h-11 w-11 items-center justify-center md:inline-flex rounded-xl text-ink-3 hover:bg-[#f1f2f4] lg:h-9 lg:w-9" aria-label="로그아웃" data-testid="portal-logout">
                   <LogOut size={18} />
                 </button>
               )}

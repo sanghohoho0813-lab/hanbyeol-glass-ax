@@ -1,6 +1,7 @@
 "use client";
 /** 거래처: 문의 — 한별강화 담당자와 대화 */
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { MessageSquare } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { dt } from "@/lib/client/format";
@@ -12,8 +13,23 @@ import { Drawer } from "@/components/ui/overlay";
 import { Card, Empty } from "@/components/ui/ui";
 
 export default function PortalInquiriesPage() {
+  return (
+    <Suspense>
+      <Inquiries />
+    </Suspense>
+  );
+}
+
+function Inquiries() {
   const q = useQuery<{ id: string; subject: string; status: string; case_no: string | null; created_at: string; updated_at: string; replyBy: string | null }[]>("portal.inquiries", {});
-  const [open, setOpen] = useState<string | null>(null);
+  // 알림·검색에서 온 문의는 바로 연다
+  const linked = useSearchParams().get("i");
+  const [seen, setSeen] = useState(linked);
+  const [open, setOpen] = useState<string | null>(linked);
+  if (linked !== seen) {
+    setSeen(linked);
+    setOpen(linked);
+  }
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">

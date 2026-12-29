@@ -1,5 +1,6 @@
 /** 내부: 대시보드 · 사이드바 배지 · 출하·매출·청구 · 운영 관리 · 설정 */
 import { v } from "@/lib/shared/v";
+import { missingCompanyInfo, pickCompanyInfo } from "@/lib/shared/companyInfo";
 import { AppError } from "@/lib/shared/errors";
 import { addDays, calendarDaysBetween } from "@/lib/engine/calendar";
 import { KPI_CONTRACTS } from "@/lib/engine/kpi";
@@ -167,12 +168,13 @@ export const auditList = query({ name: "audit.list", roles: ["ceo"], args: v.obj
 });
 
 export const settingsGet = query({ name: "settings.get", roles: [...INTERNAL], args: v.obj({}) }).run(async (qx) => {
-  const company = (await qx.tx.query(`select name, biz_no, settings, data_class from companies limit 1`))[0];
+  const { info, ...company } = (await qx.tx.query<{ name: string; biz_no: string; settings: Record<string, unknown>; data_class: string; info: unknown }>(`select name, biz_no, settings, data_class, info from companies limit 1`))[0];
+  const companyInfo = pickCompanyInfo(info);
   const cfg = await activeConfig(qx.tx);
   const priceOk = qx.actor.role !== "production";
   const cost = costOk(qx.actor.role) ? await activeCost(qx.tx) : null;
   const staff = await qx.tx.query(`select id, name, role from members where role in ('ceo','office') and active order by role desc, name`);
-  return { company, config: cfg, cost, canCost: costOk(qx.actor.role), mode: appMode(), staff };
+  return { company, companyInfo, companyInfoMissing: missingCompanyInfo(company.biz_no, companyInfo), config: cfg, cost, canCost: costOk(qx.actor.role), mode: appMode(), staff };
 });
 
 export const inquiriesInternal = query({ name: "inquiry.list", roles: ["ceo", "office"], args: v.obj({ status: v.opt(v.str({ max: 10 })) }) }).run(async (qx, a) => {

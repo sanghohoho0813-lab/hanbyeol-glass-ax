@@ -446,7 +446,7 @@ test.describe("Q23 휴대폰 화면 잘림·터치 크기", () => {
         await p.goto(path);
         await expect(p.getByTestId("bottom-tabs")).toBeVisible();
         await noHorizontalOverflow(p);
-        for (const id of ["menu-open", "prefs-open", "menu-open-bottom"]) {
+        for (const id of ["menu-open", "search-open", "notify-open", "prefs-open", "menu-open-bottom"]) {
           const b = (await vis(p, id).first().boundingBox())!;
           expect(b.height, `${path} ${id} 높이`).toBeGreaterThanOrEqual(44);
           expect(b.width, `${path} ${id} 폭`).toBeGreaterThanOrEqual(44);
@@ -475,10 +475,17 @@ test.describe("Q23 휴대폰 화면 잘림·터치 크기", () => {
         await p.goto(path);
         await expect(p.getByTestId("portal-bottom-tabs")).toBeVisible();
         await noHorizontalOverflow(p);
-        for (const id of ["menu-open", "prefs-open", "portal-logout", "menu-open-bottom"]) {
+        for (const id of ["menu-open", "search-open", "notify-open", "prefs-open", "menu-open-bottom"]) {
           const b = (await vis(p, id).first().boundingBox())!;
           expect(b.height, `${path} ${id} 높이`).toBeGreaterThanOrEqual(44);
+          expect(b.width, `${path} ${id} 폭`).toBeGreaterThanOrEqual(44);
         }
+        // 로그아웃은 휴대폰에서 전체 메뉴(왼쪽 서랍) 맨 아래 — 같은 기능에 항상 닿을 수 있어야 한다 (DECISIONS D-42)
+        await p.getByTestId("menu-open").click();
+        await p.getByTestId("drawer-logout").scrollIntoViewIfNeeded();
+        expect((await p.getByTestId("drawer-logout").boundingBox())!.height, `${path} 로그아웃 높이`).toBeGreaterThanOrEqual(44);
+        await p.keyboard.press("Escape");
+        await expect(p.getByTestId("menu-drawer")).toHaveCount(0);
         expect(await p.getByTestId("header-sub").evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
       }
       await p.goto("/?public=1");

@@ -26,9 +26,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
   );
 });
 
-export function LinkButton({ href, variant = "secondary", size = "md", icon, children, className }: { href: string; variant?: Variant; size?: keyof typeof SIZE; icon?: ReactNode; children: ReactNode; className?: string }) {
+export function LinkButton({ href, variant = "secondary", size = "md", icon, children, className, testid, label }: { href: string; variant?: Variant; size?: keyof typeof SIZE; icon?: ReactNode; children: ReactNode; className?: string; testid?: string; label?: string }) {
   return (
-    <Link href={href} className={cx("hov press inline-flex shrink-0 items-center justify-center whitespace-nowrap font-semibold", VAR[variant], SIZE[size], className)}>
+    <Link href={href} className={cx("hov press inline-flex shrink-0 items-center justify-center whitespace-nowrap font-semibold", VAR[variant], SIZE[size], className)} data-testid={testid} aria-label={label}>
       {icon}
       {children}
     </Link>

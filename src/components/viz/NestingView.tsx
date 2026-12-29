@@ -35,7 +35,8 @@ export function useRefColors(stocks: VizStock[]) {
   }, [stocks]);
 }
 
-export function SheetSvg({ s, colors, width = 260, label }: { s: VizStock; colors: Map<string, string>; width?: number; label?: string }) {
+/** marks: 조각 기호(A·B·…)를 치수 위에 함께 (작업지시서) · plain: 아래 설명 줄 없이 그림만 */
+export function SheetSvg({ s, colors, width = 260, label, marks, plain }: { s: VizStock; colors: Map<string, string>; width?: number; label?: string; marks?: Map<string, string>; plain?: boolean }) {
   const landscape = s.w >= s.h;
   const W = landscape ? s.w : s.h;
   const H = landscape ? s.h : s.w;
@@ -64,8 +65,15 @@ export function SheetSvg({ s, colors, width = 260, label }: { s: VizStock; color
                 <title>{`${p.ref} · ${p.w}×${p.h}mm${p.rotated ? " (90° 회전)" : ""}`}</title>
               </rect>
               {t.w * k > 34 && t.h * k > 14 && (
-                <text x={t.x + t.w / 2} y={t.y + t.h / 2} fontSize={Math.min(t.h * 0.32, t.w * 0.16, 150)} fill="#fff" textAnchor="middle" dominantBaseline="central" fontWeight="700">
+                <text x={t.x + t.w / 2} y={t.y + t.h / 2} fontSize={Math.min(t.h * 0.32, t.w * (marks ? 0.13 : 0.16), 150)} fill="#fff" textAnchor="middle" dominantBaseline="central" fontWeight="700">
+                  {marks?.get(p.ref) ? `${marks.get(p.ref)} ` : ""}
                   {p.w}×{p.h}
+                </text>
+              )}
+              {/* 치수를 적기엔 좁은 조각도 기호는 적는다 */}
+              {marks?.get(p.ref) && !(t.w * k > 34 && t.h * k > 14) && (
+                <text x={t.x + t.w / 2} y={t.y + t.h / 2} fontSize={Math.min(t.h * 0.7, t.w * 0.7, 130)} fill="#fff" textAnchor="middle" dominantBaseline="central" fontWeight="800">
+                  {marks.get(p.ref)}
                 </text>
               )}
             </g>
@@ -73,6 +81,7 @@ export function SheetSvg({ s, colors, width = 260, label }: { s: VizStock; color
         })}
         {s.trim ? <rect x={0} y={0} width={W} height={H} fill="none" stroke="#9aa3ad" strokeWidth={s.trim * 2} strokeOpacity={0.5} /> : null}
       </svg>
+      {!plain && (
       <figcaption className="mt-1 flex items-center justify-between gap-2 text-[0.7rem] text-ink-3">
         <span className="truncate">
           {label ?? (s.kind === "REMNANT" ? "잔재" : "원판")} {s.w}×{s.h}
@@ -80,6 +89,7 @@ export function SheetSvg({ s, colors, width = 260, label }: { s: VizStock; color
         </span>
         <span className="num font-semibold text-ink-2">{(util * 100).toFixed(1)}%</span>
       </figcaption>
+      )}
     </figure>
   );
 }
@@ -120,8 +130,9 @@ export function NestingView({ stocks, max = 8, width = 230, legend = true, testi
 }
 
 /** 강화로 적재도 — 로 바닥(길이×폭) 위 조각 배치 */
-export function FurnaceBed({ placements, bedW, bedL, width = 260, title }: { placements: VizPlacement[]; bedW: number; bedL: number; width?: number; title?: string }) {
-  const colors = useRefColors([{ kind: "BED", stockId: "bed", w: bedL, h: bedW, placements }]);
+export function FurnaceBed({ placements, bedW, bedL, width = 260, title, colors: given, marks, plain }: { placements: VizPlacement[]; bedW: number; bedL: number; width?: number; title?: string; colors?: Map<string, string>; marks?: Map<string, string>; plain?: boolean }) {
+  const own = useRefColors([{ kind: "BED", stockId: "bed", w: bedL, h: bedW, placements }]);
+  const colors = given ?? own;
   const k = width / bedL;
   const used = placements.reduce((t, p) => t + p.w * p.h, 0) / (bedW * bedL);
   return (
@@ -132,11 +143,19 @@ export function FurnaceBed({ placements, bedW, bedL, width = 260, title }: { pla
             <title>{`${p.ref} · ${p.w}×${p.h}mm`}</title>
           </rect>
         ))}
+        {marks &&
+          placements.map((p, i) => (
+            <text key={i} x={p.x + p.w / 2} y={p.y + p.h / 2} fontSize={Math.min(p.h * 0.6, p.w * 0.6, 240)} fill="#fff" textAnchor="middle" dominantBaseline="central" fontWeight="800">
+              {marks.get(p.ref)}
+            </text>
+          ))}
       </svg>
-      <figcaption className="mt-1 flex justify-between text-[0.7rem] text-ink-3">
-        <span>{title}</span>
-        <span className="num font-semibold text-ink-2">바닥 {(used * 100).toFixed(0)}%</span>
-      </figcaption>
+      {!plain && (
+        <figcaption className="mt-1 flex justify-between text-[0.7rem] text-ink-3">
+          <span>{title}</span>
+          <span className="num font-semibold text-ink-2">바닥 {(used * 100).toFixed(0)}%</span>
+        </figcaption>
+      )}
     </figure>
   );
 }

@@ -979,6 +979,39 @@ create table if not exists ai_action_log (
 
 create index if not exists ai_action_log_company on ai_action_log(company_id, action_id, at);
 
+-- 011_notifications
+create table if not exists notifications (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  audience text not null check (audience in ('BIZ','STAFF','CUSTOMER')),
+  customer_id text references customers(id) on delete cascade,
+  kind text not null,
+  title text not null,
+  body text not null default '',
+  href text not null,
+  case_no text,
+  assignee_member_id text,
+  actor_member_id text,
+  urgent boolean not null default false,
+  data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE')),
+  created_at timestamptz not null default now(),
+  check ((audience = 'CUSTOMER') = (customer_id is not null))
+);
+
+create index if not exists notifications_recent on notifications(company_id, audience, created_at desc);
+
+create index if not exists notifications_customer on notifications(customer_id, created_at desc) where customer_id is not null;
+
+create table if not exists notification_reads (
+  company_id text not null references companies(id) on delete cascade,
+  member_id text not null references members(id) on delete cascade,
+  notification_id text not null references notifications(id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key (member_id, notification_id)
+);
+
+create index if not exists notification_reads_ntf on notification_reads(notification_id);
+
 -- security (RLS · hb_app role · 감사기록 추가 전용)
 do $$ begin if not exists (select 1 from pg_roles where rolname = 'hb_app') then create role hb_app nologin; end if; end $$;
 do $$ begin execute format('grant hb_app to %I', current_user); exception when insufficient_privilege then raise exception 'hb_app 역할을 접속 사용자(%)에게 부여할 수 없습니다. DB 관리자 계정으로 "grant hb_app to %;" 를 실행한 뒤 다시 시작하세요.', current_user, current_user; end $$;
@@ -1576,6 +1609,27 @@ create policy hb_internal_read on ai_action_log as restrictive for select to hb_
 create policy hb_internal_update on ai_action_log as restrictive for update to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_delete on ai_action_log as restrictive for delete to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer');
 create policy hb_internal_write on ai_action_log as restrictive for insert to hb_app, hb_staff, hb_customer with check (current_setting('app.role', true) <> 'customer');
+alter table notifications enable row level security;
+grant select, insert, update, delete on notifications to hb_app;
+drop policy if exists hb_tenant on notifications;
+create policy hb_tenant on notifications as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on notifications;
+drop policy if exists hb_internal_read on notifications;
+drop policy if exists hb_internal_write on notifications;
+drop policy if exists hb_internal_update on notifications;
+drop policy if exists hb_internal_delete on notifications;
+drop policy if exists hb_no_production on notifications;
+create policy hb_customer_scope on notifications as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true)) with check (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
+alter table notification_reads enable row level security;
+grant select, insert, update, delete on notification_reads to hb_app;
+drop policy if exists hb_tenant on notification_reads;
+create policy hb_tenant on notification_reads as permissive for all to hb_app, hb_staff, hb_customer using (company_id = current_setting('app.company_id', true)) with check (company_id = current_setting('app.company_id', true));
+drop policy if exists hb_customer_scope on notification_reads;
+drop policy if exists hb_internal_read on notification_reads;
+drop policy if exists hb_internal_write on notification_reads;
+drop policy if exists hb_internal_update on notification_reads;
+drop policy if exists hb_internal_delete on notification_reads;
+drop policy if exists hb_no_production on notification_reads;
 alter table audit_log enable row level security;
 grant select, insert, update, delete on audit_log to hb_app;
 drop policy if exists hb_tenant on audit_log;
@@ -1692,6 +1746,10 @@ grant select, insert, update, delete on import_batches to hb_staff;
 revoke all on file_access_log from hb_staff;
 revoke all on evidence_processed from hb_staff;
 revoke all on ai_action_log from hb_staff;
+revoke all on notifications from hb_staff;
+grant select, insert, update, delete on notifications to hb_staff;
+revoke all on notification_reads from hb_staff;
+grant select, insert, update, delete on notification_reads to hb_staff;
 revoke all on audit_log from hb_staff;
 grant insert on audit_log to hb_staff;
 revoke all on command_log from hb_staff;
@@ -1767,6 +1825,10 @@ revoke all on import_batches from hb_customer;
 revoke all on file_access_log from hb_customer;
 revoke all on evidence_processed from hb_customer;
 revoke all on ai_action_log from hb_customer;
+revoke all on notifications from hb_customer;
+grant select (id, company_id, audience, customer_id, kind, title, body, href, case_no, urgent, data_class, created_at) on notifications to hb_customer;
+revoke all on notification_reads from hb_customer;
+grant select, insert on notification_reads to hb_customer;
 revoke all on audit_log from hb_customer;
 grant insert on audit_log to hb_customer;
 revoke all on command_log from hb_customer;
@@ -1787,6 +1849,11 @@ alter table schema_migrations enable row level security;
 revoke all on schema_migrations from hb_app;
 revoke all on schema_migrations from hb_staff;
 revoke all on schema_migrations from hb_customer;
+drop policy if exists hb_notif_audience on notifications;
+create policy hb_notif_audience on notifications as restrictive for select to hb_app, hb_staff, hb_customer using (case current_setting('app.role', true) when 'production' then audience = 'STAFF' when 'customer' then audience = 'CUSTOMER' else true end);
+revoke insert, update, delete on notifications from hb_app, hb_staff, hb_customer;
+drop policy if exists hb_notif_reads_own on notification_reads;
+create policy hb_notif_reads_own on notification_reads as restrictive for all to hb_app, hb_staff, hb_customer using (member_id = current_setting('app.member_id', true)) with check (member_id = current_setting('app.member_id', true));
 drop policy if exists hb_member_scope on members;
 create policy hb_member_scope on members as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true));
 drop policy if exists hb_member_write on members;

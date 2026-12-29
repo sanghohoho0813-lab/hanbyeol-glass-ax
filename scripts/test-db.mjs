@@ -14,6 +14,7 @@
  * ⚠ 시험 전용 Postgres에만 쓰세요. 이 스크립트는 hb_t_ 로 시작하는 DB를 만들고 지웁니다.
  */
 import { readdirSync } from "node:fs";
+import { cpus } from "node:os";
 import postgres from "postgres";
 import { recordRun, runRecorded, summaryLine } from "./qa-lib.mjs";
 
@@ -60,8 +61,9 @@ for (const r of await sql`select datname from pg_database d join pg_roles o on o
 const startedAt = new Date();
 const results = [];
 let log = "";
-for (const [i, f] of files.entries()) {
-  const db = `hb_t_${Date.now().toString(36)}_${i}`;
+const stampId = Date.now().toString(36);
+async function runFile(i, f) {
+  const db = `hb_t_${stampId}_${i}`;
   // 시험용 빈 DB + 백업 복원 시험용 빈 DB (복원은 다른 DB로 해야 의미가 있다)
   await sql.unsafe(`create database ${db}`);
   await sql.unsafe(`create database ${db}_r`);
@@ -69,11 +71,28 @@ for (const [i, f] of files.entries()) {
   url.pathname = `/${db}`;
   const restore = new URL(ADMIN);
   restore.pathname = `/${db}_r`;
-  const r = await runRecorded(`db-${f.replace(".test.ts", "")}`, `npx vitest run tests/integration/${f}`, { env: { TEST_DATABASE_URL: url.toString(), TEST_RESTORE_DATABASE_URL: restore.toString() }, recordEnv: { db: "postgres" } });
-  results.push(r);
-  log += `${summaryLine(r)}\n`;
+  const r = await runRecorded(`db-${f.replace(".test.ts", "")}`, `npx vitest run tests/integration/${f}`, { env: { TEST_DATABASE_URL: url.toString(), TEST_RESTORE_DATABASE_URL: restore.toString() }, recordEnv: { db: "postgres" }, quiet: true });
+  results[i] = r;
+  console.log(summaryLine(r));
   await dropDb(db);
   await dropDb(`${db}_r`);
+}
+/**
+ * 파일마다 DB가 따로라서 동시에 돌려도 서로 영향이 없다. 단 DB 역할(hb_app 등)은 서버 전체가 함께 쓰므로 첫 파일이 혼자 먼저 만들고,
+ * 나머지를 TEST_DB_JOBS(기본: CPU-1, 최대 4)개씩 실행한다. 실패한 파일의 전체 출력은 끝에 보여준다.
+ */
+const jobs = Math.max(1, Math.min(4, Number(process.env.TEST_DB_JOBS) || cpus().length - 1));
+await runFile(0, files[0]);
+let next = 1;
+await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, async () => {
+  while (next < files.length) {
+    const i = next++;
+    await runFile(i, files[i]);
+  }
+}));
+for (const r of results) {
+  log += `${summaryLine(r)}\n`;
+  if (!["PASS", "PASS_WITH_SKIPS"].includes(r.status)) console.log(`\n──── ${r.label} 실패 출력 ────\n${r.output}`);
 }
 await sql.end({ timeout: 5 });
 

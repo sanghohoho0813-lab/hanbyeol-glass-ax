@@ -30,9 +30,9 @@ export const KPI_CONTRACTS: KpiContract[] = [
     area: "생산 경제성",
     name: "원판 사용원가 (양품 ㎡당)",
     unit: "원/㎡",
-    formula: "Σ 재단 완료 계획의 실제 소비 원판 원가 ÷ Σ 그 계획 조각 중 검사 합격 제품 면적",
+    formula: "Σ 재단 완료 계획의 실제 소비 원판 원가 ÷ Σ 그 계획에서 자른 판유리 중 검사 합격 제품에 들어간 면적",
     numerator: "재단 완료(CUT) 계획의 원판 소비 이동(CONSUME) × LOT 단가 (재사용 잔재 0원)",
-    denominator: "같은 계획에 포함된 주문 줄의 검사 합격 수량 × 제품 면적",
+    denominator: "같은 계획에 포함된 주문 줄의 검사 합격 수량 × 제품 면적 × 그 재질의 판 수 (접합은 한 장에 여러 판)",
     source: "cut_plans · inventory_moves · sheet_lots · order_lines(passed)",
     period: "월 (재단 완료일 기준)",
     comparison: "같은 재질·두께 그룹끼리만",
@@ -132,4 +132,15 @@ export function deltaGate(o: { sampleClass: string; baselineClass: string | null
   if (o.grouped && (!o.scope || o.scope === "ALL")) return "같은 범위(재질·접수 경로)별 Baseline이 필요 → 전체 값으로는 비교하지 않음";
   if (!o.sufficient) return `표본 부족 (${o.sample}/${o.minSample})`;
   return null;
+}
+
+/**
+ * KPI-1 분모: 이 계획에서 자른 판유리 중 검사 합격 제품에 들어간 면적(㎡)
+ * - units: 이 계획에서 자른 완제품 장수 (cut_plan_items.pieces — 접합도 '장' 단위)
+ * - totalUnits: 같은 줄·재질을 자른 모든 계획(원 계획 + 재제작)의 장수 → 합격분을 계획들에 한 번만 나눠 준다
+ * - plies: 완제품 1장에 들어가는 이 재질의 판 수 (같은 재질 2장 접합 = 2)
+ */
+export function goodGlassM2(x: { units: number; totalUnits: number; passed: number; plies: number; unitM2: number }): number {
+  if (x.units <= 0) return 0;
+  return x.units * Math.min(1, Math.max(0, x.passed) / Math.max(1, x.totalUnits)) * Math.max(1, x.plies) * x.unitM2;
 }

@@ -88,22 +88,22 @@ export function recordRun({ label, command, env = {}, startedAt, finishedAt, cod
 }
 
 /** 명령을 실행하며 출력은 화면에도 그대로 · 끝나면 기록 */
-export function runRecorded(label, command, { env = {}, recordEnv = {}, expectTests = true } = {}) {
+export function runRecorded(label, command, { env = {}, recordEnv = {}, expectTests = true, quiet = false } = {}) {
   return new Promise((resolve) => {
     const startedAt = new Date();
     let log = "";
     const p = spawn(command, { shell: true, env: { ...process.env, ...env } });
     p.stdout.on("data", (d) => {
       log += d;
-      process.stdout.write(d);
+      if (!quiet) process.stdout.write(d);
     });
     p.stderr.on("data", (d) => {
       log += d;
-      process.stderr.write(d);
+      if (!quiet) process.stderr.write(d);
     });
     p.on("close", (code) => {
       const totals = parseTotals(log);
-      resolve(recordRun({ label, command, env: recordEnv, startedAt, finishedAt: new Date(), code: code ?? 1, totals, log, expectTests }));
+      resolve({ ...recordRun({ label, command, env: recordEnv, startedAt, finishedAt: new Date(), code: code ?? 1, totals, log, expectTests }), output: log });
     });
   });
 }

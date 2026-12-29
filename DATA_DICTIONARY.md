@@ -22,7 +22,7 @@
 아래는 마이그레이션을 실제로 적용한 DB에서 읽은 열 목록이다 (`npm run docs:gen`). 허용 값(상태 등)은 `STATE_MACHINE.md`.
 
 <!-- GEN:tables -->
-표 49개 · 열 653개 (마이그레이션 10개 적용 결과)
+표 51개 · 열 671개 (마이그레이션 11개 적용 결과)
 
 ### `companies`
 
@@ -880,6 +880,34 @@
 | `outcome` | text |  |  |
 | `data_class` | text |  | 'LIVE'::text |
 | `at` | timestamp with time zone |  | now() |
+
+### `notifications`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `id` | text |  |  |
+| `company_id` | text |  |  |
+| `audience` | text |  |  |
+| `customer_id` | text | ✓ |  |
+| `kind` | text |  |  |
+| `title` | text |  |  |
+| `body` | text |  | ''::text |
+| `href` | text |  |  |
+| `case_no` | text | ✓ |  |
+| `assignee_member_id` | text | ✓ |  |
+| `actor_member_id` | text | ✓ |  |
+| `urgent` | boolean |  | false |
+| `data_class` | text |  | 'LIVE'::text |
+| `created_at` | timestamp with time zone |  | now() |
+
+### `notification_reads`
+
+| 열 | 형식 | 비어도 됨 | 기본값 |
+|---|---|:-:|---|
+| `company_id` | text |  |  |
+| `member_id` | text |  |  |
+| `notification_id` | text |  |  |
+| `read_at` | timestamp with time zone |  | now() |
 
 ### `audit_log`
 

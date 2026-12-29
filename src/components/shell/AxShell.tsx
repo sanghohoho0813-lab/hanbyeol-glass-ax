@@ -21,7 +21,9 @@ import { Badge, Button, Input, LinkButton, LoadingBlock, Notice, cx } from "@/co
 import { ViewToggle } from "@/components/view";
 import { CrumbProvider, HeaderTitle, MobileCrumb, useCurrentPlace } from "./crumb";
 import { Brand, DataClassBadge, ForcePasswordChange, LiveClock, OfflineBanner, PrefsButton, PrefsModal, useHeadHeightVar, Watermark } from "./parts";
-import { NAV, WHY_ITEM, bottomTabs, isActive, navFor, type NavItem } from "./nav";
+import { NotifyBell } from "./NotifyCenter";
+import { GlobalSearch } from "./SearchPalette";
+import { NAV, WHY_ITEM, searchPages, bottomTabs, isActive, navFor, type NavItem } from "./nav";
 
 interface ShellData {
   company: { name: string; dataClass: string; practiceMode: boolean };
@@ -61,6 +63,7 @@ export function AxShell({ children }: { children: ReactNode }) {
     );
 
   const groups = navFor(me.role);
+  const pages = searchPages(me.role);
   // 메뉴 권한 밖 화면을 주소로 열면 안내만 (데이터는 서버가 이미 403으로 막음)
   const current = NAV.flatMap((g) => g.items).find((i) => isActive(i, path));
   const denied = !!current && !current.roles.includes(me.role);
@@ -69,7 +72,7 @@ export function AxShell({ children }: { children: ReactNode }) {
 
   return (
     <CrumbProvider>
-    <div className="flex min-h-[calc(100dvh-var(--demo-h,0px))] w-full min-w-0 bg-canvas">
+    <div className="doc-shell flex min-h-[calc(100dvh-var(--demo-h,0px))] w-full min-w-0 bg-canvas">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[90] focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-white">
         본문으로 건너뛰기
       </a>
@@ -126,13 +129,18 @@ export function AxShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 상단 바 */}
         <header ref={head} className="no-print sticky top-[var(--demo-h,0px)] z-30 border-b border-line bg-surface/92 backdrop-blur-md">
-          <div className="flex min-h-12 items-center gap-2 px-3 py-0.5 sm:px-5 lg:min-h-16 lg:py-1">
+          <div className="flex min-h-12 items-center gap-1 px-3 py-0.5 sm:gap-2 sm:px-5 lg:min-h-16 lg:py-1">
             <button type="button" onClick={() => setDrawer(true)} className="hov press -ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-[#eef0f3] lg:hidden" aria-label="전체 메뉴 열기" aria-haspopup="dialog" data-testid="menu-open">
               <Menu size={22} aria-hidden />
             </button>
             <HeaderTitle clock={<LiveClock className={cx("hidden text-[0.72rem] text-ink-3 lg:block", !compact && "xl:hidden")} />} />
             {!compact && <LiveClock className="hidden shrink-0 text-[0.8rem] text-ink-3 xl:block" />}
-            <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
+            {/* 데모 배포의 휴대폰은 맨 위 데모 바가 이미 DEMO를 알린다 · 운영·연습 모드 표시는 모든 폭에서 유지 */}
+            <span className={cx("shrink-0", mode === "demo" && !shell.data?.company.practiceMode && "hidden sm:inline-flex")}>
+              <DataClassBadge cls={cls} practice={shell.data?.company.practiceMode} />
+            </span>
+            <GlobalSearch query="ax.search" pages={pages} compact={compact} placeholder={me.role === "production" ? "사건·계획·적재 번호, 현장" : "번호·거래처·현장·초성"} hint="사건번호, 거래처·현장 이름, 발주번호, 계획·적재·출하·청구 번호로 찾을 수 있습니다." />
+            <NotifyBell query="ax.notifications" />
             {/* 상단 바는 짧은 이름(기본·간편) — 전체 이름은 메뉴 서랍·화면 설정에 */}
             <ViewToggle compact className="hidden sm:block" />
             {(me.role === "ceo" || me.role === "office") && <PreviewButton compact={compact} />}

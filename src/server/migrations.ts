@@ -18,7 +18,7 @@ const DATE = (col: string, nullable = true) => `${col} text${nullable ? "" : " n
 const DC = `data_class text not null default 'LIVE' check (data_class in ('DEMO','TEST','PRACTICE','MIGRATED','LIVE'))`;
 
 /** 거래처 역할이 볼 수 있는 표 (customer_id 열로 범위 제한) */
-export const CUSTOMER_SCOPED = ["customers", "customer_contacts", "rfqs", "rfq_lines", "quotes", "quote_lines", "orders", "order_lines", "shipments", "invoices", "payments", "inquiries", "inquiry_messages", "files"];
+export const CUSTOMER_SCOPED = ["customers", "customer_contacts", "rfqs", "rfq_lines", "quotes", "quote_lines", "orders", "order_lines", "shipments", "invoices", "payments", "inquiries", "inquiry_messages", "files", "notifications"];
 /** 거래처 역할이 읽지 못하는 내부 전용 표 (쓰기는 표별 정책) */
 export const INTERNAL_ONLY = [
   "quote_costings",
@@ -980,6 +980,39 @@ create table if not exists ai_action_log (
 create index if not exists ai_action_log_company on ai_action_log(company_id, action_id, at)
 `,
   },
+  {
+    // 알림 센터: 업무 이벤트에서 만든 화면 안 알림 + 사용자별 읽음 (받는 범위 = audience · 행 정책은 extraPolicySql)
+    name: "011_notifications",
+    sql: `
+create table if not exists notifications (
+  id text primary key,
+  company_id text not null references companies(id) on delete cascade,
+  audience text not null check (audience in ('BIZ','STAFF','CUSTOMER')),
+  customer_id text references customers(id) on delete cascade,
+  kind text not null,
+  title text not null,
+  body text not null default '',
+  href text not null,
+  case_no text,
+  assignee_member_id text,
+  actor_member_id text,
+  urgent boolean not null default false,
+  ${DC},
+  created_at timestamptz not null default now(),
+  check ((audience = 'CUSTOMER') = (customer_id is not null))
+);
+create index if not exists notifications_recent on notifications(company_id, audience, created_at desc);
+create index if not exists notifications_customer on notifications(customer_id, created_at desc) where customer_id is not null;
+create table if not exists notification_reads (
+  company_id text not null references companies(id) on delete cascade,
+  member_id text not null references members(id) on delete cascade,
+  notification_id text not null references notifications(id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key (member_id, notification_id)
+);
+create index if not exists notification_reads_ntf on notification_reads(notification_id)
+`,
+  },
 ];
 
 /** RLS·권한 — 마이그레이션이 끝날 때마다 다시 적용 (멱등) */
@@ -1083,7 +1116,7 @@ function staffGrantSql(tables: string[]): string[] {
 }
 
 /** 거래처 역할이 읽기만 할 수 있는 표 */
-export const CUSTOMER_READ_ONLY = ["invoices", "payments"];
+export const CUSTOMER_READ_ONLY = ["invoices", "payments", "notifications"];
 
 /** 거래처 역할이 읽을 수 없는 열 (행은 자기 거래처 것이라도) */
 export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
@@ -1094,6 +1127,7 @@ export const CUSTOMER_HIDDEN_COLUMNS: Record<string, string[]> = {
   inquiries: ["assignee_member_id"],
   shipments: ["delivery_cost"],
   payments: ["note", "created_by"],
+  notifications: ["actor_member_id", "assignee_member_id"],
   members: ["password_hash", "failed_logins", "locked_until"],
   companies: ["biz_no", "info", "settings"],
 };
@@ -1108,6 +1142,7 @@ const TABLE_COLUMNS: Record<string, string[]> = {
   shipments: ["id", "company_id", "order_id", "customer_id", "shipment_no", "status", "planned_date", "dispatched_at", "delivered_at", "vehicle", "driver", "lines", "delivery_cost", "received_by", "note", "data_class", "version", "created_at"],
   payments: ["id", "company_id", "invoice_id", "customer_id", "amount", "paid_on", "method", "note", "status", "void_reason", "data_class", "created_by", "created_at"],
   members: ["id", "company_id", "email", "name", "title", "role", "customer_id", "password_hash", "active", "must_change_password", "failed_logins", "locked_until", "last_login_at", "data_class", "version", "created_at", "updated_at"],
+  notifications: ["id", "company_id", "audience", "customer_id", "kind", "title", "body", "href", "case_no", "assignee_member_id", "actor_member_id", "urgent", "data_class", "created_at"],
   companies: ["id", "company_id", "name", "biz_no", "info", "settings", "data_class", "created_at", "updated_at"],
 };
 
@@ -1140,6 +1175,11 @@ function customerGrantSql(tables: string[]): string[] {
     }
     if (t === "counters") {
       out.push(`grant select, insert, update on ${t} to hb_customer`);
+      continue;
+    }
+    // 읽음 표시는 자기 것만 추가·조회 (행 정책 hb_notif_reads_own)
+    if (t === "notification_reads") {
+      out.push(`grant select, insert on notification_reads to hb_customer`);
       continue;
     }
     // 청구·입금은 거래처가 읽기만 (쓰기는 내부 명령)
@@ -1206,13 +1246,15 @@ export const APP_TABLES = [
   "file_access_log",
   "evidence_processed",
   "ai_action_log",
+  "notifications",
+  "notification_reads",
   "audit_log",
   "command_log",
   "error_log",
 ];
 
 /** 정책을 바꾸면 이 값을 올린다 → 다음 시작 때 RLS·권한을 다시 적용 */
-export const SECURITY_VERSION = "security_v10";
+export const SECURITY_VERSION = "security_v11";
 
 /** error_log는 별도 정책(추가만) */
 const SECURED = APP_TABLES.filter((t) => t !== "error_log");
@@ -1228,6 +1270,12 @@ export function statements(sql: string): string[] {
 function extraPolicySql(): string[] {
   const SENT = `('SENT','ACCEPTED','ORDERED','CHANGE_REQUESTED','REJECTED','EXPIRED')`;
   return [
+    // 알림: 생산 담당은 공용(STAFF)만 · 앱 역할은 만들거나 고칠 수 없다 (서버가 업무 이벤트에서만 만든다) · 읽음 표시는 본인 것만
+    `drop policy if exists hb_notif_audience on notifications`,
+    `create policy hb_notif_audience on notifications as restrictive for select to hb_app, hb_staff, hb_customer using (case current_setting('app.role', true) when 'production' then audience = 'STAFF' when 'customer' then audience = 'CUSTOMER' else true end)`,
+    `revoke insert, update, delete on notifications from hb_app, hb_staff, hb_customer`,
+    `drop policy if exists hb_notif_reads_own on notification_reads`,
+    `create policy hb_notif_reads_own on notification_reads as restrictive for all to hb_app, hb_staff, hb_customer using (member_id = current_setting('app.member_id', true)) with check (member_id = current_setting('app.member_id', true))`,
     // 사용자: 거래처는 자기 거래처 사용자만, 사용자 추가는 대표만
     `drop policy if exists hb_member_scope on members`,
     `create policy hb_member_scope on members as restrictive for all to hb_app, hb_staff, hb_customer using (current_setting('app.role', true) <> 'customer' or customer_id = current_setting('app.customer_id', true))`,

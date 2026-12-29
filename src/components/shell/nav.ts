@@ -1,5 +1,5 @@
 /** 내부 AX 메뉴 구조 (4그룹 · 12메뉴) — 역할별 표시는 서버 권한과 같은 기준 */
-import { Activity, BadgeCheck, BarChart3, Boxes, Building2, ClipboardList, Factory, Gauge, LayoutDashboard, Settings, ShieldCheck, Sparkles, Truck, type LucideIcon } from "lucide-react";
+import { Activity, BadgeCheck, BarChart3, Boxes, Building2, ClipboardList, Factory, Gauge, LayoutDashboard, Plus, Settings, ShieldCheck, Sparkles, Truck, type LucideIcon } from "lucide-react";
 import type { Role } from "@/lib/shared/roles";
 
 export type GroupId = "ops" | "ax" | "growth" | "sys";
@@ -66,6 +66,26 @@ export const WHY_ITEM: NavItem = { href: "/ax/why", label: "왜 이 시스템인
 export function navFor(role: Role | undefined) {
   if (!role || role === "customer") return [];
   return NAV.map((g) => ({ ...g, items: g.items.filter((i) => i.roles.includes(role)) })).filter((g) => g.items.length);
+}
+
+/** 통합 검색에서 이름으로 찾는 화면 (이 역할에게 보이는 메뉴만) · words = 현장에서 쓰는 다른 말 */
+const WORDS: Record<string, string> = {
+  "/ax": "대시보드 홈 할 일",
+  "/ax/quotes": "주문 수주 발주 rfq",
+  "/ax/production": "작업지시 재단 강화로 일정",
+  "/ax/quality": "검사 불량 파손 재제작",
+  "/ax/optimize": "네스팅 재단 배치 수율 재고",
+  "/ax/profit": "마진 이익 정산",
+  "/ax/coach": "추천 ai 할 일",
+  "/ax/evidence": "kpi 지표 성과",
+  "/ax/customers": "고객 crm 문의",
+  "/ax/finance": "납품 청구 입금 미수금 거래명세서",
+  "/ax/settings": "제조조건 원가 단가 회사 정보 계정 비밀번호",
+  "/ax/admin": "백업 마감 이관 감사",
+};
+export function searchPages(role: Role | undefined): { href: string; label: string; icon: LucideIcon; words?: string }[] {
+  const pages = navFor(role).flatMap((g) => g.items.map((i) => ({ href: i.href, label: i.label, icon: i.icon, words: WORDS[i.href] })));
+  return role === "ceo" || role === "office" ? [...pages, { href: "/ax/quotes/new", label: "새 견적 요청 등록", icon: Plus, words: "전화 접수 입력" }] : pages;
 }
 
 export function isActive(item: NavItem, path: string) {

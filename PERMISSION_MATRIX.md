@@ -22,7 +22,7 @@
 ## 명령 (쓰기)
 
 <!-- GEN:commands -->
-명령 68개
+명령 70개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -32,6 +32,7 @@
 | `coach.adopt` | ✓ | ✓ | ✓ | · |  |
 | `coach.dismiss` | ✓ | ✓ | ✓ | · |  |
 | `coach.refresh` | ✓ | ✓ | ✓ | · |  |
+| `company.info` | ✓ | · | · | · |  |
 | `config.cost` | ✓ | · | · | · |  |
 | `config.factory` | ✓ | · | · | · |  |
 | `crm.complete` | ✓ | ✓ | · | · |  |
@@ -57,6 +58,7 @@
 | `member.create` | ✓ | ✓ | · | · |  |
 | `member.resetPassword` | ✓ | ✓ | · | · |  |
 | `member.update` | ✓ | ✓ | · | · |  |
+| `notify.read` | ✓ | ✓ | ✓ | ✓ |  |
 | `order.cancel` | ✓ | ✓ | · | · |  |
 | `order.confirm` | ✓ | ✓ | · | ✓ |  |
 | `order.hold` | ✓ | ✓ | · | · |  |
@@ -101,7 +103,7 @@
 거래처 포털 조회(`portal.*`)는 거래처 전용이며, 내부 직원의 "고객 화면 미리보기"는 별도 경로(읽기 전용 · 같은 거래처 권한)로만 본다.
 
 <!-- GEN:queries -->
-조회 38개
+조회 47개
 
 | 이름 | 대표 | 사무실(영업) | 생산 | 거래처 | 비고 |
 |---|:-:|:-:|:-:|:-:|---|
@@ -109,12 +111,17 @@
 | `ai.run` | ✓ | ✓ | ✓ | ✓ |  |
 | `audit.list` | ✓ | · | · | · |  |
 | `ax.dashboard` | ✓ | ✓ | ✓ | · |  |
+| `ax.notifications` | ✓ | ✓ | ✓ | · |  |
+| `ax.search` | ✓ | ✓ | ✓ | · |  |
 | `ax.shell` | ✓ | ✓ | ✓ | · |  |
 | `close.check` | ✓ | ✓ | · | · |  |
 | `coach.report` | ✓ | ✓ | ✓ | · |  |
 | `coach.today` | ✓ | ✓ | ✓ | · |  |
 | `customer.detail` | ✓ | ✓ | · | · |  |
 | `customer.list` | ✓ | ✓ | · | · |  |
+| `doc.quote` | ✓ | ✓ | · | · |  |
+| `doc.statement` | ✓ | ✓ | ✓ | · |  |
+| `doc.worksheet` | ✓ | ✓ | ✓ | · |  |
 | `evidence.kpis` | ✓ | ✓ | ✓ | · |  |
 | `evidence.overview` | ✓ | ✓ | ✓ | · |  |
 | `file.forOrder` | ✓ | ✓ | ✓ | · |  |
@@ -130,12 +137,16 @@
 | `order.detail` | ✓ | ✓ | ✓ | · |  |
 | `plan.detail` | ✓ | ✓ | ✓ | · |  |
 | `portal.account` | · | · | · | ✓ |  |
+| `portal.docQuote` | · | · | · | ✓ |  |
+| `portal.docStatement` | · | · | · | ✓ |  |
 | `portal.history` | · | · | · | ✓ |  |
 | `portal.home` | · | · | · | ✓ |  |
 | `portal.inquiries` | · | · | · | ✓ |  |
+| `portal.notifications` | · | · | · | ✓ |  |
 | `portal.order` | · | · | · | ✓ |  |
 | `portal.orderFiles` | · | · | · | ✓ |  |
 | `portal.rfq` | · | · | · | ✓ |  |
+| `portal.search` | · | · | · | ✓ |  |
 | `prod.board` | ✓ | ✓ | ✓ | · |  |
 | `profit.overview` | ✓ | · | · | · |  |
 | `quality.overview` | ✓ | ✓ | ✓ | · |  |
@@ -196,6 +207,8 @@
 | `file_access_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `evidence_processed` | 회사 행 전체 | **접근 불가** | **접근 불가** |
 | `ai_action_log` | 회사 행 전체 | **접근 불가** | **접근 불가** |
+| `notifications` | 회사 행 전체 | 읽기·쓰기 | 자기 거래처 행만 · 열 제외: actor_member_id, assignee_member_id |
+| `notification_reads` | 회사 행 전체 | 읽기·쓰기 | 회사 행 |
 | `audit_log` | 회사 행 전체 | 추가만 | 추가만 (읽기 불가) |
 | `command_log` | 회사 행 전체 | **접근 불가** | 회사 행 |
 <!-- /GEN:db -->

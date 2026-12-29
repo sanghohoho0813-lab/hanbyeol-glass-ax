@@ -21,6 +21,9 @@ interface Crumb {
 
 /** 상세 화면 규칙 — 목록 주소 · 기본 상세 이름 */
 const DETAIL: { re: RegExp; label: string; back: { href: string; label: string } }[] = [
+  { re: /^\/ax\/quotes\/[^/]+\/print\/[^/]+$/, label: "견적서", back: { href: "$1", label: "견적 상세" } },
+  { re: /^\/ax\/production\/plans\/[^/]+\/print$/, label: "작업지시서", back: { href: "$1", label: "생산계획 상세" } },
+  { re: /^\/ax\/finance\/shipments\/[^/]+\/print$/, label: "거래명세서 · 출고증", back: { href: "/ax/finance", label: "출하·매출" } },
   { re: /^\/ax\/quotes\/new$/, label: "새 견적 요청", back: { href: "/ax/quotes", label: "견적·수주" } },
   { re: /^\/ax\/quotes\/[^/]+$/, label: "견적 상세", back: { href: "/ax/quotes", label: "견적·수주" } },
   { re: /^\/ax\/orders\/[^/]+$/, label: "주문 상세", back: { href: "/ax/quotes?status=CONVERTED", label: "견적·수주" } },
@@ -42,7 +45,12 @@ export function crumbOf(path: string): Crumb {
     item = WHY_ITEM;
   }
   const d = DETAIL.find((x) => x.re.test(path));
-  return { group, item, detail: d ? { label: d.label, back: d.back } : null };
+  return { group, item, detail: d ? { label: d.label, back: backOf(d.back, path) } : null };
+}
+
+/** 출력 문서(…/print/…)의 상위는 목록이 아니라 그 문서를 연 상세 화면 */
+function backOf(b: { href: string; label: string }, path: string) {
+  return b.href === "$1" ? { ...b, href: path.replace(/\/print(\/[^/]+)?$/, "") } : b;
 }
 
 const Ctx = createContext<{ label: string | null; set: (v: string | null) => void }>({ label: null, set: () => {} });
@@ -143,6 +151,8 @@ export function useCurrentPlace(): string {
 
 /** 거래처 포털 상세 화면 위의 경로 · 뒤로가기 (포털은 상단 메뉴가 현재 영역을 이미 보여준다) */
 const PORTAL_DETAIL: { re: RegExp; label: string; back: { href: string; label: string } }[] = [
+  { re: /^\/portal\/rfq\/[^/]+\/print\/[^/]+$/, label: "견적서", back: { href: "$1", label: "견적 요청 상세" } },
+  { re: /^\/portal\/orders\/[^/]+\/print\/[^/]+$/, label: "거래명세서", back: { href: "$1", label: "주문 진행 상세" } },
   { re: /^\/portal\/orders\/[^/]+$/, label: "주문 진행 상세", back: { href: "/portal/history", label: "거래 내역" } },
   { re: /^\/portal\/rfq\/[^/]+$/, label: "견적 요청 상세", back: { href: "/portal/history", label: "거래 내역" } },
 ];
@@ -159,11 +169,12 @@ export function PortalCrumb({ href }: { href: (p: string) => string }) {
   const path = usePathname();
   const d = PORTAL_DETAIL.find((x) => x.re.test(path));
   if (!d) return null;
+  const back = backOf(d.back, path);
   // 현재 위치 전체(`거래 내역 › 주문 진행 상세`)는 상단 둘째 줄에 있다 — 여기서는 돌아가기만 (같은 경로를 두 번 쓰지 않음)
   return (
-    <nav aria-label="상위 화면" className="mb-2" data-testid="portal-breadcrumb">
-      <Link href={href(d.back.href)} className="hov press -ml-1.5 inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-1.5 text-[0.84rem] font-semibold text-ink-3 hover:text-ink" data-testid="portal-back" aria-label={`${d.back.label} 목록으로 돌아가기 (지금: ${d.label})`}>
-        <ChevronLeft size={17} aria-hidden /> {d.back.label}
+    <nav aria-label="상위 화면" className="no-print mb-2" data-testid="portal-breadcrumb">
+      <Link href={href(back.href)} className="hov press -ml-1.5 inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-1.5 text-[0.84rem] font-semibold text-ink-3 hover:text-ink" data-testid="portal-back" aria-label={`${back.label}${back.label.endsWith("상세") ? "로" : " 목록으로"} 돌아가기 (지금: ${d.label})`}>
+        <ChevronLeft size={17} aria-hidden /> {back.label}
       </Link>
     </nav>
   );

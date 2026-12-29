@@ -10,7 +10,7 @@
 ## 화면
 
 <!-- GEN:pages -->
-화면 30개
+화면 35개
 
 | 경로 | 메뉴 | 볼 수 있는 역할 |
 |---|---|---|
@@ -22,14 +22,17 @@
 | `/ax/customers/[customerId]` |  | 내부 (상위 메뉴 권한) |
 | `/ax/evidence` | 실증·성과 | 대표, 사무실(영업), 생산 |
 | `/ax/finance` | 출하·매출 | 대표, 사무실(영업), 생산 |
+| `/ax/finance/shipments/[shipmentId]/print` |  | 내부 (상위 메뉴 권한) |
 | `/ax/optimize` | 원판·잔재 최적화 | 대표, 사무실(영업), 생산 |
 | `/ax/orders/[orderId]` |  | 내부 (상위 메뉴 권한) |
 | `/ax/production` | 생산계획 | 대표, 사무실(영업), 생산 |
 | `/ax/production/plans/[planId]` |  | 내부 (상위 메뉴 권한) |
+| `/ax/production/plans/[planId]/print` |  | 내부 (상위 메뉴 권한) |
 | `/ax/profit` | 원가·수익성 | 대표 |
 | `/ax/quality` | 품질·재작업 | 대표, 사무실(영업), 생산 |
 | `/ax/quotes` | 견적·수주 | 대표, 사무실(영업), 생산 |
 | `/ax/quotes/[rfqId]` |  | 내부 (상위 메뉴 권한) |
+| `/ax/quotes/[rfqId]/print/[quoteId]` |  | 내부 (상위 메뉴 권한) |
 | `/ax/quotes/new` |  | 내부 (상위 메뉴 권한) |
 | `/ax/settings` | 설정 | 대표, 사무실(영업), 생산 |
 | `/ax/why` | 왜 이 시스템인가 | 대표, 사무실(영업), 생산 |
@@ -39,8 +42,10 @@
 | `/portal/history` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
 | `/portal/inquiries` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
 | `/portal/orders/[orderId]` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
+| `/portal/orders/[orderId]/print/[shipmentId]` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
 | `/portal/request` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
 | `/portal/rfq/[rfqId]` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
+| `/portal/rfq/[rfqId]/print/[quoteId]` |  | 거래처 (내부 대표·사무실은 읽기 전용 미리보기) |
 | `/products/[slug]` |  | 누구나 (로그인 전) |
 | `/quote` |  | 누구나 (로그인 전) |
 | `/setup` |  | 누구나 (로그인 전) |

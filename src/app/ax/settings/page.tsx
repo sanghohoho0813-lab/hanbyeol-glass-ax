@@ -10,12 +10,15 @@ import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import type { CostParams, FactoryConfig } from "@/lib/engine/config";
 import { won } from "@/lib/client/format";
+import { COMPANY_INFO_FIELDS, type CompanyInfo } from "@/lib/shared/companyInfo";
 import { Q, Section } from "@/components/common";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { useToast } from "@/components/ui/overlay";
 import { Badge, Button, ErrorBox, Field, Input, Notice, PageHead, Select, Tabs, Toggle, cx } from "@/components/ui/ui";
 
 interface SD {
+  companyInfo: CompanyInfo;
+  companyInfoMissing: string[];
   company: { name: string; biz_no: string; settings: { quoteValidityDays?: number; followUpDays?: number; practiceMode?: boolean; mergeWindowDays?: number; axOwner?: string; replyHours?: number; intakeAssigneeId?: string | null }; data_class: string };
   staff: { id: string; name: string; role: string }[];
   config: FactoryConfig & { status: string; version: number };
@@ -99,7 +102,7 @@ function Settings() {
   const sp = useSearchParams();
   const { me } = useSession();
   const isCeo = me?.role === "ceo";
-  const [tab, setTab] = useState<"company" | "factory" | "cost" | "sku" | "me">((["factory", "cost", "sku", "me"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "company") as "company");
+  const [tab, setTab] = useState<"company" | "doc" | "factory" | "cost" | "sku" | "me">((["doc", "factory", "cost", "sku", "me"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "company") as "company");
   const q = useQuery<SD>("settings.get", {});
   return (
     <div>
@@ -111,6 +114,7 @@ function Settings() {
         onChange={setTab}
         items={[
           { id: "company", label: "회사·업무" },
+          { id: "doc", label: "문서 정보" },
           { id: "factory", label: "제조조건" },
           ...(me?.role !== "production" ? [{ id: "cost" as const, label: "원가 설정" }] : []),
           { id: "sku", label: "원판 규격" },
@@ -121,7 +125,7 @@ function Settings() {
         <MyAccount />
       ) : (
         <Q q={q} rows={6}>
-          {(d) => (tab === "company" ? <Company d={d} isCeo={isCeo} /> : tab === "factory" ? <Factory d={d} isCeo={isCeo} /> : tab === "cost" && d.cost ? <Cost d={d} isCeo={isCeo} /> : tab === "sku" ? <Skus /> : null)}
+          {(d) => (tab === "company" ? <Company d={d} isCeo={isCeo} /> : tab === "doc" ? <DocInfo d={d} isCeo={isCeo} /> : tab === "factory" ? <Factory d={d} isCeo={isCeo} /> : tab === "cost" && d.cost ? <Cost d={d} isCeo={isCeo} /> : tab === "sku" ? <Skus /> : null)}
         </Q>
       )}
     </div>
@@ -177,6 +181,45 @@ function Company({ d, isCeo }: { d: SD; isCeo: boolean }) {
       {isCeo ? (
         <div className="mt-4 flex justify-end">
           <Button busy={cmd.busy} onClick={save} data-testid="settings-save">
+            저장
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-3 text-[0.8rem] text-ink-3">변경은 대표만 할 수 있습니다.</p>
+      )}
+    </Section>
+  );
+}
+
+/** 견적서·거래명세서에 찍히는 회사 정보 — 대표가 직접 입력 (비어 있으면 문서에서 빠진다) */
+function DocInfo({ d, isCeo }: { d: SD; isCeo: boolean }) {
+  const cmd = useCommand();
+  const toast = useToast();
+  const [f, setF] = useState<Record<string, string>>({ bizNo: d.company.biz_no, ...d.companyInfo });
+  async function save() {
+    const r = await cmd.run<{ missing: string[] }>("company.info", f);
+    if (r) toast(r.missing.length ? "warn" : "ok", r.missing.length ? `저장했습니다. 아직 비어 있음: ${r.missing.join(" · ")}` : "저장했습니다. 견적서·거래명세서에 바로 반영됩니다.");
+  }
+  return (
+    <Section title="문서 정보" sub="견적서·거래명세서의 '공급자' 칸에 그대로 찍힙니다">
+      {d.companyInfoMissing.length > 0 && (
+        <div className="mb-4">
+          <Notice tone="warn" title={`비어 있는 항목: ${d.companyInfoMissing.join(" · ")}`}>
+            사업자등록증을 보고 그대로 입력해주세요. 시스템이 임의로 채우지 않으며, 비어 있는 항목은 문서에서 빠집니다.
+          </Notice>
+        </div>
+      )}
+      <div className="grid gap-3 @3xl/main:grid-cols-2">
+        {COMPANY_INFO_FIELDS.map((x) => (
+          <Field key={x.k} label={`${x.label}${x.required ? "" : " (선택)"}`} hint={x.hint} htmlFor={`d-${x.k}`} error={cmd.error?.fieldErrors?.[x.k]}>
+            <Input id={`d-${x.k}`} value={f[x.k] ?? ""} maxLength={x.max} inputMode={x.inputMode} disabled={!isCeo} onChange={(e) => setF({ ...f, [x.k]: e.target.value })} data-testid={`doc-${x.k}`} />
+          </Field>
+        ))}
+      </div>
+      <ErrorBox error={cmd.error} />
+      {isCeo ? (
+        <div className="mt-4 flex justify-end">
+          <Button busy={cmd.busy} onClick={save} data-testid="doc-info-save">
             저장
           </Button>
         </div>

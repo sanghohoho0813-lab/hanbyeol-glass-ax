@@ -2,7 +2,7 @@
 /** 거래처: 주문 진행 — 9단계 진행 · 품목별 수량(생산·합격·출하) · 출하·인수 확인 · 청구·입금 · 취소 요청 · 재주문 */
 import { use } from "react";
 import { useRouter } from "next/navigation";
-import { RotateCcw, Truck } from "lucide-react";
+import { Printer, RotateCcw, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, SHIP_STATUS } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
@@ -12,7 +12,7 @@ import { Attachments } from "@/components/files/Attachments";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { Steps } from "@/components/portal/Steps";
 import { ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
-import { Badge, Card, KV, Meter, Notice } from "@/components/ui/ui";
+import { Badge, Card, KV, LinkButton, Meter, Notice } from "@/components/ui/ui";
 
 interface OD {
   order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; step: number; steps: string[] };
@@ -111,6 +111,11 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                       </span>
                       <span className="flex items-center gap-2">
                         <SB map={SHIP_STATUS} v={s.status} />
+                        {["DISPATCHED", "DELIVERED"].includes(s.status) && (
+                          <LinkButton href={href(`/portal/orders/${o.id}/print/${s.id}`)} size="sm" variant="ghost" icon={<Printer size={14} />} testid="portal-shipment-print" label={`${s.shipment_no} 거래명세서 보기`}>
+                            거래명세서
+                          </LinkButton>
+                        )}
                         {s.status === "DISPATCHED" && (
                           <ReadOnlyGuard>
                             <CmdButton name="shipment.deliver" args={{ shipmentId: s.id, expectedVersion: s.version, receivedBy: "" }} size="sm" variant="primary" done="인수 완료로 기록했습니다." confirm={{ title: "인수 확인", body: "현장에서 물건을 받으셨나요? 인수 완료로 기록합니다.", ok: "받았습니다" }} testid="portal-deliver">

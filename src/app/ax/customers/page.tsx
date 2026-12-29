@@ -48,6 +48,13 @@ export default function CustomersPage() {
 function Customers() {
   const sp = useSearchParams();
   const [tab, setTab] = useState<"list" | "inquiries">(sp.get("tab") === "inquiries" ? "inquiries" : "list");
+  // 알림·검색에서 문의를 열면(같은 화면에 있어도) 그 문의로 바꾼다
+  const linked = sp.get("tab") === "inquiries" ? `${sp.get("i") ?? "list"}` : "";
+  const [seen, setSeen] = useState(linked);
+  if (linked !== seen) {
+    setSeen(linked);
+    if (linked) setTab("inquiries");
+  }
   const [text, setText] = useState("");
   const q = useQuery<Row[]>("customer.list", {});
   const { simple } = useView();
@@ -69,7 +76,7 @@ function Customers() {
         )}
       </div>
       {tab === "inquiries" ? (
-        <InquiryList initialOpen={sp.get("i")} />
+        <InquiryList key={linked} initialOpen={sp.get("i")} />
       ) : (
         <Card>
           <Q q={q} rows={6}>

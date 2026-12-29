@@ -340,6 +340,58 @@ html[data-motion="reduce"] *::after {
   background: white;
 }
 
+/* 출력 문서 (견적서·거래명세서·작업지시서) — A4 종이 모양. 화면에서는 폭에 맞춰 축소(--doc-zoom), 인쇄는 실제 크기 */
+.doc-paper {
+  width: 794px;
+  min-height: 1123px;
+  padding: 44px 46px;
+  background: #fff;
+  color: #16191d;
+  font-size: 13px;
+  line-height: 1.5;
+  zoom: var(--doc-zoom, 1);
+}
+.doc-paper table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc-paper th,
+.doc-paper td {
+  border: 1px solid #c4cad1;
+  padding: 5px 7px;
+  vertical-align: middle;
+}
+.doc-paper th {
+  background: #f3f5f7;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.doc-paper .keep {
+  break-inside: avoid;
+}
+.doc-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.doc-watermark span {
+  transform: rotate(-28deg);
+  font-size: 58px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: rgb(190 60 50 / 0.13);
+}
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
 @media print {
   .no-print {
     display: none !important;
@@ -347,5 +399,46 @@ html[data-motion="reduce"] *::after {
   /* 인쇄·PDF 저장에도 같은 서체 */
   body {
     font-family: var(--font-sans);
+  }
+  /* 문서 화면: 메뉴·여백을 걷어내고 종이 내용만 (문서가 아닌 화면의 인쇄 모습은 그대로) */
+  html:has(.doc-paper) {
+    font-size: 16px;
+  }
+  body:has(.doc-paper),
+  body:has(.doc-paper) .doc-shell {
+    background: #fff !important;
+    min-height: 0 !important;
+  }
+  body:has(.doc-paper) main {
+    max-width: none !important;
+    padding: 0 !important;
+    container-type: normal;
+  }
+  body:has(.doc-paper) .doc-hide-print {
+    display: none !important;
+  }
+  .doc-frame,
+  .doc-paper {
+    display: block !important;
+    width: auto !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    zoom: 1 !important;
+  }
+  .doc-paper {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .doc-paper tr,
+  .doc-paper figure {
+    break-inside: avoid;
+  }
+  .doc-paper thead {
+    display: table-header-group;
   }
 }

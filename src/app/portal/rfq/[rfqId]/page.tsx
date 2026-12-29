@@ -2,7 +2,7 @@
 /** 거래처: 견적 요청 상세 — 견적 확인 → 수락·발주 / 변경 요청 / 거절 · 요청 철회. 내부 원가·마진·생산 정보는 서버 응답에 없다. */
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, CheckCircle2, FileDown } from "lucide-react";
+import { CalendarClock, CheckCircle2, FileDown, Printer } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { EDGE_LABEL, PRODUCT_LABEL } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
@@ -11,7 +11,7 @@ import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, ErrorBox, Field, Input, KV, Notice } from "@/components/ui/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice } from "@/components/ui/ui";
 
 interface RD {
   rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean; replyBy: string | null };
@@ -26,6 +26,7 @@ interface RD {
 export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: string }> }) {
   const { rfqId } = use(params);
   const q = useQuery<RD>("portal.rfq", { rfqId });
+  const { href } = usePortal();
   return (
     <Q q={q} rows={8}>
       {(d) => {
@@ -125,7 +126,10 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                     <p className="mt-0.5 text-ink-2">지난 날짜로 납기를 약속하지 않도록 막아 두었습니다. &lsquo;새 출하일 요청&rsquo;을 누르면 같은 품목·수량으로 요청되고, 담당자가 지금 생산 일정으로 금액·출하일을 다시 계산해 새 견적을 보내드립니다.</p>
                   </div>
                 )}
-                <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+                  <LinkButton href={href(`/portal/rfq/${d.rfq.id}/print/${qt.id}`)} variant="ghost" className="mr-auto -ml-2" icon={<Printer size={16} />} testid="portal-quote-print">
+                    견적서 인쇄 · PDF
+                  </LinkButton>
                   <ReadOnlyGuard>
                     {shipPassed && (qt.status === "SENT" || qt.status === "ACCEPTED") && (
                       <>

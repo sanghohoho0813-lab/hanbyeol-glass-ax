@@ -22,6 +22,13 @@ export function day(v: string | Date | null | undefined) {
   if (Number.isNaN(d.getTime())) return "—";
   return new Intl.DateTimeFormat("ko-KR", { timeZone: tz, month: "numeric", day: "numeric", weekday: "short" }).format(d);
 }
+/** 시각만 "08:30" (한국 시간) */
+export function hm(v: string | Date | null | undefined) {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(d);
+}
 /** 시각을 한국 날짜 문자열(YYYY-MM-DD)로 */
 export function ymd(v: string | Date | null | undefined) {
   if (!v) return "";

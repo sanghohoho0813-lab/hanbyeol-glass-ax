@@ -297,5 +297,15 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   await run("calibration.propose", "ceo", {}, at(0, 7));
   await run("kpi.baseline", "ceo", { kpiKey: "KPI3_QUOTE_LEAD_HOURS", periodFrom: todaySeoul(at(120)), periodTo: todaySeoul(at(90)), value: 26, sampleN: 30, method: "데모 기준값 — 실제 기준값은 현장 기록(견적 요청 접수~발송 시각)으로 측정해야 함", source: "DEMO" }, at(0, 7));
   await run("evidence.sync", "ceo", {}, now);
+  // 지난 업무를 한꺼번에 만들었으므로, 어제 오전까지의 알림은 각자 읽은 것으로 둔다 (최근 일만 새 알림으로 보이게)
+  await asSystem((tx) =>
+    tx.query(
+      `insert into notification_reads (company_id, member_id, notification_id, read_at)
+         select n.company_id, m.id, n.id, n.created_at from notifications n join members m on m.company_id = n.company_id
+          where n.company_id = $1 and n.created_at < $2 and ((n.audience = 'CUSTOMER' and m.customer_id = n.customer_id) or (n.audience <> 'CUSTOMER' and m.role <> 'customer'))
+       on conflict do nothing`,
+      [companyId, at(1, 9).toISOString()],
+    ),
+  );
   return { companyId, members };
 }

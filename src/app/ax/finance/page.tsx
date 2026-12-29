@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Download, Truck } from "lucide-react";
+import { Download, Printer, Truck } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { INVOICE_STATUS, ORDER_STATUS_LABEL, ORDER_TONE, PAY_METHOD, SHIP_STATUS } from "@/lib/client/labels";
@@ -13,7 +13,7 @@ import { CaseNo, Q, SB, Section, VBars } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CmdForm } from "@/components/forms/CmdForm";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Badge, Button, Empty, ErrorBox, Field, Input, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
+import { Badge, Button, Empty, ErrorBox, Field, Input, LinkButton, PageHead, Stat, Tabs, cx } from "@/components/ui/ui";
 
 interface FD {
   ready: { id: string; case_no: string; status: string; promised_date: string | null; planned_ship_date: string | null; site_name: string; ship_to: string; customer_name: string; lines: { id: string; lineNo: number; description: string; qty: number; passed: number; shipped: number }[] | null }[];
@@ -176,6 +176,9 @@ function Shipments({ d, priceOk }: { d: FD; priceOk: boolean }) {
               <div className="flex flex-wrap items-center gap-1.5">
                 <SB map={SHIP_STATUS} v={s.status} />
                 {priceOk && s.invoiced && <Badge tone="ok">청구됨</Badge>}
+                <LinkButton href={`/ax/finance/shipments/${s.id}/print`} size="sm" variant="ghost" icon={<Printer size={14} />} testid="shipment-print" label={`${s.shipment_no} ${priceOk ? "거래명세서" : "출고증"} 보기`}>
+                  {priceOk ? "거래명세서" : "출고증"}
+                </LinkButton>
                 {s.status === "PLANNED" && (
                   <>
                     <CmdForm

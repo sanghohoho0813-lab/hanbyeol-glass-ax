@@ -60,6 +60,8 @@ export const BACKUP_TABLES = [
   // 업무 이벤트를 실증에 반영했는지 기록 — 빠지면 복원 뒤 모든 이벤트를 다시 처리해 증거가 중복된다
   "evidence_processed",
   "ai_action_log",
+  "notifications",
+  "notification_reads",
   "audit_log",
 ] as const;
 

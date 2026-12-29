@@ -2,7 +2,7 @@
 /** 재단 계획 상세 — 배치도 · 일반 방식 대비 · 포함 조각 · 강화로 적재 · 원판 재고 이동 · 재단 완료(실제 사용 원판·잔재 기록) */
 import Link from "next/link";
 import { use, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Printer, X } from "lucide-react";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { LOAD_STATUS, PLAN_STATUS } from "@/lib/client/labels";
@@ -11,7 +11,7 @@ import { CaseNo, Q, SB, Section } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { FurnaceBed, NestingView, type VizStock } from "@/components/viz/NestingView";
 import { useToast } from "@/components/ui/overlay";
-import { Badge, Button, Card, ErrorBox, Field, Input, Notice, PageHead, Select } from "@/components/ui/ui";
+import { Badge, Button, Card, ErrorBox, Field, Input, LinkButton, Notice, PageHead, Select } from "@/components/ui/ui";
 import { usePageCrumb } from "@/components/shell/crumb";
 
 interface Metrics {
@@ -47,6 +47,8 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
         const m = p.metrics;
         const b = p.baseline_metrics;
         const bed = cfg.data?.config.furnace;
+        // it.pieces는 완제품 장수 — 접합은 한 장에 여러 판을 자르므로 조각 수는 배치도에서 센다
+        const cutOf = (ref: string) => p.layout.reduce((t, s) => t + s.placements.filter((x) => x.ref === ref).length, 0);
         return (
           <div>
             <PageHead
@@ -61,7 +63,11 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
               title={`${p.plan_no} · ${p.material_id}`}
               sub={`${p.engine_version} · ${p.algorithm} · 작성 ${dt(p.created_at)}${p.released_at ? ` · 지시 ${dt(p.released_at)}` : ""}${p.cut_at ? ` · 재단 ${dt(p.cut_at)}` : ""}`}
               right={
-                canAct && (
+                <>
+                  <LinkButton href={`/ax/production/plans/${p.id}/print`} icon={<Printer size={16} />} testid="plan-print">
+                    작업지시서
+                  </LinkButton>
+                  {canAct && (
                   <>
                     {p.status === "PLANNED" && (
                       <CmdButton name="plan.release" args={{ planId: p.id, expectedVersion: p.version }} variant="primary" done="작업 지시했습니다." testid="plan-release">
@@ -74,7 +80,8 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                       </ReasonButton>
                     )}
                   </>
-                )
+                  )}
+                </>
               }
             />
             {m.shortageSheets > 0 && <Notice tone="bad" title={`원판 ${m.shortageSheets}장 부족`}>입고 후 작업 지시할 수 있습니다. 원판·잔재 최적화 화면에서 입고를 기록하세요.</Notice>}
@@ -101,7 +108,10 @@ export default function PlanPage({ params }: { params: Promise<{ planId: string 
                         <span className="min-w-0 truncate">
                           <CaseNo v={it.case_no} href={`/ax/orders/${it.order_id}`} /> {it.customer_name} · {it.line_no}. {it.description}
                         </span>
-                        <span className="num shrink-0 font-semibold">{it.pieces}조각</span>
+                        <span className="num shrink-0 text-right font-semibold">
+                          {cutOf(it.order_line_id)}조각
+                          {cutOf(it.order_line_id) !== it.pieces && <span className="block text-[0.72rem] font-normal text-ink-3">완제품 {it.pieces}장</span>}
+                        </span>
                       </li>
                     ))}
                   </ul>

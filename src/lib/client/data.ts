@@ -67,7 +67,16 @@ async function fetchQuery(key: string, name: string, args: unknown) {
 
 export function useQuery<T>(name: string | null, args: unknown = {}, opts: { poll?: number } = {}) {
   channel();
-  const key = name ? `${preview ?? ""}|${name}|${JSON.stringify(args)}` : "";
+  // 미리보기 대상도 구독한다 — 대상이 바뀐 순간 조회 결과가 아직 없으면(값이 그대로 '없음') 다시 그려지지 않아 옛 주소로 계속 기다리던 결함 방지
+  const target = useSyncExternalStore(
+    (f) => {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+    () => preview,
+    () => null,
+  );
+  const key = name ? `${target ?? ""}|${name}|${JSON.stringify(args)}` : "";
   const entry = useSyncExternalStore(
     (f) => {
       subs.add(f);

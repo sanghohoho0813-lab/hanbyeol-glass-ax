@@ -93,6 +93,7 @@ DB의 check 제약이 허용하지 않는 값은 저장 자체가 거부된다 (
 | `kpi_baselines.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `members.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `members.role` | `ceo` · `office` · `production` · `customer` |
+| `notifications.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `order_closeouts.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `orders.data_class` | `DEMO` · `TEST` · `PRACTICE` · `MIGRATED` · `LIVE` |
 | `orders.status` | `CONFIRMED` · `SCHEDULED` · `IN_PRODUCTION` · `READY_TO_SHIP` · `PARTIALLY_SHIPPED` · `SHIPPED` · `CLOSED` · `ON_HOLD` · `CANCELLED` |
