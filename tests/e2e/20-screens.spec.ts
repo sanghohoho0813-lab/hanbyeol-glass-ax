@@ -163,3 +163,49 @@ test("휴대폰: 견적 조정 창에서 품목·단가가 창 밖으로 넘치�
   }
   await ctx.close();
 });
+
+test("현장 입력 창: 자판으로 두 자리 수량을 끝까지 칠 수 있고, 휠에 값이 바뀌지 않으며, 남은 수량보다 많으면 바로 알린다 (PC·휴대폰)", async ({ browser }) => {
+  for (const [name, view] of [["PC", { viewport: { width: 1280, height: 900 } }], ["휴대폰", { ...devices["iPhone 13"] }]] as const) {
+    const ctx = await browser.newContext(view);
+    await prefs(ctx);
+    const page = await ctx.newPage();
+    await loginAs(page, "production");
+    const orders = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data.orders;
+    let opened = false;
+    for (const o of orders) {
+      await page.goto(`/ax/orders/${o.id}`);
+      const btn = page.getByTestId("result-CUT");
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      if (!(await btn.isVisible().catch(() => false)) || !(await btn.isEnabled())) continue;
+      await btn.click();
+      opened = true;
+      break;
+    }
+    expect(opened, `${name}: 재단 실적을 넣을 수 있는 주문`).toBe(true);
+    const box = page.getByRole("dialog");
+    const good = box.locator('input[id^="g-"]').first();
+    // 처음 커서: PC는 바로 칠 수 있는 첫 입력칸, 휴대폰은 자판이 창을 가리지 않게 입력칸이 아닌 곳
+    if (name === "PC") await expect(good).toBeFocused();
+    else await expect(box.getByRole("button", { name: "닫기" }).first()).toBeFocused();
+    await good.click();
+    for (const ch of "125") {
+      await page.keyboard.type(ch);
+      await page.waitForTimeout(80);
+    }
+    // 창이 열리며 0이 선택돼 있던 칸을 한 번 더 눌러도 '0125'로 보이지 않는다
+    await expect(good).toHaveValue("125");
+    await expect(good).toBeFocused();
+    await expect(box.getByTestId("qty-rest").first()).toContainText("많이 적었습니다");
+    if (name === "PC") {
+      const b = (await good.boundingBox())!;
+      await page.mouse.move(b.x + 10, b.y + 10);
+      for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100);
+      await expect(good).toHaveValue("125");
+    }
+    // 여러 글자 메모도 끊기지 않는다
+    await box.locator("#rn").click();
+    await page.keyboard.type("외주 재단분", { delay: 40 });
+    await expect(box.locator("#rn")).toHaveValue("외주 재단분");
+    await ctx.close();
+  }
+});

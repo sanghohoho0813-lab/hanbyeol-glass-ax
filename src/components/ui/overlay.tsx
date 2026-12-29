@@ -30,6 +30,12 @@ export function useOverlay(open: boolean, onClose: () => void) {
   const first = useRef(pathname);
   const prevFocus = useRef<HTMLElement | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  // 부르는 쪽은 대개 onClose={() => setOpen(false)}처럼 그릴 때마다 새 함수를 넘긴다. 아래 효과가 그 함수에 매이면
+  // 글자를 하나 칠 때마다 창을 다시 연 것처럼 되어 커서가 입력칸에서 빠지고, '12'를 쳐도 '1'만 들어간다 → 최신 함수는 ref로 본다
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     prevFocus.current = document.activeElement as HTMLElement | null;
@@ -37,7 +43,7 @@ export function useOverlay(open: boolean, onClose: () => void) {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
       if (e.key === "Tab" && panel.current) {
         const f = panel.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
@@ -54,18 +60,26 @@ export function useOverlay(open: boolean, onClose: () => void) {
       }
     };
     document.addEventListener("keydown", key);
-    setTimeout(() => panel.current?.querySelector<HTMLElement>("[data-autofocus], input, select, textarea, button")?.focus(), 30);
+    // 처음 커서: PC는 첫 입력칸(바로 칠 수 있게) · 손가락으로 쓰는 기기는 자판이 창을 가리지 않게 창의 첫 버튼
+    const start = setTimeout(() => {
+      const p = panel.current;
+      if (!p || p.contains(document.activeElement)) return;
+      const touch = window.matchMedia("(pointer: coarse)").matches;
+      const fields = "input:not([disabled]):not([type=checkbox]):not([type=radio]):not([type=file]), select:not([disabled]), textarea:not([disabled])";
+      (p.querySelector<HTMLElement>("[data-autofocus]") ?? (touch ? null : p.querySelector<HTMLElement>(fields)) ?? p.querySelector<HTMLElement>("button, a[href]"))?.focus();
+    }, 30);
     return () => {
+      clearTimeout(start);
       document.removeEventListener("keydown", key);
       unlockScroll();
       prevFocus.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
   // 경로가 바뀌면 닫는다 (브라우저 뒤로가기 포함)
   useEffect(() => {
-    if (open && pathname !== first.current) onClose();
+    if (open && pathname !== first.current) close.current();
     first.current = pathname;
-  }, [pathname, open, onClose]);
+  }, [pathname, open]);
   return panel;
 }
 

@@ -48,13 +48,31 @@ export function pickDemo(accounts: DemoAccount[], side: DemoSide): DemoAccount |
   return (last && pool.find((a) => a.role === last.role && a.customerName === last.customerName)) ?? (side === "internal" ? pool.find((a) => a.role === "ceo") : undefined) ?? pool[0];
 }
 
-/** 데모 입장 대기 안내 — 서버가 새로 시작되면 데모 데이터를 실제 명령으로 만드느라 처음 한 번 오래 걸릴 수 있다 */
+/**
+ * 입장 대기 안내 — 데모 서버가 새로 시작되면 데모 데이터를 실제 명령으로 만드느라 처음 한 번 오래 걸린다.
+ * 오래 걸리는 것은 첫 요청(내가 누구인지 묻는 요청)이라, 그 답이 오기 전부터 보여야 멈춘 화면으로 보이지 않는다.
+ */
 export function DemoEnterNotice({ entering }: { entering: boolean }) {
-  if (!entering) return null;
+  const { ready, mode } = useSession();
+  const waiting = entering || !ready;
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    if (!waiting) return;
+    const t0 = Date.now();
+    const t = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [waiting]);
+  if (!waiting || (!entering && sec < 2)) return null;
   return (
-    <p className="mb-3 text-[0.86rem] font-semibold text-ink-2" role="status" data-testid="demo-entering">
-      데모 계정으로 들어가는 중입니다 · 서버가 새로 시작된 경우 데모 데이터를 준비하느라 처음 한 번 30초 정도 걸릴 수 있습니다.
-    </p>
+    <div className="mb-4 max-w-[60ch] text-[0.86rem] leading-relaxed text-ink-2" data-testid="demo-entering">
+      <p className="font-semibold" role="status">
+        {mode === "live" ? "서버 응답을 기다리고 있습니다." : entering ? "데모 계정으로 들어가는 중입니다." : "데모 서버를 켜고 데모 데이터를 준비하고 있습니다."}
+      </p>
+      <p className="text-ink-3">
+        {mode === "live" ? "인터넷 연결이 느리면 더 걸릴 수 있습니다." : "한동안 쓰지 않아 서버가 새로 켜진 경우 처음 한 번 30초 정도 걸릴 수 있습니다. 그다음 화면부터는 바로 열립니다."}
+        {sec >= 2 && <span className="tnum" aria-hidden> · {sec}초째</span>}
+      </p>
+    </div>
   );
 }
 

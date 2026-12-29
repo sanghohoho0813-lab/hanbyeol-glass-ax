@@ -1,11 +1,11 @@
 "use client";
 /** 생산 실적 · 품질 검사 입력/정정 (현장 입력 — 큰 숫자 칸, 줄별 입력, 서버가 단계별 상한을 검사) */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import { useCommand } from "@/lib/client/data";
 import { DEFECT_CAUSE, DEFECT_TYPE, STAGE_LABEL } from "@/lib/client/labels";
 import { Modal, useToast } from "@/components/ui/overlay";
-import { Button, ErrorBox, Field, Input, Notice, Select, Textarea } from "@/components/ui/ui";
+import { Button, ErrorBox, Field, Input, Notice, Select, Textarea, cx } from "@/components/ui/ui";
 
 export interface FormLine {
   id: string;
@@ -15,7 +15,53 @@ export interface FormLine {
   hint?: number;
 }
 
-const numIn = "h-12 w-24 text-center text-[1.05rem] font-bold num";
+/**
+ * 품목 한 줄 + 수량 두 칸 (실적·검사·정정 창이 함께 쓴다)
+ * 휴대폰: 이름이 한 줄 전체, 수량 칸은 그 아래 반씩 · PC: 이름과 수량이 나란히
+ */
+function QtyLine({ l, restLabel, a, b, children, action, testid }: { l: FormLine; restLabel?: string; a: QtyCell; b: QtyCell; children?: ReactNode; action?: ReactNode; testid?: string }) {
+  const over = l.hint === undefined ? 0 : a.value + b.value - l.hint;
+  return (
+    <div className="rounded-xl border border-line p-3" data-testid={testid}>
+      <div className="sm:flex sm:items-end sm:gap-3">
+        <div className="min-w-0 sm:flex-1">
+          <p className="text-[0.88rem] font-semibold">
+            {l.lineNo}. {l.description}
+          </p>
+          {l.hint !== undefined && restLabel && (
+            <p className={cx("num text-[0.76rem]", over > 0 ? "font-semibold text-bad" : "text-ink-3")} data-testid="qty-rest">
+              {restLabel} {l.hint}장{over > 0 && ` — ${over}장 많이 적었습니다`}
+            </p>
+          )}
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:mt-0 sm:flex">
+          {[a, b].map((c) => (
+            <Field key={c.id} label={c.label} htmlFor={c.id}>
+              <Input
+                id={c.id}
+                type="number"
+                min={0}
+                className="num h-12 w-full text-center text-[1.05rem] font-bold sm:w-24"
+                value={c.value}
+                onChange={(e) => c.onChange(Math.max(0, Math.round(Number(e.target.value)) || 0))}
+                data-testid={c.testid}
+              />
+            </Field>
+          ))}
+        </div>
+        {action && <div className="mt-2 sm:mt-0">{action}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+interface QtyCell {
+  id: string;
+  label: string;
+  value: number;
+  onChange: (n: number) => void;
+  testid?: string;
+}
 
 /** 남은 수량 채우기 — 채운 뒤 확인하고 저장한다 (바로 저장하지 않음) */
 function FillRest({ lines, onFill, label }: { lines: FormLine[]; onFill: () => void; label: string }) {
@@ -58,20 +104,15 @@ export function ResultButton({ orderId, lines, stage, label, variant = "secondar
           <p className="text-[0.82rem] text-ink-3">생산계획 없이 처리한 작업(수작업·외주 등)을 기록합니다. 계획대로 재단·강화한 경우에는 생산계획 화면의 &lsquo;재단 완료&rsquo;·&lsquo;강화로 완료&rsquo;를 쓰세요.</p>
           <FillRest lines={lines} onFill={() => setV(Object.fromEntries(lines.map((l) => [l.id, { good: l.hint ?? 0, defect: 0 }])))} label="남은 수량을 모두 양품으로" />
           {lines.map((l) => (
-            <div key={l.id} className="flex flex-wrap items-end justify-between gap-2 rounded-xl border border-line p-3">
-              <p className="min-w-0 flex-1 text-[0.84rem] font-semibold">
-                {l.lineNo}. {l.description}
-                {l.hint !== undefined && <span className="block text-[0.72rem] font-normal text-ink-3">남은 수량 {l.hint}</span>}
-              </p>
-              <Field label="양품" htmlFor={`g-${l.id}`}>
-                <Input id={`g-${l.id}`} type="number" inputMode="numeric" min={0} className={numIn} value={v[l.id]?.good ?? 0} onChange={(e) => setV({ ...v, [l.id]: { good: Math.max(0, Number(e.target.value) || 0), defect: v[l.id]?.defect ?? 0 } })} />
-              </Field>
-              <Field label="불량" htmlFor={`d-${l.id}`}>
-                <Input id={`d-${l.id}`} type="number" inputMode="numeric" min={0} className={numIn} value={v[l.id]?.defect ?? 0} onChange={(e) => setV({ ...v, [l.id]: { defect: Math.max(0, Number(e.target.value) || 0), good: v[l.id]?.good ?? 0 } })} />
-              </Field>
-            </div>
+            <QtyLine
+              key={l.id}
+              l={l}
+              restLabel="남은 수량"
+              a={{ id: `g-${l.id}`, label: "양품", value: v[l.id]?.good ?? 0, onChange: (n) => setV({ ...v, [l.id]: { good: n, defect: v[l.id]?.defect ?? 0 } }) }}
+              b={{ id: `d-${l.id}`, label: "불량", value: v[l.id]?.defect ?? 0, onChange: (n) => setV({ ...v, [l.id]: { defect: n, good: v[l.id]?.good ?? 0 } }) }}
+            />
           ))}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Field label="작업 시간(분)" htmlFor="wm">
               <Input id="wm" type="number" min={0} value={minutes} onChange={(e) => setMinutes(Math.max(0, Number(e.target.value) || 0))} />
             </Field>
@@ -99,60 +140,51 @@ function InspectionFields({ lines, v, setV }: { lines: FormLine[]; v: InspV; set
         const x = get(l.id);
         const defectSum = x.defects.reduce((s, d) => s + d.qty, 0);
         return (
-          <div key={l.id} className="rounded-xl border border-line p-3" data-testid={`insp-line-${l.lineNo}`}>
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <p className="min-w-0 flex-1 text-[0.84rem] font-semibold">
-                {l.lineNo}. {l.description}
-                {l.hint !== undefined && <span className="block text-[0.72rem] font-normal text-ink-3">검사 대기 {l.hint}장</span>}
-              </p>
-              <Field label="합격" htmlFor={`p-${l.id}`}>
-                <Input id={`p-${l.id}`} type="number" inputMode="numeric" min={0} className={numIn} value={x.passed} onChange={(e) => upd(l.id, { passed: Math.max(0, Number(e.target.value) || 0) })} data-testid={`insp-pass-${l.lineNo}`} />
-              </Field>
-              <Field label="불합격" htmlFor={`f-${l.id}`}>
-                <Input
-                  id={`f-${l.id}`}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  className={numIn}
-                  value={x.failed}
-                  onChange={(e) => {
-                    const f = Math.max(0, Number(e.target.value) || 0);
-                    upd(l.id, { failed: f, defects: f > 0 && x.defects.length === 0 ? [{ type: "BREAKAGE", cause: "UNKNOWN", qty: f }] : f === 0 ? [] : x.defects });
-                  }}
-                  data-testid={`insp-fail-${l.lineNo}`}
-                />
-              </Field>
-              {l.hint !== undefined && (
-                <Button size="sm" variant="ghost" onClick={() => upd(l.id, { passed: Math.max(0, (l.hint ?? 0) - x.failed) })}>
+          <QtyLine
+            key={l.id}
+            l={l}
+            restLabel="검사 대기"
+            testid={`insp-line-${l.lineNo}`}
+            a={{ id: `p-${l.id}`, label: "합격", value: x.passed, onChange: (n) => upd(l.id, { passed: n }), testid: `insp-pass-${l.lineNo}` }}
+            b={{
+              id: `f-${l.id}`,
+              label: "불합격",
+              value: x.failed,
+              onChange: (f) => upd(l.id, { failed: f, defects: f > 0 && x.defects.length === 0 ? [{ type: "BREAKAGE", cause: "UNKNOWN", qty: f }] : f === 0 ? [] : x.defects }),
+              testid: `insp-fail-${l.lineNo}`,
+            }}
+            action={
+              l.hint !== undefined && (
+                <Button size="sm" variant="secondary" className="w-full sm:w-auto" onClick={() => upd(l.id, { passed: Math.max(0, (l.hint ?? 0) - x.failed) })}>
                   나머지 합격
                 </Button>
-              )}
-            </div>
+              )
+            }
+          >
             {x.failed > 0 && (
               <div className="mt-2 space-y-2 rounded-lg bg-bad-soft/50 p-2">
                 <p className="text-[0.76rem] font-semibold text-bad">
                   불량 내용 (합계 {defectSum} / 불합격 {x.failed}) — 유형·원인을 남겨야 재작업 지시와 원인 분석이 됩니다
                 </p>
                 {x.defects.map((d, i) => (
-                  <div key={i} className="grid grid-cols-[1fr_1fr_5rem_auto] items-center gap-2">
-                    <Select value={d.type} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, type: e.target.value } : y)) })} aria-label="불량 유형" className="h-10">
+                  <div key={i} className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[1fr_1fr_5rem_auto]">
+                    <Select value={d.type} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, type: e.target.value } : y)) })} aria-label="불량 유형" className="h-11 sm:h-10">
                       {Object.entries(DEFECT_TYPE).map(([k, t]) => (
                         <option key={k} value={k}>
                           {t}
                         </option>
                       ))}
                     </Select>
-                    <Select value={d.cause} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, cause: e.target.value } : y)) })} aria-label="원인" className="h-10">
+                    <Select value={d.cause} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, cause: e.target.value } : y)) })} aria-label="원인" className="h-11 sm:h-10">
                       {Object.entries(DEFECT_CAUSE).map(([k, t]) => (
                         <option key={k} value={k}>
                           {t}
                         </option>
                       ))}
                     </Select>
-                    <Input type="number" min={1} value={d.qty} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, qty: Math.max(1, Number(e.target.value) || 1) } : y)) })} aria-label="수량" className="h-10" />
-                    <button type="button" onClick={() => upd(l.id, { defects: x.defects.filter((_, k) => k !== i) })} className="hov press rounded-lg p-1.5 text-ink-3 hover:text-bad" aria-label="불량 줄 삭제">
-                      <X size={16} />
+                    <Input type="number" min={1} value={d.qty} onChange={(e) => upd(l.id, { defects: x.defects.map((y, k) => (k === i ? { ...y, qty: Math.max(1, Number(e.target.value) || 1) } : y)) })} aria-label="수량" className="h-11 sm:h-10" />
+                    <button type="button" onClick={() => upd(l.id, { defects: x.defects.filter((_, k) => k !== i) })} className="hov press inline-flex h-11 items-center justify-center gap-1 justify-self-end rounded-lg px-3 text-[0.8rem] text-ink-3 hover:text-bad sm:h-9 sm:px-2" aria-label="불량 줄 삭제">
+                      <X size={16} /> <span className="sm:hidden">이 줄 삭제</span>
                     </button>
                   </div>
                 ))}
@@ -161,7 +193,7 @@ function InspectionFields({ lines, v, setV }: { lines: FormLine[]; v: InspV; set
                 </Button>
               </div>
             )}
-          </div>
+          </QtyLine>
         );
       })}
     </div>
@@ -248,17 +280,12 @@ export function CorrectButton({ kind, id, lines, initial }: { kind: "result" | "
             <InspectionFields lines={lines} v={iv} setV={setIv} />
           ) : (
             lines.map((l) => (
-              <div key={l.id} className="flex flex-wrap items-end justify-between gap-2 rounded-xl border border-line p-3">
-                <p className="min-w-0 flex-1 text-[0.84rem] font-semibold">
-                  {l.lineNo}. {l.description}
-                </p>
-                <Field label="양품" htmlFor={`cg-${l.id}`}>
-                  <Input id={`cg-${l.id}`} type="number" min={0} className={numIn} value={rv[l.id]?.good ?? 0} onChange={(e) => setRv({ ...rv, [l.id]: { good: Math.max(0, Number(e.target.value) || 0), defect: rv[l.id]?.defect ?? 0 } })} />
-                </Field>
-                <Field label="불량" htmlFor={`cd-${l.id}`}>
-                  <Input id={`cd-${l.id}`} type="number" min={0} className={numIn} value={rv[l.id]?.defect ?? 0} onChange={(e) => setRv({ ...rv, [l.id]: { defect: Math.max(0, Number(e.target.value) || 0), good: rv[l.id]?.good ?? 0 } })} />
-                </Field>
-              </div>
+              <QtyLine
+                key={l.id}
+                l={l}
+                a={{ id: `cg-${l.id}`, label: "양품", value: rv[l.id]?.good ?? 0, onChange: (n) => setRv({ ...rv, [l.id]: { good: n, defect: rv[l.id]?.defect ?? 0 } }) }}
+                b={{ id: `cd-${l.id}`, label: "불량", value: rv[l.id]?.defect ?? 0, onChange: (n) => setRv({ ...rv, [l.id]: { defect: n, good: rv[l.id]?.good ?? 0 } }) }}
+              />
             ))
           )}
           <Field label="정정 사유" required htmlFor={`cr-${id}`}>

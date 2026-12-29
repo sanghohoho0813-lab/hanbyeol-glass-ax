@@ -51,7 +51,7 @@ test("제조 불가 견적: 이유는 한 번만, 대안은 값과 금액까지 
   await phone.getByTestId("rfq-submit").click();
   await expect(phone).toHaveURL(/\/portal\/rfq\/rfq_/);
   await expect(phone.getByTestId("portal-fix-source")).toBeVisible();
-  const next = phone.url().match(/rfq_\w+/)![0];
+  const next = phone.url().match(/rfq_[\w-]+/)![0];
   expect(next).not.toBe(rfqId);
 
   // 사무실: 두 요청이 이어져 보이고 새 견적은 승인할 수 있다

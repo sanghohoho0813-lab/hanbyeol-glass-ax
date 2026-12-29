@@ -4,7 +4,7 @@
  * (휴대폰 컨텍스트 = Chromium + iPhone 13 에뮬레이션 · 실기기 아님)
  */
 import { devices, expect, test, type Browser, type Page } from "@playwright/test";
-import { api, BASE, loginAs, prefs } from "./helpers";
+import { api, BASE, loginAs, noHorizontalOverflow, prefs } from "./helpers";
 
 const { defaultBrowserType: _ignore, ...IPHONE } = devices["iPhone 13"];
 async function phone(browser: Browser, width?: number) {
@@ -271,4 +271,28 @@ test.describe("견적 유효기간 남은 날", () => {
     await expect(m.page.getByTestId("valid-left")).toContainText(label);
     await m.ctx.close();
   });
+});
+
+test("첫 접속이 오래 걸리면: 첫 응답이 오기 전부터 무엇을 하는 중인지와 경과 시간이 보이고, 빨리 열리면 나오지 않는다", async ({ browser }) => {
+  for (const path of ["/ax", "/portal"]) {
+    const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+    await prefs(ctx);
+    const page = await ctx.newPage();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    // 새로 켜진 서버처럼 '내가 누구인지' 첫 응답을 붙잡아 둔다
+    await page.route("**/api/auth/me", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(path);
+    const note = page.getByTestId("demo-entering");
+    await expect(note).toContainText("데모 데이터를 준비하고 있습니다");
+    await expect(note).toContainText(/[3-9]초째/, { timeout: 8000 });
+    await noHorizontalOverflow(page);
+    release();
+    await expect(note).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator("main h1, main h2").first()).toBeVisible();
+    await ctx.close();
+  }
 });

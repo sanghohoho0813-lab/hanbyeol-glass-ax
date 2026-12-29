@@ -98,6 +98,7 @@ npm run verify:deploy -- --wait 300  # v5.2 Q24: 배포 커밋 = 로컬 HEAD · 
 | 코드 대신 이름 | 재질·원판·이벤트 코드를 화면에 내보내지 않는다 (거래처: 서버에서 · 내부: `useGlass()` · 이벤트: `EVENT_LABEL`) | D-48 · `14·15-walk` |
 | 같은 숫자는 계산 하나 | 출하 예상 `shipForecast` · 거래처 날짜 문장 `shipOutlook` · 원판 소요 `materialPlan` · 남은 공정 `remainingWork` · 늦음 판단 `atRisk` · 대안 사양 `specFix` · 거래처별 실제 마진 `customerMargins` — 화면마다 따로 계산하지 않는다 | D-47 · D-50 · D-51 · D-53 · D-55 |
 | 일정·재고를 바꾸는 명령 | `command({ planning: "RESCHEDULE" \| "LOCK" })`을 단다 (잠금 → 전후 비교 → 전체 재계산) · 명령 안에서 따로 잠그지 않는다 | D-51 · `redteam7.test.ts` |
+| 입력 창·숫자 칸 | 커서 이동은 창이 열릴 때 한 번만 (`useOverlay`) · 숫자는 `Input` 하나로 (휠 무시·0 자동 선택) · 새 입력 화면은 E2E에서 `fill`만 쓰지 말고 자판으로도 친다 | D-56 · `walker.ts` · `20-screens` |
 | 조사 | 값 뒤의 조사는 `josa(값, "을")` — '을(를)'을 직접 쓰지 않는다 | `josa.test.ts` |
 | 날짜 표기 | 표 칸 `day()` · 문장 `dayText()` · 원본 `2026-12-30` 형식을 화면에 내보내지 않는다 | `20-screens` |
 | 배포 대조 | 푸시 후 배포 커밋 = 로컬 HEAD 확인 · 확인 못 하면 NOT RUN으로 보고 (로컬 통과를 배포 검증이라 쓰지 않음) | `scripts/verify-deploy.mjs` · Q24 |

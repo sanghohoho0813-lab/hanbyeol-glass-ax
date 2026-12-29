@@ -560,7 +560,7 @@ function PilotSection({ pilot, isCeo }: { pilot: PilotSettings; isCeo: boolean }
                 { k: "targetCount", label: "대상 수 (건)", type: "number", initial: pilot.targetCount },
                 { k: "exclusions", label: "제외 조건", type: "textarea", initial: pilot.exclusions },
                 { k: "stopCriteria", label: "중단 기준", type: "textarea", initial: pilot.stopCriteria },
-                { k: "cadence", label: "측정 주기", type: "text", initial: pilot.cadence },
+                { k: "cadence", label: "측정 주기", type: "textarea", initial: pilot.cadence },
               ]}
             />
           )}

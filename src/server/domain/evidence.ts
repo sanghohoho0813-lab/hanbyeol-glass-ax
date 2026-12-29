@@ -367,13 +367,14 @@ async function resolveMissionResults(tx: Tx, e: EventRow) {
 /** 결과 판정 기간이 지난 추천은 '결과 없음' · 이전 버전에서 실행된 추천은 결과 단계 채움 */
 async function closeMissionResults(tx: Tx, now: Date) {
   await tx.query(`update coach_missions set result_status = case when kind = any($1) then 'PENDING' else 'NOT_APPLICABLE' end where status = 'VERIFIED' and result_status is null`, [Object.keys(RESULT_RULES)]);
-  for (const [kind] of Object.entries(RESULT_RULES)) {
-    const days = resultWindowOf(kind);
-    await tx.query(
-      `update coach_missions set result_status = 'NO_RESULT', result_at = $1, result_note = $2 where kind = $4 and status = 'VERIFIED' and result_status = 'PENDING' and verified_at < $1::timestamptz - make_interval(days => $3)`,
-      [now.toISOString(), `실행 뒤 ${days}일 안에 결과 이벤트 없음`, days, kind],
-    );
-  }
+  // 모든 명령 뒤에 도는 계산 → 종류마다 따로 묻지 않고 한 번에 (종류별 판정 기간은 그대로)
+  const kinds = Object.keys(RESULT_RULES);
+  await tx.query(
+    `update coach_missions m set result_status = 'NO_RESULT', result_at = $1, result_note = '실행 뒤 ' || w.days || '일 안에 결과 이벤트 없음'
+     from unnest($2::text[], $3::int[]) as w(kind, days)
+     where m.kind = w.kind and m.status = 'VERIFIED' and m.result_status = 'PENDING' and m.verified_at < $1::timestamptz - make_interval(days => w.days)`,
+    [now.toISOString(), kinds, kinds.map((k) => resultWindowOf(k))],
+  );
 }
 
 /** 서울 시각 HH:mm (오늘이 아니면 MM-DD HH:mm) */

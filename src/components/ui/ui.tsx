@@ -1,7 +1,7 @@
 "use client";
 /** 기본 UI 부품 — 큰 글자·명확한 상태·모든 클릭 요소에 hover/pressed 피드백 */
 import Link from "next/link";
-import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type ChangeEvent, type FocusEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, type WheelEvent } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, OctagonX, RefreshCw } from "lucide-react";
 import type { ApiError } from "@/lib/client/api";
 
@@ -208,7 +208,23 @@ const inputCls = "h-11 rounded-xl border border-line-strong bg-surface px-3 text
 /** 너비 클래스(w-…)를 주면 기본 w-full 대신 그 값을 쓴다 */
 const widthOf = (c?: string) => (c && /(^|\s)(w-|max-w-full)/.test(c) ? "" : "w-full");
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...p }, ref) {
-  return <input ref={ref} className={cx(inputCls, widthOf(className), className)} {...p} />;
+  // 숫자 칸: 누르면 들어 있던 값이 통째로 선택된다 (0이 있는 칸에 2를 쳐서 20·02가 되지 않게) · 휴대폰은 숫자 자판
+  // 마우스 휠로 창을 내리다가 수량·단가가 몰래 바뀌지 않게, 휠이 닿으면 칸에서 빠져나온다
+  const num =
+    p.type === "number"
+      ? {
+          inputMode: p.step ? ("decimal" as const) : ("numeric" as const),
+          onFocus: (e: FocusEvent<HTMLInputElement>) => e.currentTarget.select(),
+          // 앞에 남은 0은 지운다 (0 뒤에 5를 쳐서 '05'로 보이지 않게 · 0.5는 그대로)
+          onChange: (e: ChangeEvent<HTMLInputElement>) => {
+            const el = e.currentTarget;
+            if (/^0\d/.test(el.value)) el.value = el.value.replace(/^0+(?=\d)/, "");
+            p.onChange?.(e);
+          },
+          onWheel: (e: WheelEvent<HTMLInputElement>) => e.currentTarget.blur(),
+        }
+      : {};
+  return <input ref={ref} className={cx(inputCls, widthOf(className), className)} {...p} {...num} />;
 });
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select({ className, children, ...p }, ref) {
   return (

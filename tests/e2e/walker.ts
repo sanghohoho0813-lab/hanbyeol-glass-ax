@@ -1,10 +1,11 @@
 /**
  * 클릭 전수 공통 도구 (06-walk PC · 14-walk-mobile 휴대폰·간편 보기)
  * 화면의 버튼·탭을 모두 눌러 보고, 대화상자는 열리는 것까지 확인하고 닫는다.
+ * 대화상자의 첫 입력칸에는 자판으로 두 글자를 실제로 쳐 본다 (값을 한 번에 채워 넣는 시험은 '첫 글자 뒤 커서가 빠지는' 결함을 놓쳤다)
  * 실패 기준: 화면 오류 · 내부 코드가 그대로 보이는 글자 · 콘솔 오류 · 서버 5xx · 빈 화면 · 다른 요소에 가려 누를 수 없는 버튼 · 닫히지 않는 대화상자
- *            (fit) 가로 넘침 · 화면 밖으로 나간 대화상자 · 좁은 칸에서 쪼개진 글자
+ *            (fit) 가로 넘침 · 화면 밖으로 나간 대화상자 · 좁은 칸에서 쪼개진 글자 · 끝이 잘린 입력값 (화면과 대화상자 모두)
  */
-import { devices, expect, test, type Browser, type Page } from "@playwright/test";
+import { devices, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { api, loginAs, prefs, type Who } from "./helpers";
 
 const SKIP = /logout|portal-logout|demo-reset|course-|present-start|tour-start|menu-open|device-|prefs|att-input/;
@@ -17,10 +18,10 @@ const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.
  * 눌린 글자: 한 줄에 몇 글자씩 3줄 이상으로 쪼개지거나, 좁은 칸에서 말줄임으로 거의 안 보이는 글자
  * (가로 넘침은 없지만 읽을 수 없는 상태 — '오늘의 업무' 접수함이 한 단어씩 세로로 쪼개지던 결함의 재발 방지)
  */
-const squeezed = (page: Page) =>
-  page.evaluate(() => {
+const squeezed = (page: Page, root = "main") =>
+  page.evaluate((sel) => {
     const out = new Set<string>();
-    const w = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
+    const w = document.createTreeWalker([...document.querySelectorAll(sel)].pop() ?? document.body, NodeFilter.SHOW_TEXT);
     while (w.nextNode()) {
       const t = (w.currentNode.textContent ?? "").trim();
       const el = w.currentNode.parentElement;
@@ -33,13 +34,41 @@ const squeezed = (page: Page) =>
       if ((lines >= 3 && t.length / lines < 5.5) || cut) out.add(`"${t.slice(0, 28)}" ${cut ? "말줄임으로 거의 안 보임" : `${lines}줄로 쪼개짐`}`);
     }
     return [...out].slice(0, 5);
-  });
+  }, root);
+
+/** 칸이 좁아 끝이 잘린 입력값 — '166530'이 '16653'으로 보이면 금액을 잘못 읽는다 (견적 조정 창 결함의 재발 방지) */
+const cutInputs = (page: Page, root = "main") =>
+  page.evaluate(
+    (sel) =>
+      [...([...document.querySelectorAll(sel)].pop()?.querySelectorAll("input") ?? [])]
+        .filter((i) => i.offsetParent && i.value && !["checkbox", "radio", "range", "file", "hidden"].includes(i.type) && i.scrollWidth > i.clientWidth + 1)
+        .map((i) => `${i.getAttribute("aria-label") ?? i.id ?? i.name}="${i.value.slice(0, 40)}"`)
+        .slice(0, 5),
+    root,
+  );
 
 /** 화면에 그대로 나온 내부 코드·계산 오류 글자 (예: REQUEST_ROUTED · undefined · NaN · -0원). 환경변수 이름은 운영 안내에 필요하므로 제외 */
 const rawCodes = async (page: Page) => {
   const t = await page.locator("main").innerText().catch(() => "");
   return [...new Set([...t.matchAll(/\b[A-Z]{2,}_[A-Z][A-Z_]*\b|\bundefined\b|\bNaN\b|\[object Object\]|(?<![\d.,])-0(?:원|%|\.0%)/g)].map((m) => m[0]))].filter((x) => !/^(CRON_SECRET|DATABASE_URL|APP_MODE|HB_[A-Z_]+|DB_[A-Z_]+|SETUP_CODE)$/.test(x)).slice(0, 5);
 };
+
+const FIELDS = ["", "[type=text]", "[type=number]", "[type=search]", "[type=email]", "[type=tel]"].map((t) => `input${t || ":not([type])"}:visible:not([disabled]):not([readonly])`).concat("textarea:visible:not([disabled]):not([readonly])").join(", ");
+
+/** 자판으로 '12'를 사람처럼 한 글자씩 — 첫 글자 뒤 화면이 다시 그려지면서 커서가 빠지면 '1'만 남는다 */
+async function typeTwo(page: Page, field: Locator): Promise<string> {
+  if (!(await field.count())) return "";
+  const name = await field.evaluate((e) => e.getAttribute("aria-label") ?? e.id ?? "").catch(() => "");
+  await field.click({ timeout: 3000 });
+  await field.press("ControlOrMeta+A");
+  for (const ch of "12") {
+    await page.keyboard.type(ch);
+    await page.waitForTimeout(60);
+  }
+  // 상한이 있는 수량 칸은 12가 상한으로 줄어드는 것이 맞다 → 값이 아니라 커서가 남아 있는지로 본다
+  const [value, focused] = await field.evaluate((e) => [(e as HTMLInputElement).value, document.activeElement === e] as const).catch(() => ["", true] as const);
+  return focused ? "" : `입력칸(${name})에 '12'를 쳤는데 커서가 빠져 '${value}'만 들어감`;
+}
 
 /** 대화상자가 화면 안에 있고 닫을 수 있는가 */
 async function checkDialog(page: Page, where: string, problems: string[], fit: boolean) {
@@ -69,7 +98,11 @@ async function checkDialog(page: Page, where: string, problems: string[], fit: b
       return "";
     });
     if (inner) problems.push(`${where}: 대화상자 안 내용이 옆으로 넘침 — ${inner}`);
+    for (const x of await squeezed(page, '[role="dialog"]')) problems.push(`${where}: 대화상자 안 글자가 눌림 — ${x}`);
+    for (const x of await cutInputs(page, '[role="dialog"]')) problems.push(`${where}: 대화상자 입력값이 잘림 — ${x}`);
   }
+  const lost = await typeTwo(page, dlg.last().locator(FIELDS).first());
+  if (lost) problems.push(`${where}: 대화상자 ${lost}`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(80);
   if (await dlg.count()) {
@@ -94,6 +127,13 @@ async function walk(page: Page, path: string, problems: string[], stats: { click
     const o = await overflowOf(page);
     if (o > 1) problems.push(`${path}: 가로 넘침 ${o}px`);
     for (const x of await squeezed(page)) problems.push(`${path}: 글자가 눌림 — ${x}`);
+    for (const x of await cutInputs(page)) problems.push(`${path}: 입력값이 잘림 — ${x}`);
+    const fields = Math.min(await main.locator(FIELDS).count(), 4);
+    for (let i = 0; i < fields; i++) {
+      const lost = await typeTwo(page, main.locator(FIELDS).nth(i));
+      if (lost) problems.push(`${path}: ${lost}`);
+    }
+    if (fields) await open();
   }
   const n = Math.min(await page.locator(TARGETS).count(), 45);
   for (let i = 0; i < n; i++) {
@@ -155,18 +195,21 @@ async function phone(browser: Browser, who: Who, view: "standard" | "simple") {
   return { ctx, page };
 }
 
+/** 상태마다 화면과 버튼이 다르므로 상태별로 하나씩 (목록 맨 위 하나만 보면 다른 상태에서만 나오는 창을 놓친다) */
+const eachStatus = <T extends { status: string }>(rows: T[], max: number) => rows.filter((r, i) => rows.findIndex((x) => x.status === r.status) === i).slice(0, max);
+
 /** 상세 화면 주소는 그 계정이 볼 수 있는 실제 기록에서 고른다 */
 async function detail(page: Page, who: Who) {
   if (who.startsWith("customer")) {
-    const h = (await api<{ orders: { id: string }[]; rfqs: { id: string }[] }>(page, "portal.home")).body.data;
-    return [...(h.rfqs[0] ? [`/portal/rfq/${h.rfqs[0].id}`] : []), ...(h.orders[0] ? [`/portal/orders/${h.orders[0].id}`] : [])];
+    const h = (await api<{ orders: { id: string; status: string }[]; rfqs: { id: string; status: string }[] }>(page, "portal.history")).body.data;
+    return [...eachStatus(h.rfqs, 4).map((r) => `/portal/rfq/${r.id}`), ...eachStatus(h.orders, 3).map((o) => `/portal/orders/${o.id}`)];
   }
-  const board = (await api<{ orders: { id: string }[]; plans: { id: string }[] }>(page, "prod.board")).body.data;
-  const plan = board.plans[0] ? [`/ax/production/plans/${board.plans[0].id}`] : [];
+  const board = (await api<{ orders: { id: string; status: string }[]; plans: { id: string; status: string }[] }>(page, "prod.board")).body.data;
+  const plan = eachStatus(board.plans, 3).map((p) => `/ax/production/plans/${p.id}`);
   if (who === "production") return plan;
-  const rfq = (await api<{ id: string }[]>(page, "rfq.list")).body.data[0];
+  const rfqs = eachStatus((await api<{ id: string; status: string }[]>(page, "rfq.list")).body.data, 5);
   const cust = (await api<{ id: string }[]>(page, "customer.list")).body.data[0];
-  return [`/ax/quotes/${rfq.id}`, ...(board.orders[0] ? [`/ax/orders/${board.orders[0].id}`] : []), `/ax/customers/${cust.id}`, ...plan];
+  return [...rfqs.map((r) => `/ax/quotes/${r.id}`), ...eachStatus(board.orders, 3).map((o) => `/ax/orders/${o.id}`), `/ax/customers/${cust.id}`, ...plan];
 }
 
 const AX_DAILY = ["/ax", "/ax/quotes", "/ax/production", "/ax/quality", "/ax/finance", "/ax/customers"];
