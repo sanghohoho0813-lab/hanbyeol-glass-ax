@@ -4,7 +4,7 @@
  * 거래처명은 모두 가상이며 "(가상)"을 붙인다.
  */
 import type { LineSpec } from "@/lib/engine/types";
-import { todaySeoul } from "@/lib/engine/calendar";
+import { addDays, todaySeoul } from "@/lib/engine/calendar";
 import { hashPassword } from "../auth";
 import { asSystem, type Actor } from "../context";
 import { executeCommand, insertRow, newId } from "../kernel";
@@ -65,6 +65,8 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
     if (daysAgo <= 0 && t.getTime() > base - 60_000) return new Date(base - Math.max(1, (12 - hour) * 20) * 60_000);
     return t;
   };
+  /** 오늘(서울)부터 n일 뒤 날짜 — 희망 출하일용 (at은 미래 시각을 지금으로 당기므로 쓰지 않는다) */
+  const inDays = (n: number) => addDays(todaySeoul(now), n);
   const run = async <R = Record<string, unknown>>(name: string, who: string, args: unknown, when: Date): Promise<R> => {
     const def = COMMANDS[name];
     if (!def) throw new Error(`no command ${name}`);
@@ -226,7 +228,7 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   }
   // 출하 대기 (검사 합격 완료)
   {
-    const r = await request("A", [T("CL6", 1180, 1980, 18, { edge: "SEAMED" })], at(3, 9), { siteName: "음성 ○○주택 (가상)", requestedDate: todaySeoul(at(-2)) });
+    const r = await request("A", [T("CL6", 1180, 1980, 18, { edge: "SEAMED" })], at(3, 9), { siteName: "음성 ○○주택 (가상)", requestedDate: inDays(2) });
     await quoteSent(r.rfqId, at(3, 13));
     const o = await confirm("A", r.rfqId, at(2, 10), "PO-A-202");
     await produce(o, 1, { ship: false });
@@ -259,14 +261,14 @@ export async function seedDemo(now = new Date()): Promise<DemoIds> {
   }
   // 생산계획 수립됨 (작업 지시 대기)
   {
-    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(2, 10), { siteName: "음성 ○○공장 사무동 (가상)", requestedDate: todaySeoul(at(-9)) });
+    const r = await request("A", [T("CL8", 1600, 2100, 14), T("CL8", 700, 2100, 14)], at(2, 10), { siteName: "음성 ○○공장 사무동 (가상)", requestedDate: inDays(9) });
     await quoteSent(r.rfqId, at(2, 13));
     const o = await confirm("A", r.rfqId, at(1, 10), "PO-A-205");
     await run("plan.build", "production", { orderIds: [o] }, at(0, 8));
   }
   // 발주 확정 · 계획 전 (통합 생산 후보: CL8 · CL6)
   {
-    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(2, 10), { siteName: "괴산 ○○학교 (가상)", requestedDate: todaySeoul(at(-11)) });
+    const r = await request("D", [T("CL8", 1150, 1650, 10), T("CL8", 450, 1650, 10)], at(2, 10), { siteName: "괴산 ○○학교 (가상)", requestedDate: inDays(11) });
     await quoteSent(r.rfqId, at(2, 15));
     await confirm("D", r.rfqId, at(1, 10), "PO-D-206");
     const r2 = await request("E", [T("CL6", 1180, 1980, 12, { edge: "SEAMED" })], at(2, 11), { siteName: "충주 ○○주택 (가상)" });

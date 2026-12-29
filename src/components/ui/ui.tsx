@@ -82,8 +82,8 @@ export function Badge({ tone = "neutral", children, className, title, wrap }: { 
 export function PageHead({ title, sub, right, kicker }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; kicker?: ReactNode }) {
   return (
     <header className="mb-5 flex flex-wrap items-end justify-between gap-3 rise">
-      {/* 기준 폭 16rem: PC에서는 설명이 줄을 바꾸고 버튼은 오른쪽에 남는다 · 휴대폰에서는 버튼이 아래로 */}
-      <div className="min-w-0 flex-[1_1_16rem]">
+      {/* 기준 폭: 제목만 있는 화면 16rem · 상세 화면(kicker: 상태·번호 줄) 26rem — 버튼이 많으면 제목을 짜부라뜨리지 않고 버튼이 아래 줄로 */}
+      <div className={cx("min-w-0", kicker ? "flex-[1_1_26rem]" : "flex-[1_1_16rem]")}>
         {kicker && <div className="mb-1 text-[0.78rem] font-semibold tracking-wide text-ink-3">{kicker}</div>}
         {/* 휴대폰의 내부 AX는 상단 바가 같은 화면 이름을 이미 보여주므로 제목 줄을 겹쳐 쓰지 않는다 (globals.css · 읽어주기에는 그대로) */}
         <h1 className="page-h1 text-[1.45rem] font-extrabold leading-tight tracking-tight text-ink sm:text-[1.6rem] md:text-[1.75rem]" data-same={typeof title === "string" && !kicker ? "" : undefined}>
@@ -154,9 +154,14 @@ export function LoadingBlock({ rows = 4 }: { rows?: number }) {
 }
 
 export function ErrorBox({ error, retry }: { error: ApiError | Error | null | undefined; retry?: () => void }) {
+  // 긴 폼에서 저장이 거부됐을 때 이유가 화면 밖에 있으면 '버튼이 안 눌린다'로 보인다 → 안내가 보이는 곳까지 옮긴다
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   if (!error) return null;
   return (
-    <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-bad/30 bg-bad-soft px-4 py-3 text-[0.86rem] text-bad">
+    <div ref={ref} role="alert" className="flex scroll-my-4 items-start gap-2.5 rounded-xl border border-bad/30 bg-bad-soft px-4 py-3 text-[0.86rem] text-bad">
       <OctagonX size={18} className="mt-0.5 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{error.message}</p>

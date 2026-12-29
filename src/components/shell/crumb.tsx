@@ -72,6 +72,11 @@ export function usePageCrumb(label: string | null | undefined) {
   }, [label, set]);
 }
 
+/** 좁은 칸용 이름 — 사건·계획 번호와 '상세'를 뺀 화면 종류 (예: '주문 HB-2612-0010' → '주문') */
+export function shortPlace(label: string): string {
+  return label.replace(/\s+(?:[A-Z]{1,4}-[\w-]+|상세)$/, "") || label;
+}
+
 /** AX 상단 바의 현재 위치 + 제목 (+ 상세 화면 뒤로가기) */
 export function HeaderTitle({ clock }: { clock?: ReactNode }) {
   const path = usePathname();
@@ -119,8 +124,10 @@ export function HeaderTitle({ clock }: { clock?: ReactNode }) {
             )}
           </ol>
         </nav>
-        <p className={cx("truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]")} data-testid="page-title">
-          {title}
+        {/* 휴대폰은 버튼 5개 사이의 좁은 칸 → 사건번호까지 넣으면 '주문…'으로 잘린다. 종류만 쓰고 번호는 바로 아래 본문 제목에 */}
+        <p className={cx("truncate text-[1rem] font-extrabold text-ink lg:text-[1.05rem]")} title={title} data-testid="page-title">
+          <span className="lg:hidden">{shortPlace(title)}</span>
+          <span className="hidden lg:inline">{title}</span>
         </p>
         {clock}
       </div>
@@ -136,7 +143,7 @@ export function MobileCrumb({ className }: { className?: string }) {
   const parts = [c.group, c.item?.label, c.detail ? (label ?? c.detail.label) : null].filter(Boolean) as string[];
   return (
     <p className={cx("min-w-0 truncate text-[0.72rem] font-semibold text-ink-3", className)} aria-label={`현재 위치: ${parts.join(" › ")}`} data-testid="breadcrumb-mobile">
-      {parts.join(" › ")}
+      {parts.map(shortPlace).join(" › ")}
     </p>
   );
 }

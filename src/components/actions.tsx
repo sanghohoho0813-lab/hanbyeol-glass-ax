@@ -74,7 +74,8 @@ export function ReasonButton({ name, args, field = "reason", label = "사유", t
   }
   return (
     <>
-      <Button variant={variant} size={size} icon={icon} disabled={disabled} onClick={() => setOpen(true)} data-testid={testid}>
+      {/* 되돌리기 어려운 일은 여는 버튼을 조용하게, 마지막 확인 버튼만 빨갛게 */}
+      <Button variant={variant === "danger" ? "secondary" : variant} className={variant === "danger" ? "!text-bad" : undefined} size={size} icon={icon} disabled={disabled} onClick={() => setOpen(true)} data-testid={testid}>
         {children}
       </Button>
       <Modal

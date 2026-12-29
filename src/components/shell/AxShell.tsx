@@ -364,7 +364,7 @@ function PreviewButton({ compact }: { compact?: boolean }) {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} title="고객 화면 미리보기" aria-label="고객 화면 미리보기" className="hov press hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-2.5 text-[0.78rem] font-semibold text-ink-2 hover:border-line-strong hover:bg-surface-2 sm:inline-flex" data-testid="preview-open">
-        <Eye size={16} aria-hidden /> {!compact && <span className="hidden xl:inline">고객 화면 미리보기</span>}
+        <Eye size={16} aria-hidden /> {!compact && <span className="hidden min-[1400px]:inline">고객 화면 미리보기</span>}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="어느 거래처의 화면을 볼까요?">
         <p className="mb-3 text-[0.82rem] text-ink-3">선택한 거래처 계정과 같은 서버 권한으로 포털을 엽니다. 원가·마진·다른 거래처 정보는 서버에서 제외되어 화면에 도착하지 않으며, 저장은 할 수 없습니다(읽기 전용).</p>

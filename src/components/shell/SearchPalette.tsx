@@ -74,7 +74,7 @@ export function SearchButton({ onClick, compact }: { onClick: () => void; compac
       <span className={cx("sr-only", !compact && "xl:not-sr-only")}>검색</span>
       {!compact && (
         <span className="hidden items-center xl:inline-flex">
-          <kbd className="rounded-md border border-line bg-surface-2 px-1.5 text-[0.66rem] font-bold leading-5 text-ink-3">Ctrl K</kbd>
+          <kbd className="hidden rounded-md border border-line bg-surface-2 px-1.5 text-[0.66rem] font-bold leading-5 text-ink-3 min-[1400px]:inline">Ctrl K</kbd>
         </span>
       )}
     </button>

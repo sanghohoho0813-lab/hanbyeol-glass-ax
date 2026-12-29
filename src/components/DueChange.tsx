@@ -41,8 +41,8 @@ export function DueChange({ orderId, version, promised, forecast, size = "md", t
           type: "select",
           initial: "US",
           options: [
-            ["US", "한별강화 사정 (생산·자재 지연 등)"],
-            ["CUSTOMER", "거래처 요청 (현장 일정 변경 등)"],
+            ["US", "우리 사정 (생산·자재 지연)"],
+            ["CUSTOMER", "거래처 요청 (현장 일정)"],
           ],
           hint: "우리 사정이면 납기 준수율은 처음 약속일로 계속 잽니다.",
         },

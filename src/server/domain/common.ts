@@ -145,6 +145,22 @@ export function lineQtyOf(l: OrderLineRow, results: { stage: string; lines: { or
   return lineQty({ qty: l.qty, kind: l.spec.kind, plies: l.spec.plies as Ply[], results: recs, inspections: ins, shipped });
 }
 
+/**
+ * 주문 줄의 공정별 남은 개수 (제품 단위 · 접합유리도 완성품 1장이 1) — 일정 계산과 화면의 진행 막대가 같은 값을 쓴다.
+ * 뒤 공정 불량·검사 불합격만큼 앞 공정을 다시 거친다.
+ */
+export function stageLeft(l: OrderLineRow): { cut: number; temper: number; laminate: number; inspect: number } {
+  const p = lineProgress(l);
+  const insp = l.progress?.inspFailed ?? 0;
+  const pos = (n: number) => Math.max(0, n);
+  return {
+    cut: needCut(p),
+    temper: p.needsTemper ? pos(l.qty + (l.progress?.lamDef ?? 0) + insp - l.tempered_qty) : 0,
+    laminate: p.needsLaminate ? pos(l.qty + insp - l.laminated_qty) : 0,
+    inspect: pos(l.qty - l.passed_qty),
+  };
+}
+
 /** 아직 출하가 남은 주문 상태 (보류 제외) */
 export const TO_SHIP_STATUSES = ["CONFIRMED", "SCHEDULED", "IN_PRODUCTION", "READY_TO_SHIP", "PARTIALLY_SHIPPED"] as const;
 
@@ -165,14 +181,12 @@ export async function remainingWork(tx: Tx, cfg: FactoryConfig, mats: Material[]
   return use.map((o) => {
     const ls = lines.get(o.id) ?? [];
     const remain = (f: (l: OrderLineRow) => number) => ls.map((l) => ({ ...l.spec, qty: Math.max(0, f(l)) })).filter((l) => l.qty > 0);
-    // 공정별 남은 개수 (제품 단위): 뒤 공정 불량·검사 불합격만큼 앞 공정을 다시 거친다
-    const after = (l: OrderLineRow) => (l.progress?.lamDef ?? 0) + (l.progress?.inspFailed ?? 0);
     const of = (f: (l: OrderLineRow) => number, stages: string[]) => stageWork(remain(f), cfg, mm).filter((s) => stages.includes(s.stage));
     const stages = [
-      ...of((l) => needCut(lineProgress(l)), ["CUT", "DRILL", "EDGE"]),
-      ...of((l) => (lineProgress(l).needsTemper ? l.qty + after(l) - l.tempered_qty : 0), ["TEMPER"]),
-      ...of((l) => (lineProgress(l).needsLaminate ? l.qty + (l.progress?.inspFailed ?? 0) - l.laminated_qty : 0), ["LAMINATE"]),
-      ...of((l) => l.qty - l.passed_qty, ["INSPECT"]),
+      ...of((l) => stageLeft(l).cut, ["CUT", "DRILL", "EDGE"]),
+      ...of((l) => stageLeft(l).temper, ["TEMPER"]),
+      ...of((l) => stageLeft(l).laminate, ["LAMINATE"]),
+      ...of((l) => stageLeft(l).inspect, ["INSPECT"]),
     ];
     return { id: o.id, caseNo: o.case_no, label: o.customer_name, due: o.promised_date ?? undefined, priority: o.priority, release: "0000-00-00", stages, plannedShip: o.planned_ship_date, status: o.status };
   });

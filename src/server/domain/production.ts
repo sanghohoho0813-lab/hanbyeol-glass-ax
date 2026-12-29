@@ -7,7 +7,7 @@ import { materialMap } from "@/lib/engine/config";
 import { planFurnace, type FurnacePiece } from "@/lib/engine/furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestStock } from "@/lib/engine/nesting";
 import { needCut, readyForInspection } from "@/lib/engine/progress";
-import { compareSchedules, schedule, stageWork, type WorkItem } from "@/lib/engine/schedule";
+import { compareSchedules, schedule, STAGES, stageWork, type WorkItem } from "@/lib/engine/schedule";
 import { addWorkdays, isWorkday } from "@/lib/engine/calendar";
 import { ENGINE_VERSION, areaM2 } from "@/lib/engine/types";
 import { AppError, stateError } from "@/lib/shared/errors";
@@ -43,11 +43,14 @@ export async function rescheduleAll(cx: Cx) {
     if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: !it.onTime });
     await cx.tx.query(`update orders set planned_ship_date = $2 where id = $1`, [it.id, ship]);
     await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
-    let seq = 0;
+    // 일정에 남은 공정 = 아직 만들 것이 있다 → 재제작이 생기면 '완료'가 아니라 다시 '진행' (완료인데 미래 날짜로 보이던 문제)
+    // 일정에서 빠진 공정 = 남은 것이 없다 → 진행이던 공정은 '완료'
+    await cx.tx.query(`update production_jobs set status = 'DONE', updated_at = now() where order_id = $1 and status = 'IN_PROGRESS' and not (stage = any($2))`, [it.id, it.slots.map((s) => s.stage)]);
     for (const s of it.slots) {
-      seq++;
+      // 순서는 남은 공정끼리 다시 세지 않고 공정 고유 순서로 (끝난 공정과 번호가 겹치지 않게)
+      const seq = STAGES.indexOf(s.stage) + 1;
       await cx.tx.query(
-        `insert into production_jobs (id, company_id, order_id, stage, seq, planned_start, planned_end, work_sec, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'PLANNED') on conflict (order_id, stage) do update set planned_start = excluded.planned_start, planned_end = excluded.planned_end, work_sec = excluded.work_sec, seq = excluded.seq, updated_at = now()`,
+        `insert into production_jobs (id, company_id, order_id, stage, seq, planned_start, planned_end, work_sec, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'PLANNED') on conflict (order_id, stage) do update set planned_start = excluded.planned_start, planned_end = excluded.planned_end, work_sec = excluded.work_sec, seq = excluded.seq, status = case when production_jobs.status in ('DONE','IN_PROGRESS') then 'IN_PROGRESS' else excluded.status end, updated_at = now()`,
         [newId("job"), cx.actor.companyId, it.id, s.stage, seq, s.start, s.end, s.sec],
       );
     }

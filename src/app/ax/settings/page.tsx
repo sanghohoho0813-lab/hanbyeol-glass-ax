@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { call } from "@/lib/client/api";
 import { useCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
+import { COST_LABEL, FACTORY_GROUP, factoryLabel, flatNums } from "@/lib/client/configLabels";
 import { costConfirmed, costSourceLabel, EDGE_LABEL, INTERLAYER_LABEL, type CostParams, type FactoryConfig } from "@/lib/engine/config";
 import { won } from "@/lib/client/format";
 import { COMPANY_INFO_FIELDS, type CompanyInfo } from "@/lib/shared/companyInfo";
@@ -26,70 +27,6 @@ interface SD {
   mode: string;
 }
 
-const LABEL: Record<string, string> = {
-  kerfMm: "칼날 두께 (mm)",
-  trimMm: "원판 가장자리 다듬기 (mm)",
-  remnantTrimMm: "잔재 가장자리 여유 (mm)",
-  remnantMinShortMm: "잔재 최소 짧은 변 (mm)",
-  remnantMinLongMm: "잔재 최소 긴 변 (mm)",
-  remnantMinAreaM2: "잔재 최소 면적 (㎡)",
-  maxAspectRatio: "최대 가로세로 비",
-  warnAspectRatio: "주의 가로세로 비",
-  thinLargeAreaM2: "얇은 대형판 경고 면적 (㎡)",
-  thinMaxMm: "얇은 판 기준 두께 (mm)",
-  nearLimitRatio: "한계 근접 경고 비율",
-  minDiameterFactor: "구멍 지름 ≥ 두께 ×",
-  minEdgeFactor: "구멍~모서리 ≥ 두께 ×",
-  minSpacingFactor: "구멍 사이 ≥ 두께 ×",
-  warnCornerFactor: "꼭짓점 근접 경고 (두께 ×)",
-  maxPerPiece: "판당 최대 구멍 수",
-  bedWidthMm: "강화로 바닥 폭 (mm)",
-  bedLengthMm: "강화로 바닥 길이 (mm)",
-  gapMm: "적재 간격 (mm)",
-  heatSecPerMm: "가열 시간 (초/두께mm)",
-  loadOverheadSec: "1회 적재·배출 시간 (초)",
-  hsExtraSec: "배강도 추가 서냉 (초)",
-  hoursPerDay: "하루 가동 시간",
-  availability: "가동률 (0~1)",
-  planningUtilization: "계획 적재율 (0~1)",
-  maxLayers: "최대 접합 장수",
-  autoclaveCycleHours: "오토클레이브 1회 (시간)",
-  autoclaveAreaM2: "오토클레이브 1회 면적 (㎡)",
-  cyclesPerDay: "하루 오토클레이브 횟수",
-  m2PerHour: "시간당 ㎡",
-  opsPerHour: "시간당 작업 수",
-  mPerHour: "시간당 m",
-  shipLagDays: "검사 후 출하까지 (근무일)",
-  purchaseLeadDays: "원판 추가 입고 (근무일)",
-  promiseBufferDays: "약속 여유 (근무일)",
-  minShortMm: "최소 짧은 변",
-  minLongMm: "최소 긴 변",
-  maxShortMm: "최대 짧은 변",
-  maxLongMm: "최대 긴 변",
-};
-const GROUP: Record<string, string> = { cutting: "재단", sizeLimits: "크기 한계", "sizeLimits.TEMPER": "강화 크기", "sizeLimits.HS": "배강도 크기", "sizeLimits.ANNEALED": "일반 크기", "sizeLimits.LAMINATED": "접합 크기", holes: "타공", furnace: "강화로", laminating: "접합", "capacity.CUT": "재단 능력", "capacity.DRILL": "타공 능력", "capacity.EDGE": "연마 능력", "capacity.INSPECT": "검사 능력", handoffDays: "공정 간 대기 (근무일)", schedule: "출하 약속", cutAllowanceMm: "연마 여유 (mm)" };
-const COST_LABEL: Record<string, string> = {
-  cutPerPiece: "재단 (조각당 원)",
-  holeEach: "타공 (개당)",
-  notchEach: "따내기 (개당)",
-  cutoutEach: "도려내기 (개당)",
-  furnaceLoadCost: "강화로 1회 가동비",
-  hsLoadFactor: "배강도 가동비 배율",
-  layupPerM2: "접합 적층 (㎡당)",
-  autoclaveCycleCost: "오토클레이브 1회",
-  inspectPackPerM2: "검사·포장 (㎡당)",
-  packagingPerOrder: "주문당 포장",
-  deliveryBase: "운송 기본",
-  deliveryPerKg: "운송 (kg당)",
-  overheadRate: "간접비율 (%)",
-  breakageRate: "파손 예비율 (%)",
-  materialContingencyRate: "원판 예비율 (%)",
-  remnantCreditRate: "잔재 환입률 (%)",
-  targetMarginRate: "목표 마진 (%)",
-  floorMarginRate: "최소 마진 (%)",
-  priceRounding: "가격 반올림 단위",
-  vatRate: "부가세율 (%)",
-};
 /** 비율은 0.08 이 아니라 8(%)로 보여 주고 받는다 — 저장은 0~1 그대로 */
 const isRate = (k: string) => k.endsWith("Rate");
 const toPct = (v: number) => Math.round(v * 10_000) / 100;
@@ -234,16 +171,6 @@ function DocInfo({ d, isCeo }: { d: SD; isCeo: boolean }) {
   );
 }
 
-/** 설정 객체에서 숫자 항목만 평평하게 (묶음.항목 / 묶음.하위.항목) */
-function flatNums(obj: Record<string, unknown>, prefix = ""): [string, number][] {
-  const out: [string, number][] = [];
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "number") out.push([prefix + k, v]);
-    else if (v && typeof v === "object" && !Array.isArray(v)) out.push(...flatNums(v as Record<string, unknown>, `${prefix}${k}.`));
-  }
-  return out;
-}
-
 function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
   const cfg = d.config;
   const groups = ["cutting", "sizeLimits", "holes", "furnace", "laminating", "capacity", "handoffDays", "schedule"] as const;
@@ -281,15 +208,15 @@ function Factory({ d, isCeo }: { d: SD; isCeo: boolean }) {
           sub.set(key, [...(sub.get(key) ?? []), it]);
         }
         return (
-          <Section key={g} title={GROUP[g] ?? g} sub={g === "schedule" ? "약속 여유: 거래처 희망일이 없거나 맞출 수 없을 때, 계산된 가장 빠른 출하일에 더해 약속합니다. 0이면 여유 없이 가장 빠른 날을 약속합니다." : undefined}>
+          <Section key={g} title={FACTORY_GROUP[g] ?? g} sub={g === "schedule" ? "약속 여유: 거래처 희망일이 없거나 맞출 수 없을 때, 계산된 가장 빠른 출하일에 더해 약속합니다. 0이면 여유 없이 가장 빠른 날을 약속합니다." : undefined}>
             {[...sub.entries()].map(([sk, its]) => (
               <div key={sk} className="mb-3">
-                {sk !== g && <p className="mb-1.5 text-[0.78rem] font-bold text-ink-3">{GROUP[sk] ?? sk}</p>}
+                {sk !== g && <p className="mb-1.5 text-[0.78rem] font-bold text-ink-3">{FACTORY_GROUP[sk] ?? sk}</p>}
                 <div className="grid gap-3 @2xl/main:grid-cols-2 @5xl/main:grid-cols-4">
                   {its.map(([k, v]) => {
                     const editable = isCeo && k.split(".").length <= 3;
                     return (
-                      <Field key={k} label={LABEL[k.split(".").pop()!] ?? EDGE_LABEL[k.split(".").pop()!] ?? k.split(".").pop()} htmlFor={`fc-${k}`}>
+                      <Field key={k} label={factoryLabel(k)} htmlFor={`fc-${k}`}>
                         <Input id={`fc-${k}`} type="number" step="any" value={edit[k] ?? v} disabled={!editable} onChange={(e) => setEdit({ ...edit, [k]: Number(e.target.value) })} className={cx(edit[k] !== undefined && edit[k] !== v && "border-warn bg-warn-soft/40")} />
                       </Field>
                     );

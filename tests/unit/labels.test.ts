@@ -29,3 +29,14 @@ describe("이름표", () => {
     expect([won(-1), pct(-0.1), pct(-0.0006)]).toEqual(["-1원", "-10.0%", "-0.1%"]);
   });
 });
+
+describe("휴대폰 상단 짧은 이름", () => {
+  it("사건·계획 번호와 '상세'만 빼고, 이름은 그대로 둔다", async () => {
+    const { shortPlace } = await import("@/components/shell/crumb");
+    expect(shortPlace("주문 HB-2612-0010")).toBe("주문");
+    expect(shortPlace("생산계획 P-261229-01")).toBe("생산계획");
+    expect(shortPlace("견적 상세")).toBe("견적");
+    expect(shortPlace("한빛창호 (가상)")).toBe("한빛창호 (가상)");
+    expect(shortPlace("HB-2612-0010")).toBe("HB-2612-0010");
+  });
+});

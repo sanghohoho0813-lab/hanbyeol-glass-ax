@@ -12,7 +12,7 @@ import { mulberry32, type LineSpec } from "@/lib/engine/types";
 import { query } from "../kernel";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { stripNestCost } from "@/lib/engine/salesView";
-import { activeConfig, availableRemnants, feeTerms, lineProgress, materials, openWork, plannedOpenUnits, shipForecast, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
+import { activeConfig, availableRemnants, feeTerms, lineProgress, materials, openWork, plannedOpenUnits, shipForecast, stageLeft, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
 import { previewRush } from "../domain/production";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -114,7 +114,7 @@ export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], a
   const forecast = (TO_SHIP_STATUSES as readonly string[]).includes(o.status as string) ? ((await shipForecast(qx.tx, qx.today)).get(a.orderId) ?? null) : null;
   const shaped = lines.map((l) => {
     const p = lineProgress(l);
-    return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
+    return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), left: stageLeft(l), readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
   });
   return { forecast, order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events, canPrice: priceOk, canCost: costOk(qx.actor.role) };
 });

@@ -85,6 +85,34 @@ describe("지금 기준 출하 예상", () => {
     for (const o of b.orders.filter((x) => ["CONFIRMED", "SCHEDULED", "IN_PRODUCTION"].includes(x.status))) expect(o.planned_ship_date, o.case_no).toBe(o.forecast_ship);
   });
 
+  it("재제작이 남은 공정은 '완료'가 아니라 다시 '진행' · 남은 것이 없는 공정은 '완료'", async () => {
+    const o = (await rows<{ id: string }>(`select o.id from orders o join rework_orders w on w.order_id = o.id and w.status = 'OPEN' where o.status = 'IN_PRODUCTION' limit 1`))[0];
+    expect(o, "재제작이 열린 주문").toBeTruthy();
+    await c("production", "schedule.recompute", {});
+    const d = await q<{ jobs: { stage: string; seq: number; status: string; planned_start: string }[]; lines: { needCut: number }[] }>("production", "order.detail", { orderId: o.id });
+    expect(d.lines.reduce((s, l) => s + l.needCut, 0), "다시 재단할 조각").toBeGreaterThan(0);
+    for (const j of d.jobs) {
+      // 끝난 공정이 앞으로의 날짜를 갖거나, 남은 공정이 완료로 보이면 안 된다
+      if (j.status === "DONE") expect(j.planned_start <= "2026-11-30", `${j.stage} 완료인데 미래 날짜`).toBe(true);
+    }
+    expect(d.jobs.find((j) => j.stage === "CUT")!.status).toBe("IN_PROGRESS");
+    expect(new Set(d.jobs.map((j) => j.seq)).size, "공정 순서 번호 중복 없음").toBe(d.jobs.length);
+    expect(d.jobs.map((j) => j.stage)).toEqual(["CUT", "DRILL", "EDGE", "TEMPER", "LAMINATE", "INSPECT"].filter((x) => d.jobs.some((j) => j.stage === x)));
+  });
+
+  it("진행 막대: 접합유리는 완성품 기준으로 세어 다 재단하면 '완료' · 재제작이 있으면 남은 만큼 덜 찬다", async () => {
+    type D = { lines: { qty: number; cut_qty: number; tempered_qty: number; failed_qty: number; needsLaminate: boolean; left: { cut: number; temper: number; laminate: number; inspect: number } }[] };
+    const lam = (await rows<{ id: string }>(`select o.id from orders o join order_lines l on l.order_id = o.id where o.status = 'IN_PRODUCTION' and l.spec->>'kind' = 'LAMINATED' and l.cut_qty = l.qty limit 1`))[0];
+    expect(lam, "재단이 끝난 접합 주문").toBeTruthy();
+    const l = (await q<D>("production", "order.detail", { orderId: lam.id })).lines.find((x) => x.needsLaminate)!;
+    // 예전에는 분모에 겹수 2를 곱해 20/40으로 보였다
+    expect([l.cut_qty, l.cut_qty + l.left.cut]).toEqual([l.qty, l.qty]);
+    const rw = (await rows<{ id: string }>(`select o.id from orders o join rework_orders w on w.order_id = o.id and w.status = 'OPEN' where o.status = 'IN_PRODUCTION' limit 1`))[0];
+    const r = (await q<D>("production", "order.detail", { orderId: rw.id })).lines.find((x) => x.failed_qty > 0)!;
+    expect(r.left.cut).toBe(r.failed_qty);
+    expect(r.left.temper).toBe(r.failed_qty);
+  });
+
   it("만들 것이 끝난 주문은 잡아 둔 출하일을 지키고, 지난 날짜일 때만 다음 근무일로 옮긴다", async () => {
     const o = (await rows<{ id: string }>(`select id from orders where status = 'READY_TO_SHIP' limit 1`))[0];
     expect(o, "출하 준비 주문").toBeTruthy();

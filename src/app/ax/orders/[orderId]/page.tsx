@@ -27,6 +27,7 @@ interface Line {
   tempered_qty: number;
   laminated_qty: number;
   passed_qty: number;
+  left: { cut: number; temper: number; laminate: number; inspect: number };
   failed_qty: number;
   shipped_qty: number;
   unit_price: number | null;
@@ -98,7 +99,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                 </span>
               }
               title={`${o.customer_name}${o.site_name ? ` · ${o.site_name}` : ""}`}
-              sub={`발주 ${dt(o.confirmed_at)}${o.po_no ? ` · PO ${o.po_no}` : ""} · 약속 출하 ${day(o.promised_date)}${o.due_prev ? ` (이전 ${day(o.due_prev)} · ${o.due_change_cause === "CUSTOMER" ? "거래처 요청으로" : "우리 사정으로"} 변경)` : ""} · 계획 출하 ${o.planned_ship_date ? day(o.planned_ship_date) : "계획 전"}`}
+              sub={`발주 ${dt(o.confirmed_at)}${o.po_no ? ` · PO ${o.po_no}` : ""} · 약속 출하 ${day(o.promised_date)}${o.due_prev ? ` · 이전 약속 ${day(o.due_prev)} (${o.due_change_cause === "CUSTOMER" ? "거래처 요청" : "우리 사정"})` : ""} · 계획 출하 ${o.planned_ship_date ? day(o.planned_ship_date) : "계획 전"}`}
               right={
                 <>
                   {active && o.status !== "ON_HOLD" && (
@@ -136,7 +137,7 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
             {o.cancel_requested && <Notice tone="warn" title="거래처가 취소를 요청했습니다">{String(o.cancel_reason ?? "")} — 확인 후 &lsquo;취소&rsquo; 또는 거래처와 협의하세요.</Notice>}
             {late && (
               <Notice tone="warn" title={`약속일보다 ${d.forecast!.lateDays}일 늦을 것으로 보입니다`}>
-                남은 작업을 지금부터 진행하면 가장 빠른 출하는 <b className="num whitespace-nowrap">{day(d.forecast!.ship)}</b>입니다 (약속 <span className="num whitespace-nowrap">{day(o.promised_date)}</span>).
+                남은 작업을 지금부터 진행하면 가장 빠른 출하는 <b className="num whitespace-nowrap">{day(d.forecast!.ship)}</b>, 약속은 <span className="num whitespace-nowrap">{day(o.promised_date)}</span>입니다.
                 <span className="mt-2 flex flex-wrap items-center gap-2">
                   {!["READY_TO_SHIP", "PARTIALLY_SHIPPED"].includes(o.status) && (
                     <LinkButton href={`/ax/production?rush=${o.id}`} size="sm" className="min-h-[44px]">
@@ -181,12 +182,14 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                           </p>
                         </div>
                         <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[0.74rem] @xl:grid-cols-5">
-                          <Prog label="재단" v={l.cut_qty} of={l.qty * (l.needsLaminate ? 2 : 1)} />
-                          {l.needsTemper && <Prog label="강화" v={l.tempered_qty} of={l.qty * (l.needsLaminate ? 2 : 1)} />}
-                          {l.needsLaminate && <Prog label="접합" v={l.laminated_qty} of={l.qty} />}
+                          <Prog label="재단" v={l.cut_qty} of={l.cut_qty + l.left.cut} />
+                          {l.needsTemper && <Prog label="강화" v={l.tempered_qty} of={l.tempered_qty + l.left.temper} />}
+                          {l.needsLaminate && <Prog label="접합" v={l.laminated_qty} of={l.laminated_qty + l.left.laminate} />}
                           <Prog label={`검사 합격${l.failed_qty ? ` (불합격 ${l.failed_qty})` : ""}`} v={l.passed_qty} of={l.qty} tone={l.failed_qty ? "warn" : "ok"} />
                           <Prog label="출하" v={l.shipped_qty} of={l.qty} />
                         </div>
+                        {l.needsLaminate && <p className="mt-1 text-[0.72rem] text-ink-3">접합유리는 겹을 모두 갖춘 완성품 1장분을 1로 셉니다.</p>}
+                        {l.left.cut > 0 && l.failed_qty > 0 && <p className="mt-1 text-[0.72rem] font-semibold text-warn">불량 {l.failed_qty}장을 다시 만드는 중 — 재단부터 {l.left.cut}장 남음</p>}
                       </div>
                     ))}
                   </div>

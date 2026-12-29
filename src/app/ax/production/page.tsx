@@ -303,7 +303,7 @@ function LoadChart({ d }: { d: Board }) {
 function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
   const rows = useMemo(() => [...d.orders].sort((a, b) => (a.promised_date ?? "9") < (b.promised_date ?? "9") ? -1 : 1), [d.orders]);
   return (
-    <Section title="진행 주문 일정" sub="약속 출하일 순 · 계획 출하 = 계획을 세운 날의 계산 · 지금 기준 예상 = 오늘부터 남은 작업으로 다시 계산">
+    <Section title="진행 주문 일정" sub="약속 출하일 순 · 예상 출하는 오늘부터 남은 작업으로 다시 계산한 날짜">
       {rows.length === 0 ? (
         <Empty title="진행 중인 주문이 없습니다." />
       ) : (
@@ -315,8 +315,7 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                 <th>거래처</th>
                 <th>상태</th>
                 <th>약속</th>
-                <th>계획 출하</th>
-                <th>지금 기준 예상</th>
+                <th>예상 출하</th>
                 <th className="text-right">우선</th>
                 <th />
               </tr>
@@ -332,10 +331,10 @@ function OrdersCard({ d, onRush }: { d: Board; onRush: (id: string) => void }) {
                     <Badge tone={ORDER_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status as keyof typeof ORDER_STATUS_LABEL]}</Badge>
                   </td>
                   <td className="num" data-label="약속 출하">{day(o.promised_date)}</td>
-                  <td className="num" data-label="계획 출하">{o.planned_ship_date ? day(o.planned_ship_date) : <span className="text-ink-3">계획 전</span>}</td>
-                  <td className={cx("num", o.late && "font-bold text-bad")} data-label="지금 기준 예상">
-                    {day(o.forecast_ship)}
-                    {o.late && o.late_days > 0 && <span className="ml-1 whitespace-nowrap text-[0.74rem]">({o.late_days}일 늦음)</span>}
+                  <td className="num" data-label="예상 출하">
+                    <span className={cx("whitespace-nowrap", o.late && "font-bold text-bad")}>{o.forecast_ship ? day(o.forecast_ship) : "보류 중"}</span>
+                    {o.late && o.late_days > 0 && <span className="block whitespace-nowrap text-[0.74rem] font-bold text-bad">{o.late_days}일 늦음</span>}
+                    {o.planned_ship_date !== o.forecast_ship && o.forecast_ship && <span className="block whitespace-nowrap text-[0.72rem] text-ink-3">{o.planned_ship_date ? `계획 ${day(o.planned_ship_date)}` : "계획 전"}</span>}
                   </td>
                   <td className="num text-right" data-label="우선순위">{o.priority}</td>
                   <td className="text-right" data-c="act">
@@ -361,7 +360,7 @@ function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () =
   // 올려도 날짜가 같으면 '좋아짐'처럼 초록으로 보여 주지 않는다
   const gain = !!q.data?.before && !!q.data.after && q.data.after.shipDate < q.data.before.shipDate;
   return (
-    <Modal open onClose={onClose} title={`긴급 처리 미리보기 ${order ? `· ${order.case_no}` : ""}`} wide testid="rush-modal">
+    <Modal open onClose={onClose} title={<>긴급 처리 미리보기 {order && <span className="whitespace-nowrap">· {order.case_no}</span>}</>} wide testid="rush-modal">
       {q.loading ? (
         <LoadingBlock rows={4} />
       ) : q.error ? (
@@ -381,7 +380,7 @@ function RushModal({ orderId, onClose, order }: { orderId: string; onClose: () =
           </div>
           {order?.promised_date && q.data?.after && (
             <p className="text-[0.84rem] text-ink-2" data-testid="rush-promise">
-              약속 출하일 <b className="num">{day(order.promised_date)}</b> — {q.data.after.shipDate <= order.promised_date ? <b className="text-ok">최우선으로 올리면 지킬 수 있습니다</b> : <b className="text-bad">최우선으로 올려도 지키기 어렵습니다</b>}
+              약속 출하일 <b className="num">{day(order.promised_date)}</b> — {q.data.before && q.data.before.shipDate <= order.promised_date ? <b className="text-ok">지금 순서로도 지킬 수 있습니다</b> : q.data.after.shipDate <= order.promised_date ? <b className="text-ok">최우선으로 올리면 지킬 수 있습니다</b> : <b className="text-bad">최우선으로 올려도 지키기 어렵습니다</b>}
             </p>
           )}
           {!gain && (
