@@ -16,7 +16,7 @@ import { day, dt, pct, won } from "@/lib/client/format";
 import { CaseNo, CaseTimeline, DueBadge, GradeBadge, Q, SB, Section, type EventRow } from "@/components/common";
 import { CmdButton, ReasonButton } from "@/components/actions";
 import { CalcSteps, CostMergeCard, DecisionCard, FurnaceScheduleCard, NestingCard, PriceCard } from "@/components/quote/QuoteAnalysis";
-import { FixChanges, type Offer } from "@/components/quote/FixOffer";
+import { FixCautions, FixChanges, type Offer } from "@/components/quote/FixOffer";
 import { lineTitle } from "@/lib/engine/specFix";
 import { marginGradeOf } from "@/lib/engine/salesView";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -52,7 +52,7 @@ interface Detail {
   /** 발송한 견적의 출하 가능일이 이미 지남 — 그대로는 발주 불가 (서버 판정 · 한국 날짜) */
   shipPassed?: boolean;
   /** 제작 불가 회신의 대안 사양으로 이어진 요청 (앞·뒤) */
-  source: { id: string; case_no: string } | null;
+  source: { id: string; case_no: string; changed: boolean } | null;
   followUp: { id: string; case_no: string } | null;
 }
 interface Cfg {
@@ -124,7 +124,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                 <Link href={`/ax/quotes/${d.source.id}`} className="num inline-flex min-h-[44px] items-center font-semibold text-tink underline">
                   {d.source.case_no}
                 </Link>{" "}
-                제작 불가 회신의 대안 사양으로 다시 들어온 요청입니다.
+                {d.source.changed ? "제작 불가 회신을 받고 거래처가 사양을 고쳐 다시 보낸 요청입니다." : "제작 불가 회신의 대안 사양으로 다시 들어온 요청입니다."}
               </p>
             )}
             {d.rfq.status === "DECLINED" && (
@@ -134,6 +134,7 @@ export default function QuoteDetailPage({ params }: { params: Promise<{ rfqId: s
                   <div className="mt-3 text-ink" data-testid="sent-offer">
                     <p className="mb-1 text-[0.82rem] font-bold">거래처에 보낸 대안</p>
                     <FixChanges changes={d.rfq.offered_fix.changes} />
+                    <FixCautions items={d.rfq.offered_fix.cautions} />
                     <div className="mt-3">
                       {d.followUp ? (
                         <LinkButton href={`/ax/quotes/${d.followUp.id}`} testid="fix-followup">
@@ -388,6 +389,12 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
   const toast = useToast();
   const r = d.costing?.result;
   const fix = blocked && r?.fix?.solved ? r.fix : null;
+  // 운영 자료에서 제조조건이 아직 가설이면 '만들 수 있다'는 답은 대표가 확인하고 보낸다 (서버도 같은 규칙으로 거부)
+  const { me } = useSession();
+  const shell = useQuery<{ mode: string; config: { status: string } }>("ax.shell", {});
+  const hyp = shell.data?.mode === "live" && shell.data.config.status !== "CONFIRMED";
+  const canOffer = !!fix && (!hyp || me?.role === "ceo");
+  const label = (n: { lineKey: string; text: string }) => (one || n.lineKey === "-" ? n.text : `${lineTitle(n.lineKey)}: ${n.text}`);
   const one = d.lines.length === 1;
   const why = () =>
     blocked
@@ -401,7 +408,7 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
   const [reason, setReason] = useState("");
   const [offer, setOffer] = useState(true);
   async function go() {
-    const res = await cmd.run<{ offered: boolean }>("rfq.decline", { rfqId: d.rfq.id, expectedVersion: d.rfq.version, reason: reason.trim(), offerFix: !!fix && offer });
+    const res = await cmd.run<{ offered: boolean }>("rfq.decline", { rfqId: d.rfq.id, expectedVersion: d.rfq.version, reason: reason.trim(), offerFix: canOffer && offer, hypothesisAck: hyp && canOffer && offer });
     if (!res) return;
     setOpen(false);
     toast("ok", res.offered ? "만들 수 있는 사양과 함께 회신했습니다." : "제작 불가로 회신했습니다.");
@@ -431,8 +438,8 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
             <Button variant="secondary" onClick={() => setOpen(false)}>
               닫기
             </Button>
-            <Button variant={fix && offer ? "primary" : "danger"} busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="rfq-decline-ok">
-              {fix && offer ? "대안과 함께 보내기" : "제작 불가로 회신"}
+            <Button variant={canOffer && offer ? "primary" : "danger"} busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="rfq-decline-ok">
+              {canOffer && offer ? "대안과 함께 보내기" : "제작 불가로 회신"}
             </Button>
           </>
         }
@@ -443,11 +450,19 @@ function DeclineButton({ d, blocked }: { d: Detail; blocked: boolean }) {
           </Field>
           {fix && (
             <div className="rounded-xl border border-line p-4">
-              <Toggle checked={offer} onChange={setOffer} label="만들 수 있는 사양을 함께 보내기" id="decline-offer" />
-              <div className={cx("mt-3", !offer && "opacity-50")}>
-                <FixChanges changes={fix.changes.map((c) => (one ? c.text : `${lineTitle(c.lineKey)}: ${c.text}`))} testid="decline-changes" />
+              {canOffer && <Toggle checked={offer} onChange={setOffer} label="만들 수 있는 사양을 함께 보내기" id="decline-offer" />}
+              <div className={cx(canOffer && "mt-3", !(canOffer && offer) && "opacity-60")}>
+                <FixChanges changes={fix.changes.map(label)} testid="decline-changes" />
+                <FixCautions items={fix.cautions?.map(label)} title="보내기 전 확인할 점 (거래처에도 보입니다)" testid="decline-cautions" />
               </div>
-              <p className="mt-3 text-[0.78rem] text-ink-3">거래처는 버튼 한 번으로 이 사양이 채워진 요청서를 열어 다시 보낼 수 있습니다. 금액·출하일은 보내지 않습니다.</p>
+              {hyp && (
+                <div className="mt-3" data-testid="decline-hypothesis">
+                  <Notice tone="warn">
+                    제조조건이 아직 공장 확인 전 값(가설)입니다. {canOffer ? "이 사양을 정말 만들 수 있는지 확인한 뒤 보내세요 (확인 기록이 남습니다)." : "이 사양은 대표가 확인한 뒤 보낼 수 있습니다. 이유만 적어 회신하는 것은 지금 할 수 있습니다."}
+                  </Notice>
+                </div>
+              )}
+              {canOffer && <p className="mt-3 text-[0.78rem] text-ink-3">거래처는 버튼 한 번으로 이 사양이 채워진 요청서를 열어 다시 보낼 수 있습니다. 금액·출하일은 보내지 않습니다.</p>}
             </div>
           )}
           {blocked && !fix && <p className="text-[0.82rem] text-ink-3">자동으로 정할 수 있는 대안이 없습니다. 맞춰야 할 기준을 이유에 적어 주시면 다시 요청받기 쉽습니다.</p>}

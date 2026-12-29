@@ -7,7 +7,7 @@ import { sampleClass } from "./evidence";
 import { COST_POLICY_KEYS } from "@/lib/engine/config";
 import { calibrationEffect, COST_PARTS, UNUSABLE_CLOSEOUT, type VersionAccuracy } from "@/lib/engine/calibration";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
-import { closeoutRows, PAGE_ARGS, rfqLinks, rfqRows } from "./lists";
+import { closeoutRows, PAGE_ARGS, rfqFiles, rfqLinks, rfqRows } from "./lists";
 import { outstandingOf } from "../domain/billing";
 import { feeChange } from "@/lib/engine/lateFee";
 import { shipDatePassed } from "@/lib/shared/quoteDates";
@@ -15,7 +15,7 @@ import { elevated } from "../context";
 import { MARGIN_GRADE_LABEL, toSalesView } from "@/lib/engine/salesView";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
 import { reorderSignals } from "../domain/evidence";
-import { activeConfig, activeCost, feeTerms, glassNames, materials } from "../domain/common";
+import { activeConfig, activeCost, feeTerms, glassNames, materials, type RfqLineRow } from "../domain/common";
 import { awaitingReply, dueState, rfqNextAction, type QuoteStatus, type RfqStatus } from "@/lib/engine/intake";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -31,9 +31,9 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   const rfqCols = costOk(qx.actor.role) ? "r.*" : "r.id, r.company_id, r.case_no, r.customer_id, r.channel, r.status, r.site_name, r.ship_to, r.requested_date, r.target_price, r.include_delivery, r.note, r.decline_reason, r.submitted_by, r.client_key, r.source_order_id, r.source_rfq_id, r.offered_fix, r.assignee_member_id, r.reply_due_at, r.data_class, r.version, r.created_at, r.updated_at";
   const rfq = (await qx.tx.query<Record<string, unknown>>(`select ${rfqCols}, c.name as customer_name, c.segment, c.grade, m.name as submitted_by_name, ma.name as assignee_name from rfqs r join customers c on c.id = r.customer_id left join members m on m.id = r.submitted_by left join members ma on ma.id = r.assignee_member_id where r.id = $1`, [a.rfqId]))[0];
   if (!rfq) throw new AppError("NOT_FOUND", "견적 요청을 찾을 수 없습니다.");
-  const lines = await qx.tx.query(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
+  const lines = await qx.tx.query<RfqLineRow>(`select * from rfq_lines where rfq_id = $1 and line_no < 1000 order by line_no`, [a.rfqId]);
   // 대안 사양으로 다시 온 요청이면 원래 요청에 붙인 도면도 함께 (다시 첨부하게 하지 않는다)
-  const files = await qx.tx.query(`select id, name, mime, size, created_at, owner_id <> $1 as from_source from files where owner_type = 'RFQ' and owner_id = any($2) and deleted_at is null order by created_at`, [a.rfqId, [a.rfqId, rfq.source_rfq_id].filter(Boolean)]);
+  const files = await rfqFiles(qx.tx, a.rfqId);
   const quotes = await qx.tx.query<Record<string, unknown>>(`select q.*, m1.name as created_by_name, m2.name as approved_by_name from quotes q left join members m1 on m1.id = q.created_by left join members m2 on m2.id = q.approved_by where q.rfq_id = $1 order by q.revision desc`, [a.rfqId]);
   const latest = quotes[0];
   const qlines = latest ? await qx.tx.query(`select * from quote_lines where quote_id = $1 order by line_no`, [latest.id]) : [];
@@ -54,7 +54,7 @@ export const rfqDetail = query({ name: "rfq.detail", roles: [...INTERNAL], args:
   const moves = priceOk ? ((costing?.result as QuoteResult | null | undefined)?.schedule?.impacts ?? []) : [];
   const lateFeeMove = moves.length ? feeChange(moves, await feeTerms(qx.tx, moves.map((m) => m.id))) : null;
   const order = (await qx.tx.query(`select id, status, customer_stage, case_no, promised_date, planned_ship_date from orders where rfq_id = $1 and status <> 'CANCELLED'`, [a.rfqId]))[0] ?? null;
-  const links = await rfqLinks(qx.tx, a.rfqId, (rfq.source_rfq_id as string | null) ?? null);
+  const links = await rfqLinks(qx.tx, a.rfqId, (rfq.source_rfq_id as string | null) ?? null, lines);
   const events = await caseEvents(qx, rfq.case_no as string);
   const status = rfq.status as RfqStatus;
   const routing = {

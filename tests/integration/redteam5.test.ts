@@ -5,7 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Actor } from "@/server/context";
-import { shipOutlook } from "@/lib/shared/quoteDates";
+import type { ShipOutlook } from "@/lib/shared/quoteDates";
 
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "pglite:memory";
 process.env.APP_MODE = "demo";
@@ -75,7 +75,7 @@ describe("납기 준수율: 우리가 어긴 약속은 지워지지 않는다", 
 });
 
 describe("거래처가 보는 출하일", () => {
-  type P = { today: string; orders: ({ id: string } & Parameters<typeof shipOutlook>[0])[] };
+  type P = { today: string; orders: { id: string; when: ShipOutlook }[] };
   it("홈·거래 내역·주문 상세가 같은 판정을 한다", async () => {
     let n = 0;
     for (const key of Object.keys(ids.members).filter((k) => ids.members[k].role === "customer")) {
@@ -83,10 +83,10 @@ describe("거래처가 보는 출하일", () => {
       const hist = await q<P>(key, "portal.history");
       for (const o of home.orders) {
         const d = await q<{ order: P["orders"][number]; today: string }>(key, "portal.order", { orderId: o.id });
-        const want = shipOutlook(d.order, d.today);
-        expect(shipOutlook(o, home.today), "홈").toEqual(want);
+        const want = d.order.when;
+        expect(o.when, "홈").toEqual(want);
         const h = hist.orders.find((x) => x.id === o.id);
-        if (h) expect(shipOutlook(h, hist.today), "거래 내역").toEqual(want);
+        if (h) expect(h.when, "거래 내역").toEqual(want);
         n++;
       }
     }
@@ -96,7 +96,7 @@ describe("거래처가 보는 출하일", () => {
     const o = (await rows<O>(`select o.* from orders o join members m on m.customer_id = o.customer_id and m.active where o.status in ('SCHEDULED','IN_PRODUCTION') limit 1`))[0];
     await c("office", "order.hold", { orderId: o.id, expectedVersion: (await order(o.id)).version, hold: true, reason: "현장 공사 중단" });
     const d = await q<{ order: P["orders"][number]; today: string }>(keyOf(o.customer_id), "portal.order", { orderId: o.id });
-    expect(shipOutlook(d.order, d.today)).toEqual({ kind: "HOLD", date: null });
+    expect(d.order.when).toEqual({ kind: "HOLD", date: null });
     await c("office", "order.hold", { orderId: o.id, expectedVersion: (await order(o.id)).version, hold: false });
   });
   it("다 만든 주문: 앞당기면 '늦음'이라 하지 않고, 미루면 새 날짜만 보이며 잡아 둔 출하도 옮길 수 있다", async () => {
@@ -106,7 +106,7 @@ describe("거래처가 보는 출하일", () => {
     const key = keyOf(o.customer_id);
     const look = async () => {
       const d = await q<{ order: P["orders"][number]; today: string; shipments: { status: string; planned_date: string }[] }>(key, "portal.order", { orderId: o.id });
-      return { ...shipOutlook(d.order, d.today), planned: d.shipments.filter((s) => s.status === "PLANNED").map((s) => s.planned_date) };
+      return { ...d.order.when, planned: d.shipments.filter((s) => s.status === "PLANNED").map((s) => s.planned_date) };
     };
     await changeDue(o.id, "2026-12-01", "CUSTOMER");
     expect((await look()).kind).toBe("OK");

@@ -8,7 +8,7 @@ import { KPI_CONTRACTS } from "@/lib/engine/kpi";
 import { lateFee } from "@/lib/engine/lateFee";
 import { query } from "../kernel";
 import { appMode } from "../mode";
-import { activeConfig, activeCost, availableRemnants, glassNames, materialPlan, atRisk, shipForecast } from "../domain/common";
+import { activeConfig, activeCost, availableRemnants, glassNames, materialPlan, atRisk, shipForecast, TO_SHIP_STATUSES } from "../domain/common";
 import { missionCandidates, reorderSignals } from "../domain/evidence";
 import { computeKpis, sampleClass } from "./evidence";
 import { costOk, marginGradeSql, redactKpis } from "./redact";
@@ -122,7 +122,7 @@ export const dashboard = query({ name: "ax.dashboard", roles: [...INTERNAL], arg
   const kpis = redactKpis(role, await computeKpis(tx, addDays(today, -89), today));
   // 실증 기록은 대표 전용 표 — 분류별 건수만 서버가 세어 보낸다
   const proof = await elevated(tx, () => tx.query<{ evidence_class: string; status: string; n: number }>(`select evidence_class, status, count(*)::int as n from proof_events where company_id = $1 group by 1,2`, [qx.actor.companyId]));
-  const loadNext = await tx.query<{ stage: string; sec: number }>(`select stage, coalesce(sum(work_sec),0)::float as sec from production_jobs where status in ('PLANNED','IN_PROGRESS') and planned_start <= $1 group by stage`, [addDays(today, 6)]);
+  const loadNext = await tx.query<{ stage: string; sec: number }>(`select j.stage, coalesce(sum(j.work_sec),0)::float as sec from production_jobs j join orders o on o.id = j.order_id where j.status in ('PLANNED','IN_PROGRESS') and j.planned_start <= $1 and o.status = any($2) group by 1`, [addDays(today, 6), [...TO_SHIP_STATUSES]]);
   // 규칙 기반 인사이트 (AI 모델 아님 · 근거 데이터와 함께)
   const insights: { level: "info" | "warn" | "risk"; title: string; detail: string; route: string; basis: string }[] = [];
   const glass = await glassNames(tx);

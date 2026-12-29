@@ -116,3 +116,20 @@ test("서버가 거절하면 버튼을 처음 눌렀을 때 바로 이유가 보
   await expect(page.getByRole("dialog")).not.toContainText("대상 번호가 올바르지 않습니다");
   await cmd(page, "purchase.cancel", { purchaseId: made.body.result.purchaseId, expectedVersion: 1, reason: "시험 정리" });
 });
+
+test("AX 코치 카드: 할 일이 먼저 보이고, 펼치면 완료로 치는 일·미검증 표시가 그대로 있다", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "ceo");
+  await page.goto("/ax/coach");
+  const card = page.getByTestId("coach-missions");
+  await expect(card).toContainText("AI 모델 아님");
+  const why = card.getByTestId("mission-why").first();
+  await expect(why).toBeVisible();
+  expect((await why.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(card.getByTestId("mission-why-body")).toHaveCount(0);
+  await why.click();
+  const body = card.getByTestId("mission-why-body");
+  await expect(body).toContainText("본인 계정으로 기록하면 완료");
+  await expect(body).toContainText("기대 효과(미검증)");
+  await expect(body).not.toContainText(/[A-Z]{3,}_[A-Z]+/);
+});

@@ -7,7 +7,7 @@ import { useSession } from "@/lib/client/session";
 import { useToast } from "@/components/ui/overlay";
 import { Q } from "@/components/common";
 import { RfqForm, draftOfFix, type FixSource } from "@/components/forms/RfqForm";
-import { FIX_CHECK, FixChanges, type Offer } from "@/components/quote/FixOffer";
+import { FIX_CHECK, FixCautions, FixChanges, type Offer } from "@/components/quote/FixOffer";
 import { Card, Notice, PageHead } from "@/components/ui/ui";
 
 export default function NewQuotePage() {
@@ -70,6 +70,7 @@ function FixFormBody({ d, offer }: { d: FixData; offer: Offer }) {
           <span className="num">{d.rfq.case_no}</span> 회신에서 바꾼 내용
         </h2>
         <FixChanges changes={offer.changes} />
+        <FixCautions items={offer.cautions} />
         <p className="mt-3 text-[0.8rem] text-ink-3">{FIX_CHECK}</p>
       </Card>
       <Form storageKey={`.fix.${d.rfq.id}`} initial={initial} />

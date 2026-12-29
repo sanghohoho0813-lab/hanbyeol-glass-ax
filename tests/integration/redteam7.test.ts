@@ -3,7 +3,7 @@
  * 기준: 쓰던 DB를 올려도 화면이 막히지 않는다 · 엉뚱한 일을 탓하지 않는다 · 다른 주문의 날짜를 조용히 바꾸지 않는다 · 모르는 날짜를 안다고 하지 않는다
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { shipOutlook } from "@/lib/shared/quoteDates";
+import { shipOutlook, type ShipOutlook } from "@/lib/shared/quoteDates";
 import { movedText } from "@/lib/client/moved";
 import type { Actor } from "@/server/context";
 import type { AiResult } from "@/lib/shared/aiRegistry";
@@ -182,13 +182,13 @@ describe("날짜를 말할 수 없는 주문 (맞는 원판 규격이 없음)", 
     await c("production", "schedule.recompute", {});
     expect(await row(o)).toMatchObject({ planned_ship_date: null, ship_unknown: true });
     // 거래처: 약속일을 '출하 예정일'로 계속 보여 주지 않는다
-    type P = { today: string; order: Parameters<typeof shipOutlook>[0] };
+    type P = { order: { when: ShipOutlook } };
     const p = await q<P>("custA", "portal.order", { orderId: o });
-    expect(shipOutlook(p.order, p.today)).toEqual({ kind: "CHECKING", date: null });
+    expect(p.order.when).toEqual({ kind: "CHECKING", date: null });
     const home = await q<{ orders: ({ id: string } & P["order"])[] }>("custA", "portal.home");
-    expect(shipOutlook(home.orders.find((x) => x.id === o)!, TODAY).kind).toBe("CHECKING");
+    expect(home.orders.find((x) => x.id === o)!.when.kind).toBe("CHECKING");
     const hist = await q<{ orders: ({ id: string } & P["order"])[] }>("custA", "portal.history");
-    expect(shipOutlook(hist.orders.find((x) => x.id === o)!, TODAY).kind).toBe("CHECKING");
+    expect(hist.orders.find((x) => x.id === o)!.when.kind).toBe("CHECKING");
     expect(JSON.stringify(p)).not.toMatch(/규격이? 없/);
     // 문의 회신 초안도 날짜를 약속하지 않는다
     const inq = await c<{ inquiryId: string }>("custA", "inquiry.create", { subject: "출하 문의", body: "언제 출하되나요?", caseNo: no });

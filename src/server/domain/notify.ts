@@ -9,7 +9,6 @@
  */
 import { v } from "@/lib/shared/v";
 import { elevated } from "../context";
-import { atRisk, shipForecast } from "./common";
 import { command, insertRow, newId, registerAfterHook, type Cx, type DomainEvent } from "../kernel";
 
 type Audience = "BIZ" | "STAFF" | "CUSTOMER";
@@ -68,7 +67,7 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
   switch (e.type) {
     case "RFQ_SUBMITTED": {
       const i = await infoOf(cx, { rfqId: e.entityId });
-      if (i) biz(i, e.type, p.reorder ? "재주문 요청" : p.fromFix ? "대안 사양으로 다시 요청" : "새 견적 요청", join(i.caseNo, i.site, `${Number(p.lines ?? 0)}종`), `/ax/quotes/${i.rfqId}`);
+      if (i) biz(i, e.type, p.reorder ? "재주문 요청" : p.fromFix ? (p.fixChanged ? "제작 불가 회신 뒤 사양을 고쳐 다시 요청" : "대안 사양으로 다시 요청") : "새 견적 요청", join(i.caseNo, i.site, `${Number(p.lines ?? 0)}종`), `/ax/quotes/${i.rfqId}`);
       break;
     }
     case "QUOTE_CHANGE_REQUESTED":
@@ -103,9 +102,9 @@ async function draftsFor(cx: Cx, e: DomainEvent): Promise<Draft[]> {
       if (!i) break;
       const due = md(p.promisedDate);
       // 견적을 계산한 날과 발주한 날이 다르다 → 발주가 확정된 지금 일정으로 약속일을 지킬 수 있는지 다시 본다 (내부 알림에만)
-      const f = (await elevated(cx.tx, () => shipForecast(cx.tx, cx.today))).get(e.entityId);
-      const tight = !!f && atRisk(f);
-      staff(i, e.type, `${e.type === "ORDER_CONFIRMED" ? "수주 확정" : "주문 변경"}${tight ? " · 약속일 지키기 어려움" : ""}`, join(i.caseNo, i.site, due && `약속 출하 ${due}`, tight && (f.noSheet ? "맞는 원판 규격 없음" : `지금 기준 예상 ${md(f.ship)}`)), `/ax/orders/${e.entityId}`, tight);
+      const f = cx.shipsAfter?.get(e.entityId);
+      const tight = !!f?.late;
+      staff(i, e.type, `${e.type === "ORDER_CONFIRMED" ? "수주 확정" : "주문 변경"}${tight ? " · 약속일 지키기 어려움" : ""}`, join(i.caseNo, i.site, due && `약속 출하 ${due}`, tight && (f.ship === null ? "맞는 원판 규격 없음" : `지금 기준 예상 ${md(f.ship)}`)), `/ax/orders/${e.entityId}`, tight);
       cust(i, e.type, e.type === "ORDER_CONFIRMED" ? "발주가 확정되었습니다" : "주문 내용이 변경되었습니다", join(i.caseNo, i.site, due && `약속 출하일 ${due}`), `/portal/orders/${e.entityId}`);
       break;
     }

@@ -5,7 +5,7 @@
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowRight, ChevronDown, RefreshCw, Sparkles } from "lucide-react";
 import { runCommand, useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { EVENT_LABEL, MISSION_STATUS } from "@/lib/client/labels";
@@ -67,6 +67,7 @@ export default function CoachPage() {
           <div className="mb-3 flex items-center gap-2">
             <Sparkles size={18} className="text-[var(--t-chart-2)]" aria-hidden />
             <h2 className="text-[1.02rem] font-bold">{me?.name}님의 오늘 미션</h2>
+            <span className="ml-auto text-right text-[0.74rem] text-ink-3">업무 기록에서 규칙·통계로 고름 · AI 모델 아님</span>
           </div>
           <Q q={today} rows={3}>
             {(d) =>
@@ -81,9 +82,7 @@ export default function CoachPage() {
                         <SB map={MISSION_STATUS} v={m.status} />
                       </div>
                       <p className="mt-1.5 text-[0.82rem] text-ink-2">{m.reason}</p>
-                      <p className="mt-1 text-[0.76rem] text-ink-3">기대 효과(미검증): {m.expected_effect}</p>
-                      <p className="mt-0.5 text-[0.7rem] text-ink-3">고른 방법: {m.kind === "REORDER_DUE" ? "통계(평균 주문 간격)" : "규칙(현재 업무 기록)"} · AI 모델 아님</p>
-                      <p className="mt-1 text-[0.72rem] text-ink-3">완료 조건: {m.verify_event.split("|").map((t) => EVENT_LABEL[t] ?? t).join(" 또는 ")} (본인 기록)</p>
+                      <Why m={m} />
                       {m.status === "VERIFIED" && <p className="mt-1 text-[0.76rem] font-semibold text-ok">검증 {dt(m.verified_at)}</p>}
                       {m.status === "EXPIRED" && <p className="mt-1 text-[0.74rem] text-ink-3">{m.dismissed_reason}</p>}
                       <div className="mt-auto flex flex-wrap gap-2 pt-3">
@@ -170,6 +169,33 @@ export default function CoachPage() {
           </Q>
         </Section>
       </div>
+    </div>
+  );
+}
+
+/** 왜 골랐고 무엇을 하면 완료인지 — 할 일(제목·이유·버튼)이 먼저 읽히게 접어 둔다 */
+function Why({ m }: { m: Mission }) {
+  const [open, setOpen] = useState(false);
+  const done = m.verify_event.split("|").map((t) => EVENT_LABEL[t] ?? t);
+  return (
+    <div className="mt-1">
+      <button type="button" className="press inline-flex min-h-[44px] items-center gap-1 text-[0.8rem] font-semibold text-ink-3 hover:text-ink" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="mission-why">
+        완료로 치는 일 · 고른 이유 <ChevronDown size={15} className={cx("transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && (
+        <div className="space-y-2.5 rounded-xl bg-surface-2 p-3 text-[0.8rem] text-ink-2" data-testid="mission-why-body">
+          <div>
+            <p className="text-ink-3">{done.length > 1 ? "이 중 하나를 본인 계정으로 기록하면 완료" : "본인 계정으로 기록하면 완료"}</p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {done.map((t) => (
+                <li key={t} className="rounded-lg bg-surface px-2 py-0.5 font-semibold">{t}</li>
+              ))}
+            </ul>
+          </div>
+          <p><span className="text-ink-3">기대 효과(미검증)</span> {m.expected_effect}</p>
+          <p><span className="text-ink-3">고른 방법</span> {m.kind === "REORDER_DUE" ? "통계(평균 주문 간격)" : "규칙(현재 업무 기록)"}</p>
+        </div>
+      )}
     </div>
   );
 }

@@ -12,21 +12,21 @@ import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q, Section } from "@/components/common";
 import { ReasonButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
-import { FIX_CHECK, FixChanges, type Offer } from "@/components/quote/FixOffer";
+import { FIX_CHECK, FixCautions, FixChanges, FixHypothesis, type Offer } from "@/components/quote/FixOffer";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { Badge, Button, Card, ErrorBox, Field, Input, KV, LinkButton, Notice } from "@/components/ui/ui";
 
 interface RD {
   rfq: { id: string; case_no: string; status: string; label: string; site_name: string; ship_to: string; requested_date: string | null; note: string; decline_reason: string; created_at: string; version: number; target_price: number | null; include_delivery: boolean; replyBy: string | null };
   lines: { line_no: number; label: string; kind: string; glass: string; note: string; width_mm: number; height_mm: number; qty: number; edge: string; holes: unknown[]; notches: number; cutouts: number }[];
-  files: { id: string; name: string; size: number }[];
+  files: { id: string; name: string; size: number; from_source: boolean }[];
   quotes: { id: string; status: string; revision: number; supply_amount: number; vat: number; total: number; valid_until: string; ship_date: string; terms: string; customer_note: string; sent_at: string; decided_at: string | null; decision_note: string; version: number; expired: boolean; shipPassed?: boolean }[];
   quoteLines: { line_no: number; description: string; qty: number; area_m2: number; unit_price: number; amount: number }[];
   order: { id: string; case_no: string; customer_stage: string; status: string } | null;
   /** 제작 불가 회신에 함께 온 대안 사양 · 앞뒤로 이어진 요청 */
   offer: Offer | null;
   followUp: { id: string; case_no: string } | null;
-  source: { id: string; case_no: string } | null;
+  source: { id: string; case_no: string; changed: boolean } | null;
   today: string;
 }
 
@@ -63,7 +63,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                 <PortalLink href={`/portal/rfq/${d.source.id}`} className="num inline-flex min-h-[44px] items-center font-semibold text-tink underline">
                   {d.source.case_no}
                 </PortalLink>{" "}
-                회신의 대안 사양으로 다시 요청한 건입니다.
+                {d.source.changed ? "회신을 받고 사양을 고쳐 다시 요청한 건입니다." : "회신의 대안 사양으로 다시 요청한 건입니다."}
               </p>
             )}
             {d.rfq.status === "DECLINED" && !d.offer && <Notice tone="bad" title="이 사양으로는 제작이 어렵습니다"><span className="whitespace-pre-line wrap-any">{d.rfq.decline_reason}</span></Notice>}
@@ -77,6 +77,8 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                   <h2 className="text-[1.15rem] font-extrabold tracking-tight">이렇게 바꾸면 만들 수 있습니다</h2>
                   <div className="mt-3">
                     <FixChanges changes={d.offer.changes} testid="portal-offer-changes" />
+                    <FixCautions items={d.offer.cautions} />
+                    <FixHypothesis show={d.offer.hypothesis} />
                   </div>
                   <p className="mt-3 text-[0.8rem] text-ink-3">
                     {FIX_CHECK} 금액과 출하 가능일은 다시 요청하시면 견적으로 보내드립니다.
@@ -228,6 +230,7 @@ export default function PortalRfqPage({ params }: { params: Promise<{ rfqId: str
                     <li key={f.id}>
                       <a href={`/api/files/${f.id}`} className="inline-flex items-center gap-1.5 text-[0.82rem] font-semibold text-tink hover:underline">
                         <FileDown size={15} aria-hidden /> {f.name}
+                        {f.from_source && <span className="font-normal text-ink-3">(이전 요청)</span>}
                       </a>
                     </li>
                   ))}

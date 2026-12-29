@@ -13,7 +13,7 @@ import { lineTitle } from "@/lib/engine/specFix";
 import { STAGE_LABEL, VERDICT } from "@/lib/client/labels";
 import { day, num, pct, won } from "@/lib/client/format";
 import { GradeBadge, HBars, SB, Section } from "@/components/common";
-import { FIX_CHECK, FixChanges } from "@/components/quote/FixOffer";
+import { FIX_CHECK, FixCautions, FixChanges } from "@/components/quote/FixOffer";
 import { NestingView, FurnaceBed } from "@/components/viz/NestingView";
 import { Badge, Card, KV, Notice, Tabs, cx } from "@/components/ui/ui";
 
@@ -177,6 +177,7 @@ function BlockedBody({ r }: { r: QuoteResult }) {
                 <dd className="num text-[1.15rem] font-extrabold">{day(f.shipDate)}</dd>
               </div>
             </dl>
+            <FixCautions items={f.cautions?.map((c) => title(c.lineKey, c.text))} title="보내기 전 확인할 점" />
             <p className="mt-2 text-[0.78rem] text-ink-3">{FIX_CHECK} 금액·날짜는 내부 참고용이며 회신에는 들어가지 않습니다.</p>
           </>
         )}

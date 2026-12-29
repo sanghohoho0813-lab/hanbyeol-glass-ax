@@ -31,7 +31,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   const plans = await tx.query(`select id, plan_no, material_id, status, metrics, baseline_metrics, order_ids, planned_date, created_at, released_at, cut_at, version, algorithm from cut_plans where status in ('PLANNED','RELEASED') or (status = 'CUT' and cut_at > now() - interval '14 days') order by created_at desc`);
   const loads = await tx.query(`select f.id, f.load_no, f.process, f.thickness_mm, f.coated, f.status, f.planned_date, f.utilization, f.cycle_sec, f.version, f.cut_plan_id, p.status as plan_status, p.plan_no from furnace_loads f left join cut_plans p on p.id = f.cut_plan_id where f.status = 'PLANNED' or (f.status = 'DONE' and f.done_at > now() - interval '7 days') order by f.planned_date, f.load_no`);
   const shortNow = await planShortNow(tx);
-  const jobs = await tx.query(`select order_id, stage, seq, planned_start, planned_end, work_sec, status from production_jobs order by order_id, seq`);
+  const jobs = await tx.query<{ order_id: string; stage: string; seq: number; planned_start: string; planned_end: string; work_sec: number; status: string }>(`select order_id, stage, seq, planned_start, planned_end, work_sec, status from production_jobs where order_id = any($1) order by order_id, seq`, [orders.map((o) => o.id)]);
   const rework = await tx.query(`select r.id, r.order_id, r.order_line_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.version, o.case_no from rework_orders r join orders o on o.id = r.order_id where r.status in ('OPEN','IN_PROGRESS') order by r.created_at`);
   const shaped = orders.map((o) => {
     const ls = lines.filter((l) => l.order_id === o.id).map((l) => {
@@ -41,7 +41,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
     // 보류 주문은 일정에 넣지 않으므로 약속일이 지났는지만 본다
     const f = forecast.get(o.id);
     const late = f ? atRisk(f) : !!o.promised_date && o.promised_date < qx.today;
-    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, material_on: f?.materialOn ?? null, sheets_to_order: f?.sheetsToOrder ?? 0, no_sheet: f?.noSheet ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => (j as { order_id: string }).order_id === o.id) };
+    return { ...o, forecast_ship: f?.ship ?? null, late_days: f?.lateDays ?? 0, material_on: f?.materialOn ?? null, sheets_to_order: f?.sheetsToOrder ?? 0, no_sheet: f?.noSheet ?? 0, lines: ls, late, toPlan: ls.reduce((s, l) => s + Math.max(0, l.needCut - l.planned), 0), jobs: jobs.filter((j) => j.order_id === o.id) };
   });
   // 공정별 앞으로 15근무일 부하 (저장된 일정 기준)
   const days: string[] = [];
@@ -52,8 +52,10 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   }
   const loadByStage: Record<string, { day: string; sec: number }[]> = {};
   for (const st of STAGES) loadByStage[st] = days.map((day) => ({ day, sec: 0 }));
-  for (const j of jobs as { stage: string; planned_start: string; planned_end: string; work_sec: number; status: string }[]) {
-    if (j.status === "DONE" || j.status === "CANCELLED" || !j.planned_start) continue;
+  // 보류 주문은 일정 계산에서 빠진다 → 보류 전에 잡아 둔 작업도 부하에 넣지 않는다
+  const held = new Set(orders.filter((o) => o.status === "ON_HOLD").map((o) => o.id));
+  for (const j of jobs) {
+    if (held.has(j.order_id) || j.status === "DONE" || j.status === "CANCELLED" || !j.planned_start) continue;
     const span = days.filter((x) => x >= j.planned_start && x <= j.planned_end);
     for (const x of span) {
       const slot = loadByStage[j.stage]?.find((s) => s.day === x);

@@ -59,7 +59,7 @@ describe("대안 사양과 함께 회신", () => {
     expect(await decline("office", rfqId, true)).toMatchObject({ offered: true });
     const p = await q<Portal>("custA", "portal.rfq", { rfqId });
     expect(p.rfq.label).toBe("대안 사양 도착");
-    expect(Object.keys(p.offer!).sort()).toEqual(["changes", "hypothesis", "lines"]);
+    expect(Object.keys(p.offer!).sort()).toEqual(["cautions", "changes", "hypothesis", "lines"]);
     expect(p.offer!.changes).toEqual(["구멍 1 지름 8mm → 10mm", "구멍 1 중심 (왼쪽 15, 위 1000) → (왼쪽 25, 위 1000) — 모서리에서 20mm 떨어짐"]);
     expect(p.offer!.lines[0]).toMatchObject({ label: "샤워 도어", note: "손잡이 쪽", holes: [{ diameterMm: 10, xMm: 25, yMm: 1000 }], qty: 2 });
     expect(JSON.stringify(p)).not.toMatch(/원가|마진|재고|recommended|est_cost|shipDate"|"price/);

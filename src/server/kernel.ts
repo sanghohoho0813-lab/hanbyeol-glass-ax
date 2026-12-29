@@ -41,6 +41,8 @@ export interface Cx {
   command: string;
   /** 이 명령이 무언가를 바꾸기 전, 오늘 기준 예상 출하 (planning: "RESCHEDULE" 명령만) — 이 일 때문에 늦어진 주문인지 가리는 기준 */
   shipsBefore?: Map<string, { ship: string | null; late: boolean }>;
+  /** 일정을 다시 계산한 뒤의 예상 (rescheduleAll이 채움) — 알림이 같은 계산을 또 하지 않게 */
+  shipsAfter?: Map<string, { ship: string | null; late: boolean }>;
 }
 
 /**

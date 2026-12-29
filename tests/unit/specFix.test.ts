@@ -133,7 +133,7 @@ describe("견적 엔진과의 연결", () => {
   });
   it("영업용 결과의 대안에도 원가·마진이 없다", () => {
     const s = toSalesView(runQuoteEngine(input([bad]), ctx()));
-    expect(Object.keys(s.fix!).sort()).toEqual(["changes", "hints", "lines", "price", "shipDate", "solved", "verdict"]);
+    expect(Object.keys(s.fix!).sort()).toEqual(["cautions", "changes", "hints", "lines", "price", "shipDate", "solved", "verdict"]);
     expect(JSON.stringify(s.fix)).not.toMatch(/원가|마진|단가/);
   });
 });

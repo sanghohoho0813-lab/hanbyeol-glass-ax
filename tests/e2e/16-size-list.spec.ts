@@ -30,10 +30,19 @@ test("포털(PC): 엑셀 표 붙여넣기 → 합계 차이·못 읽은 줄 안�
   await page.getByTestId("size-paste-text").fill(SHEET.replace("0.9\t2.1", "900\t2100").replace("5+5", "8+8"));
   await expect(page.getByTestId("size-paste-skipped")).toHaveCount(0);
   await expect(page.getByTestId("size-paste-summary")).toContainText("목록 합계 11장과 같음");
-  // 사양이 없는 줄(욕실)에만 기본 사양이 쓰인다
+  // 표에서 합쳐진(빈) 사양 칸은 윗줄 사양을 이어받고, 이어받았다고 적는다 — 기본 사양을 바꿔도 바뀌지 않는다
   await page.getByTestId("size-paste-material").selectOption("CL10");
-  await expect(page.getByTestId("size-paste-rows").getByRole("listitem").nth(2)).toContainText("투명 10mm");
-  await expect(page.getByTestId("size-paste-rows").getByRole("listitem").nth(0)).toContainText("투명 8mm");
+  const pasted = page.getByTestId("size-paste-rows").getByRole("listitem");
+  await expect(pasted.nth(2)).toContainText("로이 6mm");
+  await expect(pasted.nth(2)).toContainText("윗줄 사양을 이어받았습니다");
+  await expect(pasted.nth(0)).toContainText("투명 8mm");
+  // 이어받을 윗줄이 없는 첫 줄에만 기본 사양이 쓰인다
+  const good = SHEET.replace("0.9\t2.1", "900\t2100").replace("5+5", "8+8");
+  await page.getByTestId("size-paste-text").fill(good.replace("거실 창\t투명 8T 강화", "거실 창\t"));
+  await expect(pasted.nth(0)).toContainText("투명 10mm");
+  await expect(pasted.nth(1)).toContainText("로이 6mm");
+  await page.getByTestId("size-paste-text").fill(good);
+  await expect(pasted.nth(0)).toContainText("투명 8mm");
   await page.getByTestId("size-paste-add").click();
 
   // 빈 첫 품목은 사라지고 5개가 한 줄 요약으로 접혀 있다
@@ -55,7 +64,7 @@ test("포털(PC): 엑셀 표 붙여넣기 → 합계 차이·못 읽은 줄 안�
   expect(d.lines.map((l) => [l.label, l.width_mm, l.height_mm, l.qty, l.kind, l.plies.map((p) => p.materialId).join("+"), l.interlayer])).toEqual([
     ["거실 창", 1200, 1800, 4, "TEMPERED", "CL8", null],
     ["안방", 900, 1500, 5, "TEMPERED", "LE6", null],
-    ["욕실", 600, 700, 1, "TEMPERED", "CL10", null],
+    ["욕실", 600, 700, 1, "TEMPERED", "LE6", null],
     ["현관", 900, 2100, 1, "LAMINATED", "CL8+CL8", "PVB_076"],
     ["드레스룸", 800, 2000, 3, "LAMINATED", "CL8+CL8", "SGP_152"],
   ]);

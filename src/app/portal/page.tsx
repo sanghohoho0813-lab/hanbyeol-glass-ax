@@ -4,7 +4,7 @@ import { ArrowRight, Plus, Truck } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL } from "@/lib/client/labels";
 import { ago, day, dt, won } from "@/lib/client/format";
-import { shipOutlook, validLeftLabel } from "@/lib/shared/quoteDates";
+import { validLeftLabel, type ShipOutlook } from "@/lib/shared/quoteDates";
 import type { CustomerStage } from "@/lib/engine/progress";
 import { Q } from "@/components/common";
 import { ShipWhen } from "@/components/portal/ShipWhen";
@@ -19,7 +19,7 @@ interface Home {
   customer: { id: string; name: string };
   rfqs: { id: string; case_no: string; status: string; site_name: string; created_at: string; requested_date: string | null; decline_reason: string; offered: boolean; label: string; replyBy: string | null }[];
   quotes: { id: string; rfq_id: string; case_no: string; status: string; supply_amount: number; total: number; valid_until: string; ship_date: string; sent_at: string; expired: boolean; shipPassed?: boolean; revision: number }[];
-  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; ship_unknown: boolean; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
+  orders: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; when: ShipOutlook; due_changed_at: string | null; site_name: string; total: number; confirmed_at: string; step: number; steps: string[] }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; vehicle: string; case_no: string }[];
   openInquiries: number;
   today: string;
@@ -34,7 +34,7 @@ export default function PortalHome() {
       {(d) => {
         const toDecide = d.quotes.filter((x) => x.status === "SENT" && !x.expired);
         // 보류·출하 예정이 약속일보다 늦은 주문을 먼저 (간편 보기에서 앞 2건만 바로 보여도 놓치지 않게)
-        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : ["PAST", "CHECKING", "LATER"].includes(shipOutlook(o, d.today).kind) ? 1 : 2);
+        const attention = (o: Home["orders"][number]) => (o.customer_stage === "ON_HOLD" ? 0 : ["PAST", "CHECKING", "LATER"].includes(o.when.kind) ? 1 : 2);
         const active = d.orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status)).sort((a, b) => attention(a) - attention(b));
         const pending = d.rfqs.filter((r) => ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED"].includes(r.status));
         const declined = d.rfqs.filter((r) => r.status === "DECLINED");
@@ -184,7 +184,7 @@ function OrderCard({ o, today }: { o: Home["orders"][number]; today: string }) {
         </div>
         <div className="text-right">
           <Badge tone={o.customer_stage === "ON_HOLD" ? "warn" : "theme"}>{CUSTOMER_STAGE_LABEL[o.customer_stage]}</Badge>
-          <p className="mt-1 text-[0.74rem] text-ink-3"><ShipWhen o={o} today={today} /></p>
+          <p className="mt-1 text-[0.74rem] text-ink-3"><ShipWhen when={o.when} promised={o.promised_date} /></p>
         </div>
       </div>
       <Steps steps={o.steps} step={o.step} special={o.customer_stage === "ON_HOLD" ? "일시 보류 중입니다 — 한별강화 담당자가 연락드립니다." : null} />

@@ -8,6 +8,8 @@ interface Saved {
   promised: string;
   forecast: string | null;
   stillLate: number;
+  /** 맞는 원판 규격이 없는 조각 수 */
+  noSheet: number;
   moved: number;
   shipmentsLeft: number;
   portalAccounts: number;
@@ -18,8 +20,9 @@ export function dueSavedText(r: Saved): { tone: "ok" | "warn"; text: string } {
   const parts = [`약속 출하일을 ${day(r.promised)}로 바꿨습니다`, told];
   if (r.moved) parts.push(`잡아 둔 출하 ${r.moved}건도 옮겼습니다`);
   if (r.shipmentsLeft) parts.push(`잡아 둔 출하 ${r.shipmentsLeft}건은 옛 날짜 그대로입니다`);
+  if (r.noSheet) parts.push(`맞는 원판 규격이 없는 조각이 ${r.noSheet}개 있어 이 날짜를 지킬 수 있는지 아직 말할 수 없습니다`);
   if (r.stillLate > 0) parts.push(`지금 일정으로는 ${day(r.forecast)}에 나가 새 날짜도 ${r.stillLate}일 넘깁니다`);
-  return { tone: r.stillLate > 0 || r.shipmentsLeft > 0 || r.portalAccounts === 0 ? "warn" : "ok", text: `${parts.join(". ")}.` };
+  return { tone: r.stillLate > 0 || r.noSheet > 0 || r.shipmentsLeft > 0 || r.portalAccounts === 0 ? "warn" : "ok", text: `${parts.join(". ")}.` };
 }
 
 export function DueChange({ orderId, version, promised, forecast, plannedShipments = 0, size = "md", testid = "due-change", label = "출하일 변경" }: { orderId: string; version: number; promised: string | null; forecast: { ship: string | null; lateDays: number } | null; /** 아직 출발하지 않은 출하 수 */ plannedShipments?: number; size?: "sm" | "md"; testid?: string; label?: string }) {

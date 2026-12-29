@@ -471,7 +471,7 @@ export const recordInspection = command({
   roles: ["production", "ceo"],
   args: v.obj({ orderId: v.id("ord_"), lines: inspLines, note: v.dflt(v.str({ max: 500 }), "") }),
 }).run(async (cx, a) => {
-    const o = await one<{ status: string; case_no: string; customer_id: string }>(cx.tx, `select status, case_no, customer_id from orders where id = $1 for update`, [a.orderId], "주문");
+    const o = await one<{ status: string; case_no: string; customer_id: string; ship_unknown: boolean }>(cx.tx, `select status, case_no, customer_id, ship_unknown from orders where id = $1 for update`, [a.orderId], "주문");
     if (["CANCELLED", "ON_HOLD", "CLOSED"].includes(o.status)) throw stateError("취소·보류·종료된 주문은 검사를 기록할 수 없습니다.");
     const lines = await cx.tx.query<OrderLineRow>(`select * from order_lines where order_id = $1`, [a.orderId]);
     const prev = await cx.tx.query<{ lines: { orderLineId: string; passed: number; failed: number }[] }>(`select lines from inspections where order_id = $1 and status = 'ACTIVE'`, [a.orderId]);
@@ -517,7 +517,8 @@ export const recordInspection = command({
     }
     await cx.tx.query(`update production_jobs set status = 'IN_PROGRESS', updated_at = now() where order_id = $1 and stage = 'INSPECT' and status = 'PLANNED'`, [a.orderId]);
     const r = await recomputeOrder(cx.tx, a.orderId);
-    if (reworks) await rescheduleAll(cx, "재제작 발생");
+    // 날짜를 말할 수 없던 주문이 다 만들어졌으면 '확인 중'에서 풀어 준다
+    if (reworks || o.ship_unknown) await rescheduleAll(cx, reworks ? "재제작 발생" : "검사 완료");
     const passed = a.lines.reduce((s, l) => s + l.passed, 0);
     const failed = a.lines.reduce((s, l) => s + l.failed, 0);
     await cx.audit("inspection", id, null, { passed, failed, lines: a.lines }, o.case_no);
@@ -694,7 +695,7 @@ export const changeDue = command({
     const f = (await shipForecast(cx.tx, cx.today)).get(a.orderId);
     // 거래처 화면에 실제로 볼 계정이 있는지 — 없으면 '알렸다'고 말하지 않는다
     const accounts = (await cx.tx.query<{ n: number }>(`select count(*)::int as n from members where customer_id = $1 and role = 'customer' and active`, [o.customer_id]))[0].n;
-    return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0), moved: a.moveShipments ? planned.length : 0, shipmentsLeft: a.moveShipments ? 0 : planned.length, portalAccounts: accounts };
+    return { promised: a.newDate, forecast: f?.ship ?? null, stillLate: Math.max(0, f?.lateDays ?? 0), noSheet: f?.noSheet ?? 0, moved: a.moveShipments ? planned.length : 0, shipmentsLeft: a.moveShipments ? 0 : planned.length, portalAccounts: accounts };
 });
 
 /**

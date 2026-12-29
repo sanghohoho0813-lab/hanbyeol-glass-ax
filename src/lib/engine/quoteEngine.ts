@@ -17,7 +17,7 @@ import { addLast, planMaterials, type MatDemand, type MaterialInput, type Materi
 import { planFurnace, loadShareByRef, type FurnacePiece, type FurnacePlan } from "./furnace";
 import { nestBaseline, nestOptimized, validateNest, type NestOptions, type NestPiece, type NestResult, type NestStock } from "./nesting";
 import { checkLines } from "./rules";
-import { lineTitle, suggestFix, type SpecFix } from "./specFix";
+import { lineTitle, suggestFix, type FixNote, type SpecFix } from "./specFix";
 import { compareSchedules, schedule, stageWork, type ItemSchedule, type RushImpact, type WorkItem } from "./schedule";
 import { addWorkdays, promiseDateOf, workdaysBetween } from "./calendar";
 import { ENGINE_VERSION, areaM2, hash32, round, type CalcStep, type LineSpec, type Material, type RemnantStock, type SheetSku, type Violation } from "./types";
@@ -504,7 +504,8 @@ function fixFor(input: QuoteEngineInput, ctx: EngineContext, mats: Map<string, M
   if (!f.solved) return f.changes.length || f.hints.length ? f : undefined;
   const re = runQuoteEngine({ ...input, lines: f.lines }, ctx, false);
   if (re.blocked) return { ...f, solved: false, hints: re.violations.filter((v) => v.severity === "BLOCK").map((v) => ({ lineKey: v.lineKey, text: v.message })) };
-  return { ...f, price: re.price.recommended, shipDate: promiseDateOf(re.schedule.keepPlan.shipDate, input.requestedDate, ctx.cfg), verdict: re.decision.verdict };
+  const cautions = re.violations.filter((v) => v.severity === "WARN").map((v) => ({ lineKey: v.lineKey, text: v.message }));
+  return { ...f, cautions, price: re.price.recommended, shipDate: promiseDateOf(re.schedule.keepPlan.shipDate, input.requestedDate, ctx.cfg), verdict: re.decision.verdict };
 }
 
 const NEW_ID = "NEW";
@@ -631,6 +632,8 @@ export interface QuoteFix extends SpecFix {
   price?: number;
   shipDate?: string;
   verdict?: Verdict;
+  /** 만들 수는 있지만 보내기 전에 사람이 봐야 할 점 — 대안 사양에 남은 경고 */
+  cautions?: FixNote[];
 }
 
 interface DecideArgs {

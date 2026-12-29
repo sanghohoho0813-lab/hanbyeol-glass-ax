@@ -5,7 +5,7 @@ import { Suspense, useMemo } from "react";
 import { useQuery } from "@/lib/client/data";
 import { useSession } from "@/lib/client/session";
 import { RfqForm, draftOfFix, lineOfKind, type FixSource } from "@/components/forms/RfqForm";
-import { FIX_CHECK, FixChanges, type Offer } from "@/components/quote/FixOffer";
+import { FIX_CHECK, FixCautions, FixChanges, FixHypothesis, type Offer } from "@/components/quote/FixOffer";
 import { Q } from "@/components/common";
 import { usePortal } from "@/components/shell/PortalShell";
 import { useToast } from "@/components/ui/overlay";
@@ -99,6 +99,8 @@ function FixRequestForm({ d, offer }: { d: FixData; offer: Offer }) {
       <Card className="mb-4 p-5" data-testid="fix-summary">
         <h2 className="mb-2 text-[1rem] font-bold">바뀐 내용</h2>
         <FixChanges changes={offer.changes} />
+        <FixCautions items={offer.cautions} />
+        <FixHypothesis show={offer.hypothesis} />
         <p className="mt-3 text-[0.8rem] text-ink-3">{FIX_CHECK}</p>
       </Card>
       <RfqForm

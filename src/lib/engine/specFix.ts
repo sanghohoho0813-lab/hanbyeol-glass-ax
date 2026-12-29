@@ -36,6 +36,8 @@ export const lineTitle = (key: string): string => {
 /** 이보다 많이 나눠야 하는 판은 설계를 다시 하는 일이라 제안하지 않는다 */
 const MAX_SPLIT = 4;
 const SPLIT_CODES = ["SIZE_MAX", "ASPECT_MAX", "NO_SHEET_FITS", "FURNACE_OVERSIZE"];
+/** 제조조건이 아니라 주문정보가 틀린 것 */
+const ORDER_ERROR = ["MATERIAL_UNKNOWN", "HOLE_OUTSIDE"];
 
 const blocks = (v: Violation[]) => v.filter((x) => x.severity === "BLOCK");
 
@@ -133,8 +135,16 @@ function hintOf(v: Violation, l: LineSpec, cfg: FactoryConfig): string {
     if (l.holes.length || l.notches || l.cutouts) return `${v.message}. 구멍·따내기가 있어 나누는 위치를 도면으로 정해야 합니다`;
     return `${v.message}. ${MAX_SPLIT}장까지 나눠도 기준을 넘어 치수를 다시 정해야 합니다`;
   }
+  if (v.code === "HOLE_OUTSIDE") return `${v.message}. 도면에서 구멍 중심 위치를 다시 확인해야 합니다`;
   if (v.code === "HOLE_COUNT") return `구멍을 판당 ${cfg.holes.maxPerPiece}개 이하로 줄이거나 판을 나눠야 합니다`;
   return v.message;
+}
+
+type SpecFields = Pick<LineSpec, "kind" | "plies" | "interlayer" | "widthMm" | "heightMm" | "qty" | "edge" | "holes" | "notches" | "cutouts">;
+/** 다시 들어온 요청이 보낸 대안 그대로인가 (이름·메모·회전 허용은 사양이 아니다) */
+export function sameSpec(a: SpecFields[], b: SpecFields[]): boolean {
+  const key = (l: SpecFields) => JSON.stringify([l.kind, l.plies.map((p) => [p.materialId, p.process]), l.interlayer ?? null, l.widthMm, l.heightMm, l.qty, l.edge, l.holes.map((h) => [h.diameterMm, h.xMm, h.yMm]), l.notches, l.cutouts]);
+  return a.length === b.length && a.every((l, i) => key(l) === key(b[i]));
 }
 
 export function suggestFix(lines: LineSpec[], cfg: FactoryConfig, mats: Map<string, Material>, extra: Violation[] = []): SpecFix {
@@ -143,8 +153,8 @@ export function suggestFix(lines: LineSpec[], cfg: FactoryConfig, mats: Map<stri
   const out = lines.map((orig) => {
     const first = blocks([...checkLine(orig, cfg, mats), ...extra.filter((x) => x.lineKey === orig.key)]);
     if (!first.length) return orig;
-    // 주문정보 자체가 틀렸으면(치수 0 등) 고친 값을 지어내지 않는다
-    if (first.some((x) => x.code.startsWith("INPUT") || x.code.startsWith("MONO") || x.code === "MATERIAL_UNKNOWN")) {
+    // 주문정보 자체가 틀렸으면(치수 0·구멍 좌표가 판 밖 등) 고친 값을 지어내지 않는다 — 원래 어디였는지는 도면만 안다
+    if (first.some((x) => x.code.startsWith("INPUT") || x.code.startsWith("MONO") || ORDER_ERROR.includes(x.code))) {
       first.forEach((x) => hints.push({ lineKey: orig.key, text: hintOf(x, orig, cfg) }));
       return orig;
     }

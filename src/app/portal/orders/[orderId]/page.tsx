@@ -7,7 +7,7 @@ import { useQuery } from "@/lib/client/data";
 import { CUSTOMER_STAGE_LABEL, INVOICE_STATUS, SHIP_STATUS } from "@/lib/client/labels";
 import { day, dt, won } from "@/lib/client/format";
 import type { CustomerStage } from "@/lib/engine/progress";
-import { shipOutlook } from "@/lib/shared/quoteDates";
+import type { ShipOutlook } from "@/lib/shared/quoteDates";
 import { Q, SB, Section } from "@/components/common";
 import { Attachments } from "@/components/files/Attachments";
 import { CmdButton, ReasonButton } from "@/components/actions";
@@ -17,7 +17,7 @@ import { Badge, Card, KV, LinkButton, Meter, Notice } from "@/components/ui/ui";
 
 interface OD {
   today: string;
-  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; planned_ship_date: string | null; ship_unknown: boolean; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; due_prev: string | null; due_note: string; due_changed_at: string | null; step: number; steps: string[] };
+  order: { id: string; case_no: string; status: string; customer_stage: CustomerStage; promised_date: string | null; when: ShipOutlook; site_name: string; ship_to: string; po_no: string; supply_amount: number; vat: number; total: number; confirmed_at: string; cancel_requested: boolean; version: number; due_prev: string | null; due_note: string; due_changed_at: string | null; step: number; steps: string[] };
   lines: { id: string; line_no: number; description: string; qty: number; unit_price: number; amount: number; cut_qty: number; passed_qty: number; shipped_qty: number }[];
   shipments: { id: string; shipment_no: string; status: string; planned_date: string; dispatched_at: string | null; delivered_at: string | null; vehicle: string; received_by: string; lines: { orderLineId: string; qty: number }[]; version: number }[];
   invoices: { id: string; invoice_no: string; issued_on: string; due_on: string; total: number; status: string; paid: number }[];
@@ -25,8 +25,7 @@ interface OD {
 }
 
 /** 출하 예정일 — 지난 날짜는 예정일로 보여 주지 않고 확인 중이라고 알린다 */
-function ShipLine({ o, today }: { o: OD["order"]; today: string }) {
-  const s = shipOutlook(o, today);
+function ShipLine({ when: s }: { when: ShipOutlook }) {
   if (s.kind === "CANCELLED") return <>취소된 주문입니다.</>;
   if (s.kind === "DONE") return <>출하를 마쳤습니다.</>;
   if (s.kind === "HOLD")
@@ -84,7 +83,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                 {CUSTOMER_STAGE_LABEL[o.customer_stage]}
               </Badge>
             </div>
-            {o.due_changed_at && !["DONE", "CANCELLED"].includes(shipOutlook(o, d.today).kind) && (
+            {o.due_changed_at && !["DONE", "CANCELLED"].includes(o.when.kind) && (
               <Notice tone="info" title={`약속 출하일이 ${day(o.promised_date)}로 바뀌었습니다`}>
                 <span data-testid="due-changed">
                   {o.due_prev && <>이전 {day(o.due_prev)} · </>}
@@ -95,7 +94,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
             <Card className="p-5">
               <Steps steps={o.steps} step={o.step} special={special} />
               <p className="mt-4 text-[0.84rem] text-ink-2">
-                <ShipLine o={o} today={d.today} />
+                <ShipLine when={o.when} />
               </p>
             </Card>
             {o.cancel_requested && <Notice tone="warn" title="취소 요청을 보냈습니다">한별강화 담당자가 생산 진행 상황을 확인한 뒤 연락드립니다.</Notice>}
@@ -148,7 +147,7 @@ export default function PortalOrderPage({ params }: { params: Promise<{ orderId:
                         <span>
                           {s.shipment_no} · {s.lines.reduce((t, x) => t + x.qty, 0)}장
                           <span className="block text-[0.74rem] text-ink-3">
-                            {s.delivered_at ? `인수 ${dt(s.delivered_at)}${s.received_by ? ` · ${s.received_by}` : ""}` : s.dispatched_at ? `출발 ${dt(s.dispatched_at)}${s.vehicle ? ` · ${s.vehicle}` : ""}` : shipOutlook(o, d.today).kind === "HOLD" ? "보류 중 — 일정 미정" : s.planned_date < d.today ? "일정 확인 중" : `예정 ${day(s.planned_date)}`}
+                            {s.delivered_at ? `인수 ${dt(s.delivered_at)}${s.received_by ? ` · ${s.received_by}` : ""}` : s.dispatched_at ? `출발 ${dt(s.dispatched_at)}${s.vehicle ? ` · ${s.vehicle}` : ""}` : o.when.kind === "HOLD" ? "보류 중 — 일정 미정" : s.planned_date < d.today ? "일정 확인 중" : `예정 ${day(s.planned_date)}`}
                           </span>
                         </span>
                       </span>

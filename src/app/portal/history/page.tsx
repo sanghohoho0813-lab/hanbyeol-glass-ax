@@ -16,6 +16,7 @@ import type { CustomerStage } from "@/lib/engine/progress";
 import { validLeftLabel } from "@/lib/shared/quoteDates";
 import { Q } from "@/components/common";
 import { ShipWhen } from "@/components/portal/ShipWhen";
+import type { ShipOutlook } from "@/lib/shared/quoteDates";
 import { CmdButton } from "@/components/actions";
 import { PortalLink, ReadOnlyGuard, usePortal } from "@/components/shell/PortalShell";
 import { MoreRow, PAGE } from "@/components/lists";
@@ -30,8 +31,7 @@ interface Order {
   supply_amount: number;
   confirmed_at: string;
   promised_date: string | null;
-  planned_ship_date: string | null;
-  ship_unknown: boolean;
+  when: ShipOutlook;
   due_changed_at: string | null;
   lines: { lineNo: number; description: string; qty: number; unitPrice: number }[] | null;
 }
@@ -187,7 +187,7 @@ function OrderRow({ o, today }: { o: Order; today: string }) {
         </div>
         <p className="num mt-1 text-[0.8rem] text-ink-3">
           발주 {day(o.confirmed_at)} · 공급가 {won(o.supply_amount)}
-          {!done && <> · <ShipWhen o={o} today={today} /></>}
+          {!done && <> · <ShipWhen when={o.when} promised={o.promised_date} /></>}
         </p>
         <ul className="mt-2 space-y-0.5 text-[0.8rem] text-ink-2">
           {(o.lines ?? []).map((l) => (

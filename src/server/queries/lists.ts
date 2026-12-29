@@ -6,7 +6,10 @@ import { v } from "@/lib/shared/v";
 import { AppError } from "@/lib/shared/errors";
 import { choseong, isChoseong, likeOf, searchTokens } from "@/lib/shared/searchText";
 import { daysBetween, shipDatePassed } from "@/lib/shared/quoteDates";
+import { sameSpec } from "@/lib/engine/specFix";
 import { query, type Qx } from "../kernel";
+import { lineSpecOf, type RfqLineRow } from "../domain/common";
+import type { OfferedFix } from "../domain/sales";
 import { billedShipment, outstandingOf } from "../domain/billing";
 import { costOk, marginGradeSql } from "./redact";
 
@@ -171,9 +174,20 @@ export const exportRows = query({ name: "export.rows", roles: ["ceo", "office", 
 });
 
 /** 제작 불가 회신 → 대안 사양으로 다시 온 요청의 앞뒤 연결 (거래처 역할이면 행 보안으로 자기 요청만) */
-export async function rfqLinks(tx: Qx["tx"], rfqId: string, sourceId: string | null) {
+export async function rfqLinks(tx: Qx["tx"], rfqId: string, sourceId: string | null, lines: RfqLineRow[]) {
   type Link = { id: string; case_no: string; status: string };
   const followUp = (await tx.query<Link>(`select f.id, f.case_no, f.status from rfqs f where f.source_rfq_id = $1 and ${FOLLOWED} order by f.created_at desc, f.id desc limit 1`, [rfqId]))[0] ?? null;
-  const source = sourceId ? ((await tx.query<Link>(`select id, case_no, status from rfqs where id = $1`, [sourceId]))[0] ?? null) : null;
+  const src = sourceId ? ((await tx.query<Link & { offered_fix: OfferedFix | null }>(`select id, case_no, status, offered_fix from rfqs where id = $1`, [sourceId]))[0] ?? null) : null;
+  // 받은 대안을 고쳐서 다시 보냈으면 '대안 사양 그대로'라고 하지 않는다
+  const source = src ? { id: src.id, case_no: src.case_no, status: src.status, changed: !src.offered_fix || !sameSpec(lines.map((l) => lineSpecOf(l)), src.offered_fix.lines) } : null;
   return { followUp, source };
+}
+
+/** 이 요청의 첨부 + 앞선 요청(대안 사양의 출처)들의 첨부 — 몇 번을 다시 요청해도 처음 도면이 따라온다 */
+export function rfqFiles(tx: Qx["tx"], rfqId: string) {
+  return tx.query<{ id: string; name: string; mime: string; size: number; created_at: Date | string; from_source: boolean }>(
+    `with recursive chain(id, source_rfq_id) as (select id, source_rfq_id from rfqs where id = $1 union select r.id, r.source_rfq_id from rfqs r join chain c on r.id = c.source_rfq_id)
+     select f.id, f.name, f.mime, f.size, f.created_at, f.owner_id <> $1 as from_source from files f join chain c on c.id = f.owner_id where f.owner_type = 'RFQ' and f.deleted_at is null order by f.created_at`,
+    [rfqId],
+  );
 }

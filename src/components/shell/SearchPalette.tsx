@@ -4,7 +4,7 @@
  * 번호·거래처·현장은 서버가 역할에 맞는 결과만 돌려주고, 메뉴 이름은 이 사용자에게 보이는 메뉴에서만 찾는다.
  */
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Building2, ClipboardList, CornerDownLeft, Factory, FileText, Flame, MessageSquare, Package, Search, Truck, X, type LucideIcon } from "lucide-react";
 import { useQuery } from "@/lib/client/data";
@@ -84,7 +84,8 @@ export function SearchButton({ onClick, compact }: { onClick: () => void; compac
 /** 상단 돋보기 + Ctrl/⌘+K + 검색창 */
 export function GlobalSearch({ query, pages, mapHref, placeholder, hint, compact }: { query: "ax.search" | "portal.search"; pages: SearchPage[]; mapHref?: (h: string) => string; placeholder: string; hint: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
+  // 화면이 보이는 순간부터 듣는다 (느린 PC에서 그린 뒤 연결하는 사이에 누른 Ctrl+K를 놓치지 않게)
+  useLayoutEffect(() => {
     const on = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         // 다른 창(확인·입력)이 열려 있으면 그 위에 겹쳐 열지 않는다

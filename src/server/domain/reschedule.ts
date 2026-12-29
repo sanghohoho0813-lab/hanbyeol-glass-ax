@@ -48,11 +48,13 @@ registerPlanningHook(async (cx, kind) => {
 export async function rescheduleAll(cx: Cx, why = "일정 다시 계산", except?: string) {
   if (!cx.shipsBefore) throw new Error(`${cx.command}: rescheduleAll을 부르는 명령은 planning: "RESCHEDULE"이어야 합니다`);
   const { items, overloaded } = await shipsNow(cx);
+  cx.shipsAfter = new Map(items.map((x) => [x.it.id, { ship: x.ship, late: x.late }]));
   const late: NewlyLate[] = [];
   const impacts: { caseNo: string; before: string | null; after: string | null; due?: string; late: boolean }[] = [];
   for (const { it, o, ship, late: isLate } of items) {
     if (o.plannedShip !== ship) impacts.push({ caseNo: o.caseNo, before: o.plannedShip, after: ship, due: it.due, late: isLate });
-    const told = o.shipUnknown || (!!it.due && !!o.plannedShip && o.plannedShip > it.due);
+    // 이미 같은 말을 했는가: '날짜를 말할 수 없음'과 '이 날짜로 늦음'은 다른 소식이다 (규격이 생겨 날짜가 나왔는데 늦으면 그 날짜를 알려야 한다)
+    const told = ship === null ? o.shipUnknown : !!it.due && !!o.plannedShip && o.plannedShip > it.due;
     if (isLate && !told && it.id !== except) late.push({ orderId: it.id, caseNo: o.caseNo, due: it.due!, ship, caused: !cx.shipsBefore.get(it.id)?.late });
     await cx.tx.query(`update orders set planned_ship_date = $2, ship_unknown = $3 where id = $1`, [it.id, ship, ship === null]);
     await cx.tx.query(`delete from production_jobs where order_id = $1 and status = 'PLANNED'`, [it.id]);
