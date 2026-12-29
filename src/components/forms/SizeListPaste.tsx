@@ -17,9 +17,11 @@ export interface PasteDefaults {
 }
 const EXAMPLE = "투명 8T 강화\n거실 창 1200×1800 4장\n안방 900×1500 2장\n주방 1,250×1,100 = 1\n합계 7장";
 
+const BASE: PasteDefaults = { kind: "TEMPERED", materialId: "CL8", edge: "FLAT_POLISH" };
+
 export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open: boolean; onClose: () => void; materials: SizeMaterial[]; /** 더 넣을 수 있는 품목 수 */ room: number; onAdd: (rows: SizeRow[], base: PasteDefaults) => void }) {
   const [text, setText] = useState("");
-  const [base, setBase] = useState<PasteDefaults>({ kind: "TEMPERED", materialId: "CL8", edge: "FLAT_POLISH" });
+  const [base, setBase] = useState<PasteDefaults>(BASE);
   const [merge, setMerge] = useState(false);
   const read = useMemo(() => parseSizeList(text, materials), [text, materials]);
   const merged = useMemo(() => mergeSame(read.rows), [read.rows]);
@@ -43,7 +45,7 @@ export function SizeListPaste({ open, onClose, materials, room, onAdd }: { open:
     <Modal
       open={open}
       onClose={onClose}
-      discard={clear}
+      discard={() => (clear(), setBase(BASE))}
       wide
       testid="size-paste"
       title="치수 목록 붙여넣기"

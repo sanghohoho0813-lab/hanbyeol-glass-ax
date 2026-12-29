@@ -123,6 +123,11 @@ test("간편하게 보기는 계정에 저장된다 — 로그아웃·다른 기
   await a.locator("#pw-cur").fill(officeTempPw);
   await a.locator("#pw-new").fill("OfficePass9");
   await a.locator("#pw-again").fill("OfficePass9");
+  // 꼭 끝내야 하는 창: 닫기 버튼이 없고, Esc·바깥을 눌러도 적던 것과 '변경하고 시작'이 그대로 있다
+  await a.keyboard.press("Escape");
+  await a.getByTestId("modal-backdrop").click({ position: { x: 5, y: 5 } });
+  await expect(a.getByTestId("overlay-close")).toHaveCount(0);
+  await expect(a.getByTestId("overlay-ask")).toHaveCount(0);
   await a.getByRole("button", { name: "변경하고 시작" }).click();
   await expect(a.locator("#pw-cur")).toHaveCount(0);
   expect(await view(a)).toBe("standard");

@@ -552,7 +552,7 @@ function PhoneOrderButton({ d, acceptedAlready }: { d: Detail; acceptedAlready?:
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        discard={() => setPo("")}
+        discard={() => (setPo(""), accept.setError(null), confirm.setError(null))}
         title="발주 확정"
         footer={
           <>
@@ -594,6 +594,7 @@ function AdjustButton({ d }: { d: Detail }) {
     setValid(latest.valid_until);
     setNote(latest.customer_note ?? "");
     setReason("");
+    cmd.setError(null);
   });
   const supply = useMemo(() => d.quoteLines.reduce((s, l) => s + (prices[l.line_no] ?? l.unit_price) * l.qty, 0), [d.quoteLines, prices]);
   // 대표: 예상 원가로 마진율 미리보기 · 영업: 원가 없이 추천가·하한가로 등급만

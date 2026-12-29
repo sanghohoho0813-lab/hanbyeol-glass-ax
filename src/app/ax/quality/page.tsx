@@ -172,6 +172,7 @@ function ReworkEdit({ r }: { r: QD["rework"][number] }) {
     setDecision(r.decision);
     setStatus(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
     setCost(r.actual_cost == null ? "" : String(r.actual_cost));
+    cmd.setError(null);
   });
   async function go() {
     const res = await cmd.run("rework.update", { reworkId: r.id, expectedVersion: r.version, decision, status, actualCost: cost === "" ? undefined : Number(cost) });

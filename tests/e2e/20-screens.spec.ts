@@ -294,6 +294,13 @@ test.describe("10차 검토 — 입력 창", () => {
     await price.press("End");
     await page.keyboard.type("50");
     await expect(price).toHaveValue("50");
+    // 다 지우고(0으로 채워짐) 다시 쳐도 05로 보이지 않는다
+    await price.fill("12");
+    await price.press("End");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("5");
+    await expect(price).toHaveValue("5");
   });
 
   test("'지우고 닫기'는 정말 지운다 — 다시 열면 비어 있고, 다음 실적에 섞이지 않는다", async ({ page, context }) => {
@@ -324,6 +331,36 @@ test.describe("10차 검토 — 입력 창", () => {
     await expect(box.locator("#wm")).toHaveValue("0");
     // 버튼이 채운 값도 적던 내용이다
     await page.getByTestId("fill-rest").first().click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("overlay-ask")).toBeVisible();
+    await page.getByTestId("overlay-ask-close").click();
+    await expect(box).toHaveCount(0);
+  });
+
+  test("검사 정정: 불량 줄을 더하거나 빼기만 해도 닫기 전에 묻고, 버리면 원래 줄로 돌아온다", async ({ page, context }) => {
+    await prefs(context);
+    await loginAs(page, "production");
+    const orders = (await api<{ orders: { id: string }[] }>(page, "prod.board")).body.data.orders;
+    const box = page.getByRole("dialog");
+    let found = false;
+    for (const o of orders) {
+      await page.goto(`/ax/orders/${o.id}`);
+      await expect(page.locator("main h1, main h2").first()).toBeVisible();
+      const fix = page.getByTestId("correct-inspection");
+      for (let i = 0; i < (await fix.count()); i++) {
+        if (!(await fix.nth(i).isVisible())) continue;
+        await fix.nth(i).click();
+        await expect(box).toBeVisible();
+        if ((found = (await box.getByRole("button", { name: "불량 유형 추가" }).count()) > 0)) break;
+        await page.keyboard.press("Escape");
+        await expect(box, "손대지 않았으면 묻지 않고 닫힌다").toHaveCount(0);
+      }
+      if (found) break;
+    }
+    expect(found, "불량이 기록된 검사").toBe(true);
+    const lines = await box.locator("select").count();
+    await box.getByRole("button", { name: "불량 유형 추가" }).first().click();
+    await expect.poll(() => box.locator("select").count()).toBeGreaterThan(lines);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("overlay-ask")).toBeVisible();
     await page.getByTestId("overlay-ask-close").click();

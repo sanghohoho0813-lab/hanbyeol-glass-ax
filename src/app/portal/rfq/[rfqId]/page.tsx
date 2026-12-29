@@ -306,6 +306,8 @@ function AcceptButton({ d }: { d: RD }) {
     setSite(d.rfq.site_name);
     setShipTo(d.rfq.ship_to);
     setPo("");
+    accept.setError(null);
+    confirm.setError(null);
   });
   async function go() {
     // 이미 수락만 된 견적은 수락을 건너뛰고 발주 확정만

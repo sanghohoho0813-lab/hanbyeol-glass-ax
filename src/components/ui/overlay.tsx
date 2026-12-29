@@ -102,10 +102,12 @@ const valueOf = (f: Field) => (f instanceof HTMLInputElement && (f.type === "che
  * - 창이 열릴 때(칸이 나중에 생기면 생길 때)의 값과 달라진 칸이 있을 때만 묻는다. 버튼이 채운 값도 센다. 보내고 비워진 칸·찾기 칸은 묻지 않는다.
  * - discard: '지우고 닫기'가 실제로 지우는 방법. 입력값은 대개 창을 연 쪽이 들고 있어서, 지우지 않으면 다음에 열 때 남아 다음 기록에 섞인다.
  *   입력칸이 있는 창은 반드시 준다 (닫히면 통째로 사라지는 창은 빈 함수). 안 주면 바로 적용되는 설정 창으로 보고 묻지 않는다.
+ * - rows: 줄을 더하거나 뺀 것도 바뀐 것으로 센다 (불량 줄). 서랍은 자료가 늦게 와서 칸이 생기고 답변을 보내면 칸이 없어지므로 세지 않는다.
  */
-function useGuarded(open: boolean, onClose: () => void, discard?: () => void, sticky?: boolean) {
+function useGuarded(open: boolean, onClose: () => void, { discard, sticky, rows }: { discard?: () => void; sticky?: boolean; rows?: boolean }) {
   const [ask, setAsk] = useState(false);
   const before = useRef(new Map<Field, string>());
+  const first = useRef<Field[]>([]);
   const last = useRef<Field | null>(null);
   const panel = useOverlay(open, onClose, () => (ask ? keep() : sticky ? undefined : request()));
   useEffect(() => {
@@ -116,6 +118,7 @@ function useGuarded(open: boolean, onClose: () => void, discard?: () => void, st
         if (isField(f) && f.type !== "search" && !seen.has(f)) seen.set(f, valueOf(f));
       });
     scan();
+    first.current = [...seen.keys()];
     const added = new MutationObserver(scan);
     added.observe(panel.current, { childList: true, subtree: true });
     return () => {
@@ -125,7 +128,11 @@ function useGuarded(open: boolean, onClose: () => void, discard?: () => void, st
       setAsk(false);
     };
   }, [open, panel]);
-  const changed = () => !!discard && [...before.current].some(([f, v]) => f.isConnected && valueOf(f) !== v);
+  const changed = () => {
+    if (!discard) return false;
+    const now = [...before.current].filter(([f]) => f.isConnected);
+    return now.some(([f, v]) => valueOf(f) !== v) || (!!rows && (now.length !== first.current.length || first.current.some((f) => !f.isConnected)));
+  };
   function request() {
     if (changed()) setAsk(true);
     else onClose();
@@ -172,7 +179,7 @@ function AskClose({ keep, close }: { keep: () => void; close: () => void }) {
 
 /** sticky: 바깥 누르기·Esc로는 닫히지 않는다 (한 번만 보여 주는 임시 비밀번호) · "locked": 닫기 버튼도 없다 (꼭 끝내야 하는 비밀번호 변경) */
 export function Modal({ open, onClose, discard, title, children, footer, wide, testid, sticky }: { open: boolean; onClose: () => void; discard?: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; testid?: string; sticky?: boolean | "locked" }) {
-  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, discard, !!sticky);
+  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, { discard, sticky: !!sticky, rows: true });
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center" data-testid={testid ?? "modal"}>
@@ -202,7 +209,7 @@ export function Modal({ open, onClose, discard, title, children, footer, wide, t
 
 export function Drawer({ open, onClose, title, children, side = "right", testid, wide, action }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; side?: "right" | "left"; testid?: string; wide?: boolean; action?: ReactNode }) {
   // 서랍의 내용은 닫히면 통째로 사라진다 → 적던 답변이 있으면 언제나 묻는다
-  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, () => {});
+  const { panel, ask, request, keep, drop, watch } = useGuarded(open, onClose, { discard: () => {} });
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[55]" data-testid={testid ?? "drawer"}>
