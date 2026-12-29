@@ -55,3 +55,22 @@ test("시연 코스 10단계 완주 — 같은 사건번호 · 역할 자동 전
   console.log(`시연 코스 자동 완주 ${Math.round(ms / 1000)}초 (설명 시간 제외)`);
   expect(ms).toBeLessThan(150_000);
 });
+
+test("시연 코스: 역할 전환이 느려도 실행한 결과 화면으로 간다 (늦게 끝난 전환이 화면을 되돌리지 않는다)", async ({ page }) => {
+  await loginAs(page, "ceo");
+  await page.goto("/ax");
+  await expect(page.getByTestId("course-start")).toBeVisible();
+  // 서버가 느린 상황: 역할을 바꾼 뒤의 세션 확인만 2.5초 늦춘다
+  await page.route("**/api/auth/me", async (r) => {
+    await new Promise((ok) => setTimeout(ok, 2500));
+    await r.continue();
+  });
+  await page.getByTestId("course-start").click();
+  const card = page.getByTestId("course-card");
+  await card.getByTestId("course-action").click();
+  await expect(card.getByTestId("course-action")).toHaveText(/실행됨/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/portal\/rfq\/rfq_/, { timeout: 10_000 });
+  await page.waitForTimeout(3500);
+  await expect(page, "늦게 끝난 전환이 화면을 되돌리지 않는다").toHaveURL(/\/portal\/rfq\/rfq_/);
+  await expect(card.getByTestId("course-error")).toHaveCount(0);
+});

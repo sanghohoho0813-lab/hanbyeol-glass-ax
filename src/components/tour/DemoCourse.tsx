@@ -81,6 +81,8 @@ export function DemoCourse() {
   const path = usePathname();
   const [st, setSt] = useState<Saved | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 단계에 들어가는 중(역할 전환 + 이동) — 끝나기 전에 실행하면 늦게 끝난 전환이 결과 화면을 되돌린다 */
+  const [entering, setEntering] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -117,22 +119,24 @@ export function DemoCourse() {
   /** 역할 전환 + 화면 이동: 새 화면으로 먼저 이동한 뒤 세션을 갱신한다 (내부 화면의 '거래처면 포털로' 전환과 경쟁하지 않게) */
   const switchAndGo = useCallback(
     async (who: Who, route: string | null) => {
+      const my = ++navSeq.current; // 전환을 기다리기 전에 순번을 받는다
+      const latest = () => my === navSeq.current;
       if (me?.role !== who) {
         const r = await call<{ accounts: { id: string; role: string }[] }>("/api/demo/accounts");
         const acc = r.accounts.find((a) => a.role === who);
         if (!acc) throw new Error("데모 계정을 찾을 수 없습니다.");
         await call("/api/demo/login", { json: { memberId: acc.id } });
-        if (route) router.push(route);
+        if (route && latest()) router.push(route);
         invalidateAll();
         await reload();
         broadcastSession();
       }
-      if (!route) return;
-      const my = ++navSeq.current;
+      if (!route || !latest()) return;
       router.push(route);
-      // 셸의 역할별 이동이 늦게 끼어들면 한 번 더 맞춘다 (그사이 코스가 다른 화면으로 이동했으면 하지 않음)
-      await new Promise((r) => setTimeout(r, 400));
-      if (my === navSeq.current && window.location.pathname !== route.split("?")[0]) router.push(route);
+      // 셸의 역할별 이동이 늦게 끼어들면 한 번 더 맞춘다 (그사이 코스가 다른 화면으로 이동했으면 하지 않음 · 버튼은 기다리지 않고 풀어 준다)
+      setTimeout(() => {
+        if (latest() && window.location.pathname !== route.split("?")[0]) router.push(route);
+      }, 400);
     },
     [me?.role, reload, router],
   );
@@ -147,11 +151,14 @@ export function DemoCourse() {
     (async () => {
       try {
         setErr(null);
+        setEntering(true);
         const done = !!st.done[st.i];
         const route = done && step.action?.after ? step.action.after(st.ctx) : step.route(st.ctx);
         await switchAndGo(step.who, route.includes("undefined") ? null : route);
       } catch (e) {
         setErr((e as Error).message);
+      } finally {
+        setEntering(false);
       }
     })();
   }, [st, step, mode, switchAndGo]);
@@ -266,18 +273,18 @@ export function DemoCourse() {
         )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {step.action ? (
-            <Button size="sm" variant={done ? "secondary" : "primary"} busy={busy} disabled={done} icon={<Play size={14} />} onClick={act} data-testid="course-action">
+            <Button size="sm" variant={done ? "secondary" : "primary"} busy={busy || entering} disabled={done} icon={<Play size={14} />} onClick={act} data-testid="course-action">
               {done ? "실행됨" : step.action.label}
             </Button>
           ) : (
             <span className="text-[0.74rem] text-ink-3">화면을 보며 설명하세요</span>
           )}
           <span className="flex gap-1.5">
-            <Button size="sm" variant="secondary" disabled={st.i === 0 || busy} onClick={() => go(st.i - 1)} icon={<ChevronLeft size={15} />} aria-label="이전 단계">
+            <Button size="sm" variant="secondary" disabled={st.i === 0 || busy || entering} onClick={() => go(st.i - 1)} icon={<ChevronLeft size={15} />} aria-label="이전 단계">
               이전
             </Button>
             {st.i < STEPS.length - 1 ? (
-              <Button size="sm" disabled={!canNext || busy} onClick={() => go(st.i + 1)} data-testid="course-next" title={canNext ? undefined : "먼저 실행하세요"}>
+              <Button size="sm" disabled={!canNext || busy || entering} onClick={() => go(st.i + 1)} data-testid="course-next" title={canNext ? undefined : "먼저 실행하세요"}>
                 다음 <ChevronRight size={15} />
               </Button>
             ) : (
