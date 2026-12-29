@@ -2,7 +2,7 @@
 import { lateDaysOf, type FeeTerm } from "@/lib/engine/lateFee";
 import { nextWorkday, workdaysBetween } from "@/lib/engine/calendar";
 import { DEMO_COST_PARAMS, DEMO_FACTORY_CONFIG, type CostParams, type FactoryConfig } from "@/lib/engine/config";
-import { customerStage, deriveOrderStatus, needCut, type LineProgress, type OrderStatus } from "@/lib/engine/progress";
+import { customerStage, deriveOrderStatus, needCut, readyForInspection, type LineProgress, type OrderStatus } from "@/lib/engine/progress";
 import { schedule, stageWork, type ScheduleResult, type WorkItem } from "@/lib/engine/schedule";
 import type { EngineContext, MergeCandidate } from "@/lib/engine/quoteEngine";
 import type { LineSpec, Material, RemnantStock, SheetSku } from "@/lib/engine/types";
@@ -159,6 +159,11 @@ export function stageLeft(l: OrderLineRow): { cut: number; temper: number; lamin
     laminate: p.needsLaminate ? pos(l.qty + insp - l.laminated_qty) : 0,
     inspect: pos(l.qty - l.passed_qty),
   };
+}
+
+/** 지금 검사할 수 있는 수량 = 마지막 공정까지 끝난 수량 − 이미 검사한 수량(합격·불합격) — 검사 저장·주문 화면·품질 화면이 같은 값을 쓴다 */
+export function inspectWaiting(l: OrderLineRow): number {
+  return Math.max(0, readyForInspection(lineProgress(l)) - l.passed_qty - (l.progress?.inspFailed ?? 0));
 }
 
 /** 아직 출하가 남은 주문 상태 (보류 제외) */

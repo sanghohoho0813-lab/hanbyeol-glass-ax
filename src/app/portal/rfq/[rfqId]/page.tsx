@@ -1,5 +1,6 @@
 "use client";
 /** 거래처: 견적 요청 상세 — 견적 확인 → 수락·발주 / 변경 요청 / 거절 · 요청 철회. 내부 원가·마진·생산 정보는 서버 응답에 없다. */
+import { useFreshOpen } from "@/lib/client/freshOpen";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, CheckCircle2, FileDown, Printer } from "lucide-react";
@@ -247,34 +248,37 @@ function AcceptButton({ d }: { d: RD }) {
   const toast = useToast();
   const router = useRouter();
   const { href } = usePortal();
-  const [open, setOpen] = useState(false);
   const [po, setPo] = useState("");
   const [site, setSite] = useState(d.rfq.site_name);
   const [shipTo, setShipTo] = useState(d.rfq.ship_to);
+  const { open, close, openFresh } = useFreshOpen([d.rfq.site_name, d.rfq.ship_to], () => {
+    setSite(d.rfq.site_name);
+    setShipTo(d.rfq.ship_to);
+  });
   async function go() {
     // 이미 수락만 된 견적은 수락을 건너뛰고 발주 확정만
     const a = qt.status === "ACCEPTED" ? { status: "ACCEPTED", expired: false } : await accept.run<{ status: string; expired: boolean }>("quote.accept", { quoteId: qt.id, expectedVersion: qt.version });
     if (!a) return;
     if (a.expired) {
-      setOpen(false);
+      close();
       toast("warn", "유효기간이 지나 견적이 만료되었습니다. 변경 요청으로 새 견적을 받아주세요.");
       return;
     }
     const o = await confirm.run<{ orderId: string }>("order.confirm", { quoteId: qt.id, poNo: po, siteName: site, shipTo });
     if (o) {
-      setOpen(false);
+      close();
       toast("ok", "발주가 확정되었습니다. 진행 상황은 기록되는 대로 이 화면에서 확인할 수 있습니다.");
       router.push(href(`/portal/orders/${o.orderId}`));
     }
   }
   return (
     <>
-      <Button size="lg" icon={<CheckCircle2 size={18} />} onClick={() => setOpen(true)} data-testid="portal-accept">
+      <Button size="lg" icon={<CheckCircle2 size={18} />} onClick={openFresh} data-testid="portal-accept">
         이 견적으로 발주
       </Button>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title="발주 확정"
         footer={
           <Button size="lg" busy={accept.busy || confirm.busy} onClick={go} data-testid="portal-accept-ok">

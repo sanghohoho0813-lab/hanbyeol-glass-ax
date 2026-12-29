@@ -1,6 +1,7 @@
 "use client";
 /** 간단한 입력 명령용 대화상자 폼 (필드 정의 → 입력 → 명령 실행). 서버가 값을 다시 검증한다. */
 import { useState, type ReactNode } from "react";
+import { useFreshOpen } from "@/lib/client/freshOpen";
 import { useCommand } from "@/lib/client/data";
 import { todayStr } from "@/lib/client/format";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -26,8 +27,8 @@ function initOf(fields: FieldDef[]): Record<string, string | boolean> {
 export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone, variant = "secondary", size = "sm", intro, okLabel = "저장", testid }: { name: string; title: string; button: ReactNode; fields: FieldDef[]; fixed?: Record<string, unknown>; done?: string; onDone?: (r: unknown) => void; variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; intro?: ReactNode; okLabel?: string; testid?: string }) {
   const cmd = useCommand();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
   const [v, setV] = useState(() => initOf(fields));
+  const { open, close, openFresh } = useFreshOpen(initOf(fields), () => setV(initOf(fields)));
   async function go(extra: Record<string, unknown> = {}) {
     const args: Record<string, unknown> = { ...fixed, ...extra };
     for (const f of fields) {
@@ -39,7 +40,7 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
     }
     const r = await cmd.run(name, args);
     if (r !== null) {
-      setOpen(false);
+      close();
       setV(initOf(fields));
       if (done) toast("ok", done);
       onDone?.(r);
@@ -50,12 +51,12 @@ export function CmdForm({ name, title, button, fields, fixed = {}, done, onDone,
   const dup = cmd.error?.code === "DUPLICATE" ? (cmd.error.details as { matches?: { name: string; reason: string; hard?: boolean }[]; confirmArg?: string }) : null;
   return (
     <>
-      <Button variant={variant} size={size} onClick={() => setOpen(true)} data-testid={testid}>
+      <Button variant={variant} size={size} onClick={openFresh} data-testid={testid}>
         {button}
       </Button>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={title}
         footer={
           <Button busy={cmd.busy} onClick={() => go()} data-testid={testid ? `${testid}-ok` : undefined}>

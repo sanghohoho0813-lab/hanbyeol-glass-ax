@@ -33,7 +33,7 @@ interface Line {
   unit_price: number | null;
   amount: number | null;
   needCut: number;
-  readyForInspection: number;
+  inspectWaiting: number;
   needsTemper: boolean;
   needsLaminate: boolean;
 }
@@ -81,7 +81,9 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
         const o = d.order;
         const lineDesc = (id: string) => d.lines.find((l) => l.id === id);
         const fl: FormLine[] = d.lines.map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description }));
-        const inspLines: FormLine[] = d.lines.filter((l) => l.readyForInspection > 0).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: l.readyForInspection }));
+        const inspLines: FormLine[] = d.lines.filter((l) => l.inspectWaiting > 0).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: l.inspectWaiting }));
+        // 그 공정을 거치는 줄만, 그 공정에 남은 수량과 함께
+        const stageLines = (use: (l: Line) => boolean, left: (l: Line) => number): FormLine[] => d.lines.filter(use).map((l) => ({ id: l.id, lineNo: l.line_no, description: l.description, hint: left(l) }));
         const active = !["CANCELLED", "CLOSED", "SHIPPED"].includes(o.status);
         const late = !!d.forecast && d.forecast.lateDays > 0;
         return (
@@ -161,10 +163,11 @@ export default function OrderPage({ params }: { params: Promise<{ orderId: strin
                     prod &&
                     active && (
                       <>
-                        <ResultButton orderId={o.id} lines={fl.map((l) => ({ ...l, hint: d.lines.find((x) => x.id === l.id)!.needCut }))} stage="CUT" />
-                        {d.lines.some((l) => l.needsTemper) && <ResultButton orderId={o.id} lines={fl} stage="TEMPER" />}
-                        {d.lines.some((l) => l.needsLaminate) && <ResultButton orderId={o.id} lines={fl} stage="LAMINATE" />}
+                        <ResultButton orderId={o.id} lines={stageLines(() => true, (l) => l.left.cut)} stage="CUT" />
+                        {d.lines.some((l) => l.needsTemper) && <ResultButton orderId={o.id} lines={stageLines((l) => l.needsTemper, (l) => l.left.temper)} stage="TEMPER" />}
+                        {d.lines.some((l) => l.needsLaminate) && <ResultButton orderId={o.id} lines={stageLines((l) => l.needsLaminate, (l) => l.left.laminate)} stage="LAMINATE" />}
                         <InspectionButton orderId={o.id} lines={inspLines} />
+                        {!inspLines.length && d.lines.some((l) => l.left.inspect > 0) && <span className="basis-full text-[0.74rem] text-ink-3">검사 기록은 마지막 공정 실적이 들어오면 열립니다.</span>}
                       </>
                     )
                   }

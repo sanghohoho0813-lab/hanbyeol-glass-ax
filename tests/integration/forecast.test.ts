@@ -113,6 +113,26 @@ describe("지금 기준 출하 예상", () => {
     expect(r.left.temper).toBe(r.failed_qty);
   });
 
+  it("검사 대기 수량: 이미 검사한 수량(합격·불합격)은 빼고, 주문 화면과 품질 화면이 같다 (오래된 검사도 센다)", async () => {
+    type D = { lines: { id: string; qty: number; passed_qty: number; inspectWaiting: number }[] };
+    type Qv = { pending: { orderId: string; orderLineId: string; ready: number }[] };
+    const all = await rows<{ order_id: string; id: string; insp: number }>(
+      `select l.order_id, l.id, coalesce((select sum((x->>'passed')::int + (x->>'failed')::int) from inspections i, jsonb_array_elements(i.lines) x where i.order_id = l.order_id and i.status = 'ACTIVE' and x->>'orderLineId' = l.id), 0)::int as insp from order_lines l join orders o on o.id = l.order_id where o.status in ('IN_PRODUCTION','SCHEDULED','READY_TO_SHIP','PARTIALLY_SHIPPED')`,
+    );
+    const inspected = all.filter((x) => x.insp > 0);
+    expect(inspected.length, "검사 기록이 있는 진행 주문").toBeGreaterThan(0);
+    // 90일보다 오래된 검사로 바꿔도 대기 수량이 되살아나지 않는다
+    await rows(`update inspections set inspected_at = now() - interval '200 days'`);
+    const pending = (await q<Qv>("production", "quality.overview", {})).pending;
+    for (const x of inspected) {
+      const l = (await q<D>("production", "order.detail", { orderId: x.order_id })).lines.find((y) => y.id === x.id)!;
+      expect(pending.find((p) => p.orderLineId === x.id)?.ready ?? 0).toBe(l.inspectWaiting);
+      expect(l.inspectWaiting).toBeLessThanOrEqual(l.qty);
+    }
+    const done = inspected.find((x) => !pending.some((p) => p.orderLineId === x.id));
+    expect(done, "다 검사한 줄은 대기 목록에 없다").toBeTruthy();
+  });
+
   it("만들 것이 끝난 주문은 잡아 둔 출하일을 지키고, 지난 날짜일 때만 다음 근무일로 옮긴다", async () => {
     const o = (await rows<{ id: string }>(`select id from orders where status = 'READY_TO_SHIP' limit 1`))[0];
     expect(o, "출하 준비 주문").toBeTruthy();

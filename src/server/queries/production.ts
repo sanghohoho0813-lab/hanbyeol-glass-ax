@@ -4,7 +4,7 @@ import { AppError } from "@/lib/shared/errors";
 import { materialMap } from "@/lib/engine/config";
 import { nestBaseline, nestOptimized, validateNest, type NestPiece, type NestStock } from "@/lib/engine/nesting";
 import { planFurnace } from "@/lib/engine/furnace";
-import { needCut, readyForInspection } from "@/lib/engine/progress";
+import { needCut } from "@/lib/engine/progress";
 import { feeChange } from "@/lib/engine/lateFee";
 import { STAGES, schedule } from "@/lib/engine/schedule";
 import { addWorkdays } from "@/lib/engine/calendar";
@@ -12,7 +12,7 @@ import { mulberry32, type LineSpec } from "@/lib/engine/types";
 import { query } from "../kernel";
 import { caseEvents, costOk, marginGradeSql } from "./redact";
 import { stripNestCost } from "@/lib/engine/salesView";
-import { activeConfig, availableRemnants, feeTerms, lineProgress, materials, openWork, plannedOpenUnits, shipForecast, stageLeft, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
+import { activeConfig, availableRemnants, feeTerms, lineProgress, materials, openWork, plannedOpenUnits, inspectWaiting, shipForecast, stageLeft, TO_SHIP_STATUSES, sheetStock, skus, type OrderLineRow } from "../domain/common";
 import { previewRush } from "../domain/production";
 
 const INTERNAL = ["ceo", "office", "production"] as const;
@@ -33,7 +33,7 @@ export const productionBoard = query({ name: "prod.board", roles: [...INTERNAL],
   const shaped = orders.map((o) => {
     const ls = lines.filter((l) => l.order_id === o.id).map((l) => {
       const p = lineProgress(l);
-      return { id: l.id, lineNo: l.line_no, description: l.description, spec: l.spec, qty: l.qty, cut: l.cut_qty, tempered: l.tempered_qty, laminated: l.laminated_qty, passed: l.passed_qty, failed: l.failed_qty, shipped: l.shipped_qty, needCut: needCut(p), planned: open.get(l.id) ?? 0, readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
+      return { id: l.id, lineNo: l.line_no, description: l.description, spec: l.spec, qty: l.qty, cut: l.cut_qty, tempered: l.tempered_qty, laminated: l.laminated_qty, passed: l.passed_qty, failed: l.failed_qty, shipped: l.shipped_qty, needCut: needCut(p), planned: open.get(l.id) ?? 0, inspectWaiting: inspectWaiting(l), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
     });
     // 보류 주문은 일정에 넣지 않으므로 약속일이 지났는지만 본다
     const f = forecast.get(o.id);
@@ -114,7 +114,7 @@ export const orderDetail = query({ name: "order.detail", roles: [...INTERNAL], a
   const forecast = (TO_SHIP_STATUSES as readonly string[]).includes(o.status as string) ? ((await shipForecast(qx.tx, qx.today)).get(a.orderId) ?? null) : null;
   const shaped = lines.map((l) => {
     const p = lineProgress(l);
-    return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), left: stageLeft(l), readyForInspection: readyForInspection(p), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
+    return { ...l, unit_price: priceOk ? l.unit_price : null, amount: priceOk ? l.amount : null, needCut: needCut(p), left: stageLeft(l), inspectWaiting: inspectWaiting(l), needsTemper: p.needsTemper, needsLaminate: p.needsLaminate };
   });
   return { forecast, order: priceOk ? o : { ...o, supply_amount: null, vat: null, total: null }, lines: shaped, plans, results, inspections, rework, shipments, invoices, jobs, closeout, costing, events, canPrice: priceOk, canCost: costOk(qx.actor.role) };
 });
@@ -148,10 +148,8 @@ export const qualityOverview = query({ name: "quality.overview", roles: [...INTE
   // 재작업 예상·실제 비용은 대표만
   const rework = await qx.tx.query(`select r.id, r.order_id, r.order_line_id, r.inspection_id, r.qty, r.defect_type, r.cause, r.decision, r.status, r.due_impact_days, r.version, r.created_at, r.closed_at${costOk(qx.actor.role) ? ", r.est_cost, r.actual_cost" : ""}, o.case_no, ol.line_no, ol.description from rework_orders r join orders o on o.id = r.order_id join order_lines ol on ol.id = r.order_line_id order by r.created_at desc limit 100`);
   const queue = await qx.tx.query<OrderLineRow & { case_no: string; customer_name: string; status: string }>(`select ol.*, o.case_no, o.status, c.name as customer_name from order_lines ol join orders o on o.id = ol.order_id join customers c on c.id = o.customer_id where o.status in ('IN_PRODUCTION','SCHEDULED','READY_TO_SHIP','PARTIALLY_SHIPPED') order by o.promised_date nulls last`);
-  const inspectedBy = new Map<string, number>();
-  for (const i of active) for (const l of i.lines) inspectedBy.set(l.orderLineId, (inspectedBy.get(l.orderLineId) ?? 0) + l.passed + l.failed);
   const pending = queue
-    .map((l) => ({ orderId: l.order_id, caseNo: l.case_no, customerName: l.customer_name, orderLineId: l.id, lineNo: l.line_no, description: l.description, ready: readyForInspection(lineProgress(l)) - (inspectedBy.get(l.id) ?? 0) }))
+    .map((l) => ({ orderId: l.order_id, caseNo: l.case_no, customerName: l.customer_name, orderLineId: l.id, lineNo: l.line_no, description: l.description, ready: inspectWaiting(l) }))
     .filter((x) => x.ready > 0);
   return { days: a.days, inspections: insp, passed, failed, defectRate: passed + failed ? failed / (passed + failed) : null, byType: [...byType.entries()].map(([k, n]) => ({ key: k, n })), byCause: [...byCause.entries()].map(([k, n]) => ({ key: k, n })), stageDefects, rework, pending };
 });

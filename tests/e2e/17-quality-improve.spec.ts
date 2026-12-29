@@ -82,3 +82,24 @@ test("PC: 거래처 지체상금 조건 입력 → 거래처 화면 반영, 긴�
   await loginAs(page, "production");
   expect((await api<{ fee?: unknown }>(page, "schedule.rushPreview", { orderId: o.id })).body.data.fee).toBeUndefined();
 });
+
+test("PC: 거래처 정보를 고친 직후 다시 열면 고친 값이 들어 있다 (옛 값으로 되돌리지 않는다)", async ({ page, context }) => {
+  await prefs(context);
+  await loginAs(page, "office");
+  const list = (await api<{ id: string; name: string }[]>(page, "customer.list", {})).body.data;
+  const target = list.find((x) => x.name.startsWith("새솔창호"))!;
+  await page.goto(`/ax/customers/${target.id}`);
+  const dlg = page.getByRole("dialog");
+  await page.getByRole("button", { name: "정보 수정" }).click();
+  await dlg.getByLabel(/^전화/).fill("010-0000-7777");
+  await dlg.getByRole("button", { name: "저장" }).click();
+  await expect(dlg).toBeHidden();
+  await expect.poll(async () => (await api<{ customer: { phone: string } }>(page, "customer.detail", { customerId: target.id })).body.data.customer.phone).toBe("010-0000-7777");
+  await page.getByRole("button", { name: "정보 수정" }).click();
+  await expect(dlg.getByLabel(/^전화/)).toHaveValue("010-0000-7777");
+  // 저장하지 않고 닫은 입력은 실수로 닫은 경우를 위해 남아 있다
+  await dlg.getByLabel(/^전화/).fill("010-0000-8888");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "정보 수정" }).click();
+  await expect(dlg.getByLabel(/^전화/)).toHaveValue("010-0000-8888");
+});

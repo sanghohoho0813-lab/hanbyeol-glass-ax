@@ -1,6 +1,7 @@
 "use client";
 /** 품질·재작업 — 검사 대기 · 재작업 처리 · 불량 유형/원인 · 개선 조치 전후 비교 · 최근 검사 (정정은 주문 화면에서) */
 import Link from "next/link";
+import { useFreshOpen } from "@/lib/client/freshOpen";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useState } from "react";
 import { useCommand, useQuery } from "@/lib/client/data";
@@ -162,23 +163,27 @@ function Quality() {
 function ReworkEdit({ r }: { r: QD["rework"][number] }) {
   const cmd = useCommand();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
   const [decision, setDecision] = useState(r.decision);
   const [status, setStatus] = useState(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
   const [cost, setCost] = useState<string>(r.actual_cost == null ? "" : String(r.actual_cost));
+  const { open, close, openFresh } = useFreshOpen([r.id, r.version], () => {
+    setDecision(r.decision);
+    setStatus(r.status === "OPEN" ? "IN_PROGRESS" : "DONE");
+    setCost(r.actual_cost == null ? "" : String(r.actual_cost));
+  });
   async function go() {
     const res = await cmd.run("rework.update", { reworkId: r.id, expectedVersion: r.version, decision, status, actualCost: cost === "" ? undefined : Number(cost) });
     if (res) {
-      setOpen(false);
+      close();
       toast("ok", status === "DONE" ? "재작업을 완료했습니다." : "재작업을 갱신했습니다.");
     }
   }
   return (
     <>
-      <Button size="sm" variant="secondary" onClick={() => setOpen(true)} data-testid="rework-edit">
+      <Button size="sm" variant="secondary" onClick={openFresh} data-testid="rework-edit">
         처리
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title={`재작업 처리 · ${r.case_no} ${r.line_no}번 ${r.qty}장`} footer={<Button busy={cmd.busy} onClick={go} data-testid="rework-save">저장</Button>}>
+      <Modal open={open} onClose={close} title={`재작업 처리 · ${r.case_no} ${r.line_no}번 ${r.qty}장`} footer={<Button busy={cmd.busy} onClick={go} data-testid="rework-save">저장</Button>}>
         <div className="space-y-3">
           <Field label="처리 방법" htmlFor="rw-d">
             <Select id="rw-d" value={decision} onChange={(e) => setDecision(e.target.value)}>

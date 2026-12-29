@@ -17,6 +17,17 @@ export interface FormLine {
 
 const numIn = "h-12 w-24 text-center text-[1.05rem] font-bold num";
 
+/** 남은 수량 채우기 — 채운 뒤 확인하고 저장한다 (바로 저장하지 않음) */
+function FillRest({ lines, onFill, label }: { lines: FormLine[]; onFill: () => void; label: string }) {
+  const total = lines.reduce((s, l) => s + (l.hint ?? 0), 0);
+  if (!total) return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onFill} data-testid="fill-rest">
+      {label} ({total}장)
+    </Button>
+  );
+}
+
 export function ResultButton({ orderId, lines, stage, label, variant = "secondary" }: { orderId: string; lines: FormLine[]; stage: "CUT" | "TEMPER" | "LAMINATE"; label?: string; variant?: "primary" | "secondary" }) {
   const cmd = useCommand();
   const toast = useToast();
@@ -31,6 +42,9 @@ export function ResultButton({ orderId, lines, stage, label, variant = "secondar
     if (r) {
       setOpen(false);
       setV({});
+      // 작업 시간·메모는 이 기록의 것 — 남겨 두면 다음 실적에 잘못 붙어 원가 정산이 틀어진다
+      setMinutes(0);
+      setNote("");
       toast("ok", `${STAGE_LABEL[stage]} 실적을 기록했습니다.`);
     }
   }
@@ -42,6 +56,7 @@ export function ResultButton({ orderId, lines, stage, label, variant = "secondar
       <Modal open={open} onClose={() => setOpen(false)} title={`${STAGE_LABEL[stage]} 실적 입력`} footer={<Button busy={cmd.busy} onClick={go}>기록</Button>}>
         <div className="space-y-3">
           <p className="text-[0.82rem] text-ink-3">생산계획 없이 처리한 작업(수작업·외주 등)을 기록합니다. 계획대로 재단·강화한 경우에는 생산계획 화면의 &lsquo;재단 완료&rsquo;·&lsquo;강화로 완료&rsquo;를 쓰세요.</p>
+          <FillRest lines={lines} onFill={() => setV(Object.fromEntries(lines.map((l) => [l.id, { good: l.hint ?? 0, defect: 0 }])))} label="남은 수량을 모두 양품으로" />
           {lines.map((l) => (
             <div key={l.id} className="flex flex-wrap items-end justify-between gap-2 rounded-xl border border-line p-3">
               <p className="min-w-0 flex-1 text-[0.84rem] font-semibold">
@@ -79,6 +94,7 @@ function InspectionFields({ lines, v, setV }: { lines: FormLine[]; v: InspV; set
   const upd = (id: string, p: Partial<InspV[string]>) => setV({ ...v, [id]: { ...get(id), ...p } });
   return (
     <div className="space-y-3">
+      <FillRest lines={lines} onFill={() => setV(Object.fromEntries(lines.map((l) => [l.id, { passed: l.hint ?? 0, failed: 0, defects: [] }])))} label="검사 대기 수량을 모두 합격으로" />
       {lines.map((l) => {
         const x = get(l.id);
         const defectSum = x.defects.reduce((s, d) => s + d.qty, 0);
@@ -169,6 +185,7 @@ export function InspectionButton({ orderId, lines, variant = "primary", label = 
     if (r) {
       setOpen(false);
       setV({});
+      setNote("");
       const failed = ls.reduce((s, l) => s + l.failed, 0);
       toast(failed ? "warn" : "ok", failed ? `검사 기록 — 불합격 ${failed}장은 재작업 지시로 넘어갔습니다.` : "검사를 기록했습니다.");
     }

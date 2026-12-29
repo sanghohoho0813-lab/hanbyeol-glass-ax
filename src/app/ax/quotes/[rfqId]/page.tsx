@@ -2,6 +2,7 @@
 /** 견적 상세 — 판단 근거 확인 → 조정 → 승인·발송 → (거래처) 수락 → 발주 확정. 제조 불가(BLOCK)는 승인 버튼이 없다(서버도 거부). */
 import Link from "next/link";
 import type { FeeChange } from "@/lib/engine/lateFee";
+import { useFreshOpen } from "@/lib/client/freshOpen";
 import { use, useMemo, useState } from "react";
 import { ArrowRight, Calculator, FileDown, PencilLine, Printer, Send, ShieldX } from "lucide-react";
 import type { QuoteResult } from "@/lib/engine/quoteEngine";
@@ -433,12 +434,19 @@ function AdjustButton({ d }: { d: Detail }) {
   const latest = d.quotes[0];
   const cmd = useCommand();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
   const [prices, setPrices] = useState<Record<number, number>>({});
   const [ship, setShip] = useState(latest.ship_date);
   const [valid, setValid] = useState(latest.valid_until);
   const [note, setNote] = useState(latest.customer_note ?? "");
   const [reason, setReason] = useState("");
+  // 견적이 다시 계산되면(버전이 바뀌면) 예전에 적어 둔 금액·날짜를 버리고 지금 견적에서 다시 시작한다
+  const { open, close, openFresh } = useFreshOpen([latest.id, latest.version], () => {
+    setPrices({});
+    setShip(latest.ship_date);
+    setValid(latest.valid_until);
+    setNote(latest.customer_note ?? "");
+    setReason("");
+  });
   const supply = useMemo(() => d.quoteLines.reduce((s, l) => s + (prices[l.line_no] ?? l.unit_price) * l.qty, 0), [d.quoteLines, prices]);
   // 대표: 예상 원가로 마진율 미리보기 · 영업: 원가 없이 추천가·하한가로 등급만
   const est = d.costing?.est_cost ?? null;
@@ -448,23 +456,23 @@ function AdjustButton({ d }: { d: Detail }) {
   async function go() {
     const r = await cmd.run("quote.adjust", { quoteId: latest.id, expectedVersion: latest.version, lines: Object.entries(prices).map(([k, v]) => ({ lineNo: Number(k), unitPrice: v })), shipDate: ship, validUntil: valid, customerNote: note, reason });
     if (r) {
-      setOpen(false);
+      close();
       toast("ok", "조정했습니다. 사유와 조정 전 금액이 기록되었습니다.");
     }
   }
   return (
     <>
-      <Button variant="secondary" icon={<PencilLine size={16} />} onClick={() => setOpen(true)} data-testid="quote-adjust">
+      <Button variant="secondary" icon={<PencilLine size={16} />} onClick={openFresh} data-testid="quote-adjust">
         금액·날짜 조정
       </Button>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title="견적 조정"
         wide
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
+            <Button variant="secondary" onClick={close}>
               닫기
             </Button>
             <Button busy={cmd.busy} disabled={reason.trim().length < 2} onClick={go} data-testid="quote-adjust-ok">
@@ -540,7 +548,10 @@ function AdjustButton({ d }: { d: Detail }) {
 function RoutingCard({ d, canEdit }: { d: Detail; canEdit: boolean }) {
   const cmd = useCommand();
   const toast = useToast();
-  const [to, setTo] = useState(d.routing.assigneeId ?? "");
+  // 담당자가 바뀌면(다른 사람이 바꾼 경우 포함) 고르던 값 대신 지금 담당자에서 시작
+  const [pick, setTo] = useState<{ from: string; to: string } | null>(null);
+  const cur = d.routing.assigneeId ?? "";
+  const to = pick && pick.from === cur ? pick.to : cur;
   const open = ["SUBMITTED", "IN_REVIEW", "CHANGE_REQUESTED", "QUOTED", "EXPIRED"].includes(d.rfq.status);
   async function save() {
     const r = await cmd.run("intake.assign", { kind: "RFQ", id: d.rfq.id, memberId: to, expectedVersion: d.rfq.version });
@@ -561,7 +572,7 @@ function RoutingCard({ d, canEdit }: { d: Detail; canEdit: boolean }) {
             <label className="sr-only" htmlFor="routing-to">
               담당자 변경
             </label>
-            <Select id="routing-to" value={to} onChange={(e) => setTo(e.target.value)} className="w-auto min-w-[9rem]">
+            <Select id="routing-to" value={to} onChange={(e) => setTo({ from: cur, to: e.target.value })} className="w-auto min-w-[9rem]">
               {d.staff.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.role === "ceo" ? "대표" : "사무실"})
