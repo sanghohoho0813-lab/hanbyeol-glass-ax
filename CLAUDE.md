@@ -43,6 +43,8 @@ npm run typecheck && npm run lint    # 타입 · 프로젝트 규칙 8종 (편�
 npm test                             # 단위 + 통합 (PGlite)
 npm run test:db                      # 실제 Postgres (TEST_DATABASE_URL)
 npm run e2e && npm run e2e:live      # 데모·운영 E2E (Playwright)
+npm run e2e:split                    # 같은 데모 E2E를 3묶음으로 동시에 (내용·기준 같음 · 빠름)
+npm run perf                         # 3년치 규모 조회·명령 속도 (실제 Postgres · 이 컴퓨터 기준)
 npm run qa:all -- --db               # 전부 + 실행 기록 (test-results/qa-runs)
 npm run docs:gen && npm run db:sql   # 생성 문서 · Supabase 스키마 SQL
 npm run verify:deploy -- --wait 300  # v5.2 Q24: 배포 커밋 = 로컬 HEAD · 주요 화면 200 (읽기만)
@@ -93,6 +95,8 @@ npm run verify:deploy -- --wait 300  # v5.2 Q24: 배포 커밋 = 로컬 HEAD · 
 | 화면 설정 | PC·휴대폰 같은 항목: 보기 방식 · 기기 보기 · 테마 7 · 글자 크기 · 움직임 · 도움말·시연(투어·설명·시연 코스·고객 화면 미리보기) | `PrefsModal` · Q18·Q22 |
 | 보기 색 | 기본 보기 블루(#EAF1FF/#315B9D) · 간편하게 보기 민트(#E5F5EF/#17654F) · 선택은 색+테두리+굵기+aria | `view.tsx` · Q22 |
 | 휴대폰 화면 | 360·390·430px 가로 넘침 0 · 주요 조작 44px 이상 · 시계·현재 위치 잘림 없음 | Q23 |
+| 코드 대신 이름 | 재질·원판·이벤트 코드를 화면에 내보내지 않는다 (거래처: 서버에서 · 내부: `useGlass()` · 이벤트: `EVENT_LABEL`) | D-48 · `14·15-walk` |
+| 같은 숫자는 계산 하나 | 출하 예상 `shipForecast` · 거래처 날짜 문장 `shipOutlook` · 원판 소요 `materialPlan` · 남은 공정 `remainingWork` — 화면마다 따로 계산하지 않는다 | D-47 · D-50 |
 | 배포 대조 | 푸시 후 배포 커밋 = 로컬 HEAD 확인 · 확인 못 하면 NOT RUN으로 보고 (로컬 통과를 배포 검증이라 쓰지 않음) | `scripts/verify-deploy.mjs` · Q24 |
 
 새 기능을 추가할 때는 MOBILE_PARITY_MATRIX에 PC 진입·휴대폰 진입을 함께 적는다.
